@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+backend/db.sqlite3
+backend/staticfiles/
+celerybeat-schedule*
+
+# Node
+node_modules/
+frontend/dist/
+frontend/coverage/
+
+# Env / editors / OS
+.env
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db

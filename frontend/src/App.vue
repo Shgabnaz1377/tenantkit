@@ -1,0 +1,63 @@
+<script setup>
+import { ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import TenantSwitcher from './components/TenantSwitcher.vue'
+import { isAuthenticated, logout, session, switchTenant } from './auth/session.js'
+
+const router = useRouter()
+const route = useRoute()
+
+// A failed token refresh logs the user out; send them back to the login page.
+watch(
+  () => session.refresh,
+  (refresh) => {
+    if (!refresh && !route.meta.public) router.push({ name: 'login' })
+  },
+)
+const switching = ref(false)
+const error = ref('')
+
+async function onSwitch(slug) {
+  switching.value = true
+  error.value = ''
+  try {
+    await switchTenant(slug)
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    switching.value = false
+  }
+}
+
+function onLogout() {
+  logout()
+  router.push({ name: 'login' })
+}
+</script>
+
+<template>
+  <header class="topbar">
+    <div class="brand">
+      <img v-if="session.theme.logo_url" :src="session.theme.logo_url" alt="" class="brand__logo" />
+      <span class="brand__name">{{ session.themeTenantName ?? 'tenantkit' }}</span>
+    </div>
+    <nav v-if="isAuthenticated()" class="nav">
+      <RouterLink :to="{ name: 'projects' }">Projects</RouterLink>
+      <RouterLink :to="{ name: 'tenants' }">Tenants</RouterLink>
+      <RouterLink :to="{ name: 'branding' }">Branding</RouterLink>
+    </nav>
+    <div v-if="isAuthenticated()" class="topbar__right">
+      <TenantSwitcher
+        :tenants="session.tenants"
+        :current="session.tenant"
+        :disabled="switching || Boolean(session.hostTenant)"
+        @switch="onSwitch"
+      />
+      <button type="button" class="button button--ghost" @click="onLogout">Log out</button>
+    </div>
+  </header>
+  <p v-if="error" class="alert" role="alert">{{ error }}</p>
+  <main class="page">
+    <RouterView />
+  </main>
+</template>

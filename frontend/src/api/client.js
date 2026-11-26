@@ -1,0 +1,62 @@
+// Small fetch wrapper: JSON in/out, bearer token, X-Tenant header, and one
+// transparent retry after refreshing an expired access token.
+
+export class ApiError extends Error {
+  constructor(status, data) {
+    super(ApiError.messageFrom(status, data))
+    this.name = 'ApiError'
+    this.status = status
+    this.data = data
+  }
+
+  static messageFrom(status, data) {
+    if (data && typeof data === 'object') {
+      if (typeof data.detail === 'string') return data.detail
+      const [field, errors] = Object.entries(data)[0] ?? []
+      if (field) return `${field}: ${[].concat(errors).join(' ')}`
+    }
+    return `Request failed with status ${status}`
+  }
+}
+
+export function createApiClient({
+  baseUrl = '/api',
+  getAccessToken = () => null,
+  getTenant = () => null,
+  onUnauthorized = null,
+  fetchImpl = (...args) => globalThis.fetch(...args),
+} = {}) {
+  async function request(method, path, body, { retry = true, auth = true, tenant: withTenant = true } = {}) {
+    const headers = { Accept: 'application/json' }
+    if (body !== undefined) headers['Content-Type'] = 'application/json'
+    const token = auth ? getAccessToken() : null
+    if (token) headers.Authorization = `Bearer ${token}`
+    const tenant = withTenant ? getTenant() : null
+    if (tenant) headers['X-Tenant'] = tenant
+
+    const response = await fetchImpl(`${baseUrl}${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+
+    if (response.status === 401 && token && retry && onUnauthorized) {
+      if (await onUnauthorized()) {
+        return request(method, path, body, { retry: false, auth, tenant: withTenant })
+      }
+    }
+
+    const data = response.status === 204 ? null : await response.json().catch(() => null)
+    if (!response.ok) throw new ApiError(response.status, data)
+    return data
+  }
+
+  return {
+    request,
+    get: (path, options) => request('GET', path, undefined, options),
+    post: (path, body, options) => request('POST', path, body, options),
+    put: (path, body, options) => request('PUT', path, body, options),
+    patch: (path, body, options) => request('PATCH', path, body, options),
+    delete: (path, options) => request('DELETE', path, undefined, options),
+  }
+}

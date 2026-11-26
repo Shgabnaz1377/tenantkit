@@ -1,0 +1,85 @@
+import { describe, expect, it, vi } from 'vitest'
+import { ApiError, createApiClient } from '../src/api/client.js'
+
+function jsonResponse(status, body) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+  }
+}
+
+describe('createApiClient', () => {
+  it('sends JSON, bearer token and X-Tenant header', async () => {
+    const fetchImpl = vi.fn().mockResolvedValue(jsonResponse(201, { id: 1 }))
+    const api = createApiClient({
+      getAccessToken: () => 'tok',
+      getTenant: () => 'acme',
+      fetchImpl,
+    })
+
+    await expect(api.post('/projects/', { name: 'x' })).resolves.toEqual({ id: 1 })
+
+    const [url, init] = fetchImpl.mock.calls[0]
+    expect(url).toBe('/api/projects/')
+    expect(init.method).toBe('POST')
+    expect(init.body).toBe('{"name":"x"}')
+    expect(init.headers).toMatchObject({
+      Authorization: 'Bearer tok',
+      'X-Tenant': 'acme',
+      'Content-Type': 'application/json',
+    })
+  })
+
+  it('can skip the token and the tenant header', async () => {
+    const fetchImpl = vi.fn().mockResolvedValue(jsonResponse(200, {}))
+    const api = createApiClient({ getAccessToken: () => 'tok', getTenant: () => 'acme', fetchImpl })
+    await api.get('/tenant/theme/', { auth: false, tenant: false })
+    const { headers } = fetchImpl.mock.calls[0][1]
+    expect(headers.Authorization).toBeUndefined()
+    expect(headers['X-Tenant']).toBeUndefined()
+  })
+
+  it('refreshes once on 401 and retries the request', async () => {
+    let token = 'expired'
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(401, { detail: 'expired' }))
+      .mockResolvedValueOnce(jsonResponse(200, { ok: true }))
+    const onUnauthorized = vi.fn(async () => {
+      token = 'fresh'
+      return true
+    })
+    const api = createApiClient({ getAccessToken: () => token, fetchImpl, onUnauthorized })
+
+    await expect(api.get('/auth/me/')).resolves.toEqual({ ok: true })
+    expect(onUnauthorized).toHaveBeenCalledTimes(1)
+    expect(fetchImpl.mock.calls[1][1].headers.Authorization).toBe('Bearer fresh')
+  })
+
+  it('does not loop when the retried request is still 401', async () => {
+    const fetchImpl = vi.fn().mockResolvedValue(jsonResponse(401, { detail: 'nope' }))
+    const onUnauthorized = vi.fn(async () => true)
+    const api = createApiClient({ getAccessToken: () => 't', fetchImpl, onUnauthorized })
+
+    await expect(api.get('/x/')).rejects.toMatchObject({ status: 401, message: 'nope' })
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
+    expect(onUnauthorized).toHaveBeenCalledTimes(1)
+  })
+
+  it('turns field errors into a readable message', async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValue(jsonResponse(400, { name: ['A project with this name already exists.'] }))
+    const api = createApiClient({ fetchImpl })
+    const error = await api.post('/projects/', { name: 'dup' }).catch((e) => e)
+    expect(error).toBeInstanceOf(ApiError)
+    expect(error.message).toBe('name: A project with this name already exists.')
+  })
+
+  it('returns null for 204 responses', async () => {
+    const fetchImpl = vi.fn().mockResolvedValue({ ok: true, status: 204, json: async () => null })
+    const api = createApiClient({ fetchImpl })
+    await expect(api.delete('/projects/1/')).resolves.toBeNull()
+  })
+})

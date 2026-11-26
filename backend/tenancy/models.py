@@ -1,0 +1,131 @@
+from django.conf import settings
+from django.db import models
+
+from .context import CrossTenantWriteError, TenantNotSetError, get_current_tenant
+from .validators import (
+    font_family_validator,
+    hex_color_validator,
+    http_url_validator,
+    validate_tenant_slug,
+)
+
+
+class Tenant(models.Model):
+    slug = models.SlugField(max_length=50, unique=True, validators=[validate_tenant_slug])
+    name = models.CharField(max_length=120)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    onboarded_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class Membership(models.Model):
+    class Role(models.TextChoices):
+        OWNER = "owner", "Owner"
+        ADMIN = "admin", "Admin"
+        MEMBER = "member", "Member"
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="memberships"
+    )
+    tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name="memberships")
+    role = models.CharField(max_length=10, choices=Role.choices, default=Role.MEMBER)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["user", "tenant"], name="unique_membership"),
+        ]
+        ordering = ["created_at", "id"]
+
+    def __str__(self) -> str:
+        return f"{self.user} @ {self.tenant.slug} ({self.role})"
+
+    @property
+    def can_manage(self) -> bool:
+        return self.role in {self.Role.OWNER, self.Role.ADMIN}
+
+
+class TenantTheme(models.Model):
+    """Branding for a tenant. Public: the login page needs it before anyone signs in."""
+
+    tenant = models.OneToOneField(Tenant, on_delete=models.CASCADE, related_name="theme")
+    primary_color = models.CharField(
+        max_length=7, default="#4F46E5", validators=[hex_color_validator]
+    )
+    secondary_color = models.CharField(
+        max_length=7, default="#0EA5E9", validators=[hex_color_validator]
+    )
+    background_color = models.CharField(
+        max_length=7, default="#FFFFFF", validators=[hex_color_validator]
+    )
+    text_color = models.CharField(max_length=7, default="#111827", validators=[hex_color_validator])
+    logo_url = models.URLField(max_length=500, blank=True, validators=[http_url_validator])
+    font_family = models.CharField(
+        max_length=120,
+        default="Inter, system-ui, sans-serif",
+        validators=[font_family_validator],
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self) -> str:
+        return f"Theme for {self.tenant.slug}"
+
+
+# --- Tenant-scoped data ------------------------------------------------------
+
+
+class TenantScopedQuerySet(models.QuerySet):
+    def for_tenant(self, tenant: Tenant) -> "TenantScopedQuerySet":
+        return self.filter(tenant=tenant)
+
+
+class TenantScopedManager(models.Manager.from_queryset(TenantScopedQuerySet)):
+    """Default manager: always filtered to the active tenant, fails closed without one."""
+
+    def get_queryset(self):
+        tenant = get_current_tenant()
+        if tenant is None:
+            raise TenantNotSetError(
+                f"{self.model.__name__}.objects used without an active tenant. "
+                "Use tenant_context(tenant), or the `all_tenants` manager on purpose."
+            )
+        return super().get_queryset().filter(tenant=tenant)
+
+
+class UnscopedManager(models.Manager.from_queryset(TenantScopedQuerySet)):
+    """Explicit opt-out for admin, maintenance tasks and migrations."""
+
+
+class TenantScopedModel(models.Model):
+    tenant = models.ForeignKey(
+        Tenant, on_delete=models.CASCADE, related_name="+", editable=False, db_index=True
+    )
+
+    objects = TenantScopedManager()
+    all_tenants = UnscopedManager()
+
+    class Meta:
+        abstract = True
+        # Related-object access and other internals must not depend on request context.
+        base_manager_name = "all_tenants"
+
+    def save(self, *args, **kwargs):
+        current = get_current_tenant()
+        if self.tenant_id is None:
+            if current is None:
+                raise TenantNotSetError(
+                    f"Cannot save {type(self).__name__} without a tenant or an active tenant."
+                )
+            self.tenant = current
+        elif current is not None and self.tenant_id != current.pk:
+            raise CrossTenantWriteError(
+                f"{type(self).__name__} belongs to tenant {self.tenant_id}, "
+                f"but tenant {current.pk} is active."
+            )
+        super().save(*args, **kwargs)

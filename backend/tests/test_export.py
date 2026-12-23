@@ -97,6 +97,7 @@ class TestAccountExport:
             ("acme", "project.created")
         ]
         assert doc["email_verification"]["current_email_verified"] is False
+        assert [d["device"] for d in doc["known_devices"]] == ["an unknown device"]
         # Other people's things stay out.
         assert "Globex secret" not in response.content.decode()
 

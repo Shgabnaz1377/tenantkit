@@ -221,6 +221,10 @@ SIGNUP_ENABLED = env_bool("SIGNUP_ENABLED", default=True)
 
 AUDIT_RETENTION_DAYS = env_int("AUDIT_RETENTION_DAYS", 365)
 
+# Email the account owner (at a confirmed address) when its security changes:
+# a sign-in from a new device, password, two-factor, recovery codes.
+SECURITY_NOTICES = env_bool("SECURITY_NOTICES", True)
+
 # The name authenticator apps show next to the code.
 TWO_FACTOR_ISSUER = os.environ.get("TWO_FACTOR_ISSUER", "tenantkit")
 

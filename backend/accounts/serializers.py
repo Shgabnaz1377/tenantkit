@@ -74,6 +74,18 @@ def new_session(user, membership) -> dict:
     return {**issue_token_pair(user, membership), **_session_payload(user, membership)}
 
 
+def _warn_if_new_device(user) -> None:
+    """The password was right but the code is still to come. From a new device that
+    means someone has the password: tell the owner now (at most once an hour)."""
+    from .emails import first_in_cooldown
+    from .notices import notify
+    from .sessions import current_agent, is_new_device
+
+    agent = current_agent()
+    if is_new_device(user, agent) and first_in_cooldown("password_new_device", user.pk, 3600):
+        notify(user, "password_on_new_device", user_agent=agent)
+
+
 class LoginSerializer(serializers.Serializer):
     username = serializers.CharField()
     password = serializers.CharField(write_only=True, trim_whitespace=False)
@@ -88,6 +100,7 @@ class LoginSerializer(serializers.Serializer):
         if two_factor.is_enabled(user):
             # The password was right; the session waits for a code.
             slug = membership.tenant.slug if membership else None
+            _warn_if_new_device(user)
             return {
                 "two_factor_required": True,
                 "challenge": two_factor.login_challenge(user, slug),

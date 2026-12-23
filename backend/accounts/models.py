@@ -109,3 +109,26 @@ class SessionDetail(models.Model):
 
     def __str__(self) -> str:
         return f"Session {self.token_id} from {self.ip_address or 'unknown address'}"
+
+
+class KnownDevice(models.Model):
+    """Browser families (e.g. "Firefox on macOS") a user has signed in from.
+
+    Kept apart from sessions, which are flushed when their tokens expire, so a
+    sign-in after a long break is still compared with the user's devices.
+    Only the family is stored: browser updates change the full User-Agent
+    every few weeks and must not look like a new device.
+    """
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="known_devices"
+    )
+    key = models.CharField(max_length=60)
+    first_seen = models.DateTimeField(auto_now_add=True)
+    last_seen = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["user", "key"], name="unique_known_device")]
+
+    def __str__(self) -> str:
+        return f"{self.user} on {self.key}"

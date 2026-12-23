@@ -20,12 +20,18 @@ class TwoFactorAdmin(admin.ModelAdmin):
         return False
 
     def delete_model(self, request, obj):
-        from .two_factor import disable
-
-        disable(obj.user)
+        self._reset(obj.user)
 
     def delete_queryset(self, request, queryset):
-        from .two_factor import disable
-
         for device in queryset.select_related("user"):
-            disable(device.user)
+            self._reset(device.user)
+
+    @staticmethod
+    def _reset(user):
+        from .notices import notify
+        from .two_factor import disable, is_enabled
+
+        was_on = is_enabled(user)  # Not for a setup that was never confirmed.
+        disable(user)
+        if was_on:
+            notify(user, "two_factor_disabled")

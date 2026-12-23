@@ -1,0 +1,14 @@
+{% autoescape off %}Hi {{ user.username }},
+
+{{ message }}
+
+When: {{ when }}{% if device %}
+Device: {{ device }}{% endif %}{% if ip_address %}
+Address: {{ ip_address }}{% endif %}
+
+If this was you, there is nothing to do.
+
+If it wasn't, reset your password now ({{ app_url }}/forgot-password): that signs
+out every device. Then check where you're signed in on your Account page
+({{ app_url }}/account).
+{% endautoescape %}

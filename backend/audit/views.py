@@ -7,6 +7,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 
+from apikeys.throttles import API_KEY_THROTTLES
 from tenancy.mixins import TenantScopedViewMixin
 from tenancy.permissions import IsTenantAdmin
 
@@ -36,7 +37,7 @@ class AuditEventViewSet(TenantScopedViewMixin, mixins.ListModelMixin, viewsets.G
     serializer_class = AuditEventSerializer
     permission_classes = [*TenantScopedViewMixin.permission_classes, IsTenantAdmin]
     allow_api_keys = True  # For shipping the log to a SIEM; still owners and admins only.
-    throttle_classes = [_ExportThrottle]
+    throttle_classes = [*API_KEY_THROTTLES, _ExportThrottle]
     throttle_scope = "export"
 
     def get_queryset(self):

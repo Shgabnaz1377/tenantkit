@@ -60,6 +60,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "config.observability.RequestIdMiddleware",
+    "apikeys.throttles.RateLimitHeadersMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
@@ -168,8 +169,12 @@ REST_FRAMEWORK = {
     "PAGE_SIZE": 50,
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
-    # Only the unauthenticated token endpoints are throttled (see accounts.throttles).
+    # Requests made with API keys are limited everywhere (apikeys.throttles); the
+    # token endpoints and exports add their own limits (accounts.throttles).
+    "DEFAULT_THROTTLE_CLASSES": ["apikeys.throttles.ApiKeyRateLimit"],
     "DEFAULT_THROTTLE_RATES": {
+        "api_key": os.environ.get("THROTTLE_API_KEY", "600/min"),
+        "api_tenant": os.environ.get("THROTTLE_API_TENANT", "3000/min"),
         "auth_ip": os.environ.get("THROTTLE_AUTH_IP", "30/min"),
         "auth_user_failures": os.environ.get("THROTTLE_AUTH_USER_FAILURES", "10/min"),
         "auth_refresh": os.environ.get("THROTTLE_AUTH_REFRESH", "300/min"),

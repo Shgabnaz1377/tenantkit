@@ -64,7 +64,12 @@ def tight_limits(monkeypatch):
     monkeypatch.setattr(
         SimpleRateThrottle,
         "THROTTLE_RATES",
-        {"auth_ip": "5/min", "auth_user_failures": "3/min", "auth_refresh": "8/min"},
+        {
+            **SimpleRateThrottle.THROTTLE_RATES,
+            "auth_ip": "5/min",
+            "auth_user_failures": "3/min",
+            "auth_refresh": "8/min",
+        },
     )
 
 

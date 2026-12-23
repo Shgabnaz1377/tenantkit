@@ -403,6 +403,16 @@ test.describe('mentions', () => {
     expect(mail.subject).toBe(`alice mentioned you on ${name}`)
     await page.getByRole('button', { name: 'Log out' }).click()
     await signIn(page, 'bob')
+    await test.step('the bell counts it, and the inbox opens the comments', async () => {
+      await expect(page.getByTestId('notifications-link')).toContainText(/Notifications\s*1/)
+      await page.getByTestId('notifications-link').click()
+      await page
+        .getByTestId('notifications')
+        .getByRole('button', { name: `alice mentioned you on ${name} in Globex Logistics` })
+        .click()
+      await expect(page.getByTestId('linked-comments')).toContainText(`Comments on ${name}`)
+      await expect(page.getByTestId('notifications-link')).not.toContainText(/\d/)
+    })
     await page.goto(mail.link)
     const linked = page.getByTestId('linked-comments')
     await expect(linked).toContainText(`Comments on ${name}`)

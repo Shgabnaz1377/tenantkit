@@ -57,6 +57,7 @@ INSTALLED_APPS = [
     "apikeys",
     "webhooks",
     "idempotency",
+    "notifications",
 ]
 
 MIDDLEWARE = [
@@ -300,6 +301,8 @@ EMAIL_VERIFICATION_MAX_AGE = env_int("EMAIL_VERIFICATION_MAX_AGE", 7 * 24 * 3600
 SIGN_IN_LINK_TIMEOUT = env_int("SIGN_IN_LINK_TIMEOUT", 15 * 60)
 
 PROJECT_ARCHIVE_AFTER_DAYS = env_int("PROJECT_ARCHIVE_AFTER_DAYS", 30)
+# In-app notifications older than this are deleted (daily).
+NOTIFICATION_RETENTION_DAYS = env_int("NOTIFICATION_RETENTION_DAYS", 90)
 # Days a deleted project stays in the trash, restorable, before it is purged.
 PROJECT_TRASH_DAYS = env_int("PROJECT_TRASH_DAYS", 30)
 # Most projects one CSV import may make.
@@ -348,6 +351,10 @@ CELERY_BEAT_SCHEDULE = {
     "prune-idempotency-keys": {
         "task": "idempotency.tasks.prune_idempotency_keys",
         "schedule": crontab(minute=20),  # Hourly.
+    },
+    "prune-notifications": {
+        "task": "notifications.tasks.prune_notifications",
+        "schedule": crontab(hour=4, minute=50),
     },
     "flush-expired-tokens": {
         "task": "accounts.tasks.flush_expired_tokens",

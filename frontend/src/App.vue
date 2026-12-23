@@ -1,5 +1,5 @@
 <script setup>
-import { ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import TenantSwitcher from './components/TenantSwitcher.vue'
 import VerifyEmailBanner from './components/VerifyEmailBanner.vue'
@@ -9,6 +9,7 @@ import {
   hasTenant,
   isAuthenticated,
   logout,
+  refreshUnread,
   session,
   switchTenant,
 } from './auth/session.js'
@@ -30,6 +31,19 @@ watch(
     if (!tenant && session.refresh && route.meta.tenant) router.push({ name: 'tenants' })
   },
 )
+// The unread count: on sign-in, on every page change, and once a minute.
+const UNREAD_EVERY_MS = 60_000
+let unreadTimer = null
+onMounted(() => {
+  unreadTimer = setInterval(() => isAuthenticated() && refreshUnread(), UNREAD_EVERY_MS)
+})
+onBeforeUnmount(() => clearInterval(unreadTimer))
+watch(
+  () => [route.fullPath, session.refresh],
+  () => isAuthenticated() && refreshUnread(),
+  { immediate: true },
+)
+
 const switching = ref(false)
 const error = ref('')
 
@@ -64,6 +78,14 @@ async function onLogout() {
       </template>
       <RouterLink :to="{ name: 'tenants' }">Tenants</RouterLink>
       <RouterLink :to="{ name: 'account' }">Account</RouterLink>
+      <RouterLink :to="{ name: 'notifications' }" data-testid="notifications-link">
+        Notifications<span
+          v-if="session.unread"
+          class="badge badge--count"
+          :aria-label="`${session.unread} unread`"
+          >{{ session.unread > 99 ? '99+' : session.unread }}</span
+        >
+      </RouterLink>
       <RouterLink v-if="hasTenant()" :to="{ name: 'branding' }">Branding</RouterLink>
       <RouterLink v-if="canManageTenant()" :to="{ name: 'activity' }">Activity</RouterLink>
       <RouterLink v-if="hasTenant()" :to="{ name: 'api-keys' }">API keys</RouterLink>

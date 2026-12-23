@@ -123,6 +123,16 @@ def invite(actor: Membership, identifier: str, role: str) -> Invitation:
         from .tasks import send_invitation_email
 
         queue(send_invitation_email, invitation.pk)
+        from notifications.services import notify
+
+        notify(
+            [invitee],
+            "invitation",
+            tenant=actor.tenant,
+            actor=actor.user,
+            data={"role": role},
+            invitation=invitation,  # Withdrawn, accepted or replaced: the line goes too.
+        )
     return invitation
 
 
@@ -249,6 +259,15 @@ def change_role(actor: Membership, target: Membership, role: str) -> Membership:
         Action.MEMBER_ROLE_CHANGED,
         actor=actor.user,
         target=target.user,
+        data={"from": previous, "to": role},
+    )
+    from notifications.services import notify
+
+    notify(
+        [target.user],
+        "role_changed",
+        tenant=actor.tenant,
+        actor=actor.user,
         data={"from": previous, "to": role},
     )
     return target

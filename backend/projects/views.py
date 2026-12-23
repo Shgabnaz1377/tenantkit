@@ -478,20 +478,33 @@ class CommentViewSet(
         tenant, user = self.request.tenant, self.request.user
         before = {u.pk for u in mentions.mentioned_members(tenant, serializer.instance.body, user)}
         comment = serializer.save(edited_at=timezone.now())
+        now = {u.pk for u in mentions.mentioned_members(tenant, comment.body, user)}
         # Only people the edit newly mentions: fixing a typo doesn't mail everyone again.
+        # People it no longer names lose the line in their inbox.
+        from notifications.models import Notification
+
+        Notification.objects.filter(comment=comment, kind="mention").exclude(
+            user_id__in=now
+        ).delete()
         added = [
-            u for u in mentions.mentioned_members(tenant, comment.body, user) if u.pk not in before
+            u
+            for u in mentions.mentioned_members(tenant, comment.body, user)
+            if u.pk in now - before
         ]
         self._tell(comment, added)
 
-    @staticmethod
-    def _tell(comment, users) -> None:
-        if users:
-            from accounts.emails import queue
+    def _tell(self, comment, users) -> None:
+        if not users:
+            return
+        from accounts.emails import queue
+        from notifications.services import notify
 
-            from .tasks import send_mention_emails
+        from .tasks import send_mention_emails
 
-            queue(send_mention_emails, comment.pk, [u.pk for u in users])
+        notify(
+            users, "mention", tenant=self.request.tenant, actor=self.request.user, comment=comment
+        )
+        queue(send_mention_emails, comment.pk, [u.pk for u in users])
 
     def perform_destroy(self, instance):
         mine = instance.author_id == self.request.user.pk

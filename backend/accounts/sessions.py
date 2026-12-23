@@ -43,10 +43,19 @@ def describe_session(refresh) -> None:
     if token is None:
         return
     agent, address = _client(get_current_request())
+    # A device is "new" if no earlier session of this user (still on record:
+    # expired tokens are flushed) came from the same browser. The very first
+    # session (sign-up) has nothing to compare with, so it is never "new".
+    earlier = SessionDetail.objects.filter(token__user_id=token.user_id)
+    is_new = earlier.exists() and not earlier.filter(user_agent=agent).exists()
     SessionDetail.objects.update_or_create(
         token=token,
         defaults={"user_agent": agent, "ip_address": address, "last_used_at": timezone.now()},
     )
+    if is_new and token.user is not None:
+        from .notices import notify
+
+        notify(token.user, "new_sign_in", user_agent=agent, ip_address=address)
 
 
 def touch_session(jti: str) -> None:

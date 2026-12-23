@@ -357,6 +357,20 @@ Invited people with a confirmed address also get an email (see Email below). An
 address with no account yet gets nothing: binding an invitation to an account created
 later would need that account's address confirmed first, and is left as an extension.
 
+### Security notices
+
+The account owner gets a short email (`accounts/notices.py`) when:
+
+- the account is signed in to from a browser none of its recorded sessions used,
+- the password is changed or reset,
+- two-factor sign-in is turned on or off (by them or by an operator), or
+- new recovery codes are made.
+
+Each one says when, and for sign-ins which device and address, then how to react if it
+wasn't them. Notices go only to a confirmed address, since an unconfirmed one may belong
+to someone else, and are queued after the change commits. `SECURITY_NOTICES=0` turns
+them off.
+
 ### Sessions and devices
 
 - A session is one refresh token (they don't rotate). Each new one records the browser's

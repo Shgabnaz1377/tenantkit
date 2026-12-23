@@ -22,6 +22,7 @@ from tenancy.permissions import IsTenantMember
 from tenancy.serializers import MembershipTenantSerializer
 
 from . import emails, sessions, two_factor
+from .notices import notify
 from .serializers import (
     ChangeEmailSerializer,
     ChangePasswordSerializer,
@@ -297,6 +298,7 @@ class ChangePasswordView(AccountView):
             user.set_password(new_password)
             user.save(update_fields=["password"])
             end_all_sessions(user.pk)
+            notify(user, "password_changed")
         return Response(new_session(user, getattr(request, "membership", None)))
 
 
@@ -437,6 +439,7 @@ class TwoFactorConfirmView(AccountView):
                 codes = two_factor.confirm_setup(user, serializer.validated_data["code"])
                 # A session someone else opened before must not outlive the switch.
                 end_all_sessions(user.pk)
+                notify(user, "two_factor_enabled")
         except ValidationError as exc:
             if "code" not in exc.detail:
                 limit.release()  # Not a guess (no setup started).
@@ -461,6 +464,7 @@ class TwoFactorDisableView(AccountView):
         self.check_password(user, serializer.validated_data["password"], "password")
         two_factor.check_code(user, serializer.validated_data["code"])
         two_factor.disable(user)
+        notify(user, "two_factor_disabled")
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -483,7 +487,9 @@ class RecoveryCodesView(AccountView):
         if not two_factor.is_enabled(user):
             raise ValidationError({"detail": "Two-factor sign-in is off."})
         two_factor.check_code(user, serializer.validated_data["code"])
-        return Response({"recovery_codes": two_factor.new_recovery_codes(user)})
+        codes = two_factor.new_recovery_codes(user)
+        notify(user, "recovery_codes")
+        return Response({"recovery_codes": codes})
 
 
 def _current_jti(request):

@@ -191,6 +191,9 @@ def reset_password(uid: str, token: str, password: str):
         if user.email:
             mark_verified(user)  # The link was read at this address.
         end_all_sessions(user.pk)
+        from .notices import notify
+
+        notify(user, "password_reset")
     return user
 
 

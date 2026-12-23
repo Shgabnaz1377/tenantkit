@@ -63,3 +63,23 @@ def send_email_change_emails(user_id: int, new_email: str, token: str) -> bool:
     link = app_link("/confirm-email-change", token=token)
     send_template_mail(new_email, "email_change", {**context, "link": link})
     return True
+
+
+@shared_task
+def send_security_notice(user_id: int, kind: str, details: dict) -> bool:
+    from .emails import is_verified, send_template_mail
+    from .notices import KINDS
+
+    user = _active_user(user_id)
+    # Checked again here: the address may have changed since the notice was queued.
+    if user is None or not user.email or not is_verified(user):
+        return False
+    subject, message = KINDS[kind]
+    context = {
+        "user": user,
+        "subject": subject,
+        "message": message,
+        **details,
+    }
+    send_template_mail(user.email, "security_notice", context)
+    return True

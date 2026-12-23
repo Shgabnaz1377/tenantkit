@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
 import { PASSWORD, mailTo, signIn } from './helpers.js'
-import { totp } from './totp.js'
+import { freshTotp } from './totp.js'
 
 // One new person, from sign-up to a forgotten password. Serial: each step
 // builds on the one before.
@@ -175,7 +175,7 @@ test('turns on two-factor sign-in and signs in with a code, then a recovery code
     await box.getByRole('button', { name: 'Continue' }).click()
     secret = (await box.getByTestId('two-factor-secret').innerText()).replace(/\s/g, '')
     // The previous step's code: the login below then uses a fresh one.
-    await box.locator('input[name=two_factor_code]').fill(totp(secret, -1))
+    await box.locator('input[name=two_factor_code]').fill(await freshTotp(secret, -1))
     await box.getByRole('button', { name: 'Turn on' }).click()
     const codes = box.getByTestId('recovery-codes')
     await expect(codes).toBeVisible()
@@ -194,7 +194,7 @@ test('turns on two-factor sign-in and signs in with a code, then a recovery code
 
   await test.step('the password alone is not enough', async () => {
     await signIn()
-    await page.fill('input[name=code]', totp(secret))
+    await page.fill('input[name=code]', await freshTotp(secret))
     await page.getByRole('button', { name: 'Verify' }).click()
     await expect(page).toHaveURL(/\/projects$/)
   })

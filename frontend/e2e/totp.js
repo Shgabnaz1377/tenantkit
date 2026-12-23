@@ -15,3 +15,14 @@ export function totp(secret, offset = 0) {
   const number = digest.readUInt32BE(start) & 0x7fffffff
   return String(number % 1_000_000).padStart(6, '0')
 }
+
+/**
+ * Like totp(), but first waits out the end of a 30-second step if fewer than
+ * `margin` ms are left. Otherwise the server can receive the code in the next
+ * step, where a code from one step back (offset -1) is two steps old and refused.
+ */
+export async function freshTotp(secret, offset = 0, margin = 4000) {
+  const left = 30000 - (Date.now() % 30000)
+  if (left < margin) await new Promise((resolve) => setTimeout(resolve, left + 250))
+  return totp(secret, offset)
+}

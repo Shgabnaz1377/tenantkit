@@ -10,13 +10,16 @@ It covers the parts every B2B SaaS app has to get right from the start:
 - **Tenant resolution** from the subdomain (`acme.example.com`) or an `X-Tenant` header.
 - **Tenant-scoped data** that *fails closed*: a scoped query that runs without an
   active tenant raises an error. It never returns every tenant's rows.
+- **PostgreSQL row-level security** as a second wall: even raw SQL, or a query that
+  forgets its filter, only sees the active tenant's rows.
 - **SSO-style JWT auth**: one sign-in covers every tenant the user belongs to. Each
   access token is minted for exactly one tenant and carries a `tenant` claim.
 - **Per-tenant theming** (colours, logo, font) served by an API and applied at runtime
   through CSS variables.
-- **Members and roles**: owners and admins add people, change roles and remove them, with
-  a guard that a tenant can never lose its last owner. Self-service sign-up creates a user
-  and their first tenant in one step.
+- **Members, roles and invitations**: owners and admins invite people by username or
+  email, and nobody joins without accepting. Inviting can't be used to find out who has
+  an account. Roles change under a guard that a tenant can never lose its last owner.
+  Self-service sign-up creates a user and their first tenant in one step.
 - **Production-minded auth**: server-side logout (refresh-token revocation, "sign out
   everywhere"), rate limits per IP and per username on sign-in, and hardened security
   settings driven by environment variables.

@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { api, canManageTenant, session } from '../auth/session.js'
 import ProjectTrash from '../components/ProjectTrash.vue'
 import ProjectImport from '../components/ProjectImport.vue'
+import ProjectComments from '../components/ProjectComments.vue'
 
 const STATUSES = ['active', 'done', 'archived']
 const ORDERINGS = [
@@ -25,6 +26,8 @@ const search = ref('')
 const ordering = ref('-created_at')
 const draft = reactive({ name: '', description: '' })
 const editing = ref(null)
+// The project whose comments are open (one at a time).
+const commentsFor = ref(null)
 // What was just moved to the trash, for the "Undo" notice: `{ ids, label }`.
 const trashed = ref(null)
 // Ticked projects on this page, by id.
@@ -429,6 +432,15 @@ watch([filter, ordering], restart)
               Edit
             </button>
             <button
+              class="button button--ghost"
+              type="button"
+              :aria-expanded="commentsFor === project.id"
+              :aria-label="`Comments on ${project.name}`"
+              @click="commentsFor = commentsFor === project.id ? null : project.id"
+            >
+              Comments
+            </button>
+            <button
               v-if="canDelete(project)"
               class="button button--danger"
               type="button"
@@ -437,6 +449,11 @@ watch([filter, ordering], restart)
               Delete
             </button>
           </div>
+          <ProjectComments
+            v-if="commentsFor === project.id"
+            :project-id="project.id"
+            :project-name="project.name"
+          />
         </template>
       </li>
     </ul>

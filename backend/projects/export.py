@@ -1,6 +1,6 @@
 """Export sections for projects (see tenancy/export.py)."""
 
-from .models import Project
+from .models import Comment, Project
 
 
 def _row(project):
@@ -19,6 +19,32 @@ def tenant_section(sender, tenant, **kwargs):
     """``tenant_export`` receiver: every project in the tenant."""
     projects = Project.objects.select_related("owner").order_by("created_at", "id")
     return "projects", [_row(p) for p in projects]
+
+
+def _comment(comment):
+    return {
+        "project": comment.project.name,
+        "author": comment.author_username,
+        "body": comment.body,
+        "created_at": comment.created_at.isoformat(),
+        "edited_at": comment.edited_at.isoformat() if comment.edited_at else None,
+    }
+
+
+def tenant_comments(sender, tenant, **kwargs):
+    """``tenant_export`` receiver: every comment, by project."""
+    comments = Comment.objects.select_related("project").order_by("project_id", "id")
+    return "comments", [_comment(c) for c in comments]
+
+
+def account_comments(sender, user, tenant_ids, **kwargs):
+    """``account_export`` receiver: comments this user wrote, in their tenants."""
+    comments = (
+        Comment.all_tenants.filter(author=user, tenant_id__in=tenant_ids)
+        .select_related("project", "tenant")
+        .order_by("id")
+    )
+    return "comments_written", [{"tenant": c.tenant.slug, **_comment(c)} for c in comments]
 
 
 def account_section(sender, user, tenant_ids, **kwargs):

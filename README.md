@@ -830,6 +830,23 @@ previews the file with a dry run, then imports it in one click.
 - Each project made is audited as `project.created` with `import: true`, and the
   request takes `Idempotency-Key`.
 
+### Comments on projects
+
+Every project has a thread of comments: the **Comments** button on its row opens it.
+
+- `GET /api/projects/{id}/comments/` lists them oldest first, paged by cursor like the
+  activity log. `POST` adds one, with `{body}` of up to 5,000 characters. API keys work
+  too, and a read-only key only reads.
+- Only the author edits a comment (`PATCH`, which marks it edited). The author, or a
+  tenant owner or admin, deletes it. When an admin deletes someone else's comment, the
+  activity log records it with the author's name.
+- A comment keeps its author's name after the account is deleted. It goes with its
+  project: hidden while the project is in the trash, back when it is restored, and
+  gone when it is purged. Comments are in the tenant export, and each person's own
+  comments are in their account export.
+- `projects_comment` has row-level security like every tenant table, and an index on
+  (project, id) for the paging.
+
 ### Edits that cross: ETags on projects
 
 Two people editing the same project shouldn't silently overwrite each other. Every
@@ -952,6 +969,8 @@ All endpoints are under `/api/`. "Tenant" means the one resolved from the subdom
 | `DELETE` | `/projects/{id}/` | owner of project or tenant admin | Move to the trash; honours `If-Match` |
 | `POST` | `/projects/import/` | member | `{csv, dry_run?}`: make projects from CSV, all or none |
 | `POST` | `/projects/bulk/` | member (trash, restore: owner of each project or admin) | `{ids, action: set_status\|trash\|restore, status?}` for up to 100, all or nothing |
+| `GET` · `POST` | `/projects/{id}/comments/` | member | Comments, oldest first (cursor) · `{body}` → 201 |
+| `PATCH` · `DELETE` | `/projects/{id}/comments/{cid}/` | author (delete: also admin) | `{body}` · 204; an admin's delete is logged |
 | `GET` | `/projects/trash/?page=` | member | Projects in the trash, with `deleted_by` and `purge_at` |
 | `POST` | `/projects/{id}/restore/` · `purge/` | owner of project or tenant admin | `{name?}` takes it out of the trash (409 if the name is taken) · delete it for good |
 

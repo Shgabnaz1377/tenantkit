@@ -353,3 +353,34 @@ test.describe('CSV import', () => {
     await expect(page.getByText(`Second ${stamp}`)).toBeVisible()
   })
 })
+
+test.describe('comments', () => {
+  test('comments on a project, edits it, and deletes it', async ({ page }) => {
+    await signIn(page, 'alice')
+    const name = `Discussed ${Date.now()}`
+    await page.fill('input[name=name]', name)
+    await page.getByRole('button', { name: 'Add', exact: true }).click()
+    const row = page.locator('.list__item', { hasText: name })
+    await row.getByRole('button', { name: `Comments on ${name}` }).click()
+    const panel = row.getByTestId('comments')
+    await expect(panel).toContainText('No comments yet.')
+    await panel.locator('textarea[name=comment]').fill('Kick-off on Monday.\nBring the plan.')
+    await panel.getByRole('button', { name: 'Comment', exact: true }).click()
+    await expect(panel.locator('.comments__body')).toHaveText(
+      'Kick-off on Monday.\nBring the plan.',
+    )
+
+    await page.reload()
+    await row.getByRole('button', { name: `Comments on ${name}` }).click()
+    await expect(panel.locator('.comments__item')).toContainText('alice')
+    await panel.getByRole('button', { name: 'Edit' }).click()
+    await panel.getByLabel('Edit comment').fill('Kick-off on Tuesday.')
+    await panel.getByRole('button', { name: 'Save' }).click()
+    await expect(panel.locator('.comments__body')).toHaveText('Kick-off on Tuesday.')
+    await expect(panel.locator('.comments__item')).toContainText('edited')
+
+    page.once('dialog', (dialog) => dialog.accept())
+    await panel.getByRole('button', { name: 'Delete' }).click()
+    await expect(panel).toContainText('No comments yet.')
+  })
+})

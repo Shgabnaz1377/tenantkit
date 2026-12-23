@@ -63,3 +63,27 @@ class Project(TenantScopedModel):
         super().save(*args, **kwargs)
         if not isinstance(self.version, int):
             self.refresh_from_db(fields=["version"])
+
+
+class Comment(TenantScopedModel):
+    """A note on a project, by a member. Deleted with the project (or the tenant)."""
+
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="comments")
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    # Kept as text so the comment still says who wrote it after the account is deleted.
+    author_username = models.CharField(max_length=150)
+    body = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    edited_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["project", "id"], name="comment_project_id_idx")]
+
+    def __str__(self) -> str:
+        return f"Comment {self.pk} on {self.project_id} by {self.author_username}"

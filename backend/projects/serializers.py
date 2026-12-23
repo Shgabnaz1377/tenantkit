@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from .models import Project
+from .models import Comment, Project
 
 
 class ProjectSerializer(serializers.ModelSerializer):
@@ -116,3 +116,29 @@ class ImportResultSerializer(serializers.Serializer):
     dry_run = serializers.BooleanField()
     created = serializers.IntegerField(help_text="Projects made (0 on a dry run).")
     rows = ImportRowSerializer(many=True)
+
+
+class CommentSerializer(serializers.ModelSerializer):
+    author = serializers.CharField(source="author_username", read_only=True)
+    is_yours = serializers.SerializerMethodField(help_text="The caller wrote it (and may edit it).")
+    can_delete = serializers.SerializerMethodField(
+        help_text="The caller may delete it: its author, or a tenant owner or admin."
+    )
+    body = serializers.CharField(max_length=5000, trim_whitespace=True)
+
+    class Meta:
+        model = Comment
+        fields = ["id", "author", "body", "created_at", "edited_at", "is_yours", "can_delete"]
+        read_only_fields = ["id", "author", "created_at", "edited_at", "is_yours", "can_delete"]
+
+    def _request(self):
+        return self.context.get("request")
+
+    def get_is_yours(self, comment) -> bool:
+        request = self._request()
+        return bool(request and comment.author_id == request.user.pk)
+
+    def get_can_delete(self, comment) -> bool:
+        request = self._request()
+        membership = getattr(request, "membership", None) if request else None
+        return self.get_is_yours(comment) or bool(membership and membership.can_manage)

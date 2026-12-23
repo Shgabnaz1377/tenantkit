@@ -560,8 +560,10 @@ DEFAULT_PLAN = "free"  # Env: DEFAULT_PLAN. New tenants start here.
 - To limit something new, add a counter to `tenancy.plans.COUNTERS` and call
   `enforce(tenant, "<name>")` where it is created. A system check rejects plans
   that limit unknown resources, and a `DEFAULT_PLAN` that isn't defined.
-- Existing tenants start on `DEFAULT_PLAN` when the migration runs. Set them with
-  `set_plan` first if that would put them over a limit.
+- When upgrading, tenants that already exist go on `unlimited`, so no one's limits
+  tighten; move them with `set_plan`. New tenants start on `DEFAULT_PLAN`. The old
+  `WEBHOOKS_PER_TENANT` setting is gone (a system check warns if it is still set):
+  use the plan's `webhooks` limit.
 
 ### Closing a tenant, deleting an account
 

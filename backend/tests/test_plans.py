@@ -71,6 +71,18 @@ class TestLimits:
         again = owner.post("/api/invitations/", {"user": "dave", "role": "admin"}, format="json")
         assert again.status_code == 201
 
+    def test_reinviting_after_expiry_takes_a_seat(self, owner):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        make_user("dave"), make_user("erin")
+        owner.post("/api/invitations/", {"user": "dave"}, format="json")
+        Invitation.all_tenants.update(expires_at=timezone.now() - timedelta(days=1))
+        assert owner.post("/api/invitations/", {"user": "erin"}, format="json").status_code == 201
+        response = owner.post("/api/invitations/", {"user": "dave"}, format="json")
+        assert response.status_code == 403 and response.json()["resource"] == "members"
+
     def test_expired_and_declined_invitations_free_their_seat(self, owner, acme):
         make_user("dave"), make_user("erin")
         owner.post("/api/invitations/", {"user": "dave"}, format="json")
@@ -197,6 +209,11 @@ class TestChangingPlans:
         acme.refresh_from_db()
         assert acme.plan == "big"
         assert AuditEvent.all_tenants.filter(action="tenant.plan_changed").count() == 1
+
+
+def test_checks_warn_about_the_old_webhook_setting(monkeypatch):
+    monkeypatch.setenv("WEBHOOKS_PER_TENANT", "10")
+    assert "tenancy.W010" in {e.id for e in checks.run_checks()}
 
 
 def test_checks_catch_bad_plan_settings(settings):

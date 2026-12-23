@@ -100,18 +100,21 @@ def usage(tenant: Tenant) -> dict[str, dict]:
     }
 
 
-def enforce(tenant: Tenant, resource: str, *, adding: int = 1, used: int | None = None) -> None:
+def enforce(
+    tenant: Tenant, resource: str, *, adding: int = 1, used: Callable[[], int] | None = None
+) -> None:
     """Raise ``LimitReached`` unless ``adding`` more fit. Call inside the transaction
     that adds them: the tenant row stays locked until it ends.
 
-    ``used`` overrides the count, for callers that know better (accepting an
-    invitation turns a pending one into a member, so it adds nothing).
+    ``used`` replaces the usual count, for callers that know better (accepting
+    an invitation counts members only). It is called after the lock is taken,
+    so it sees every change committed before.
     """
     cap = limit(tenant, resource)
     if cap is None:
         return
     Tenant.objects.select_for_update().filter(pk=tenant.pk).first()
-    current = COUNTERS[resource](tenant) if used is None else used
+    current = COUNTERS[resource](tenant) if used is None else used()
     if current + adding > cap:
         raise LimitReached(resource, cap, label(tenant))
 

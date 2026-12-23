@@ -63,11 +63,21 @@ def check_row_level_security(app_configs=None, databases=None, **kwargs):
 
 @register()
 def check_plans(app_configs=None, **kwargs):
+    import os
+
     from django.conf import settings
 
     from .plans import COUNTERS
 
     errors = []
+    if "WEBHOOKS_PER_TENANT" in os.environ:
+        errors.append(
+            Warning(
+                "WEBHOOKS_PER_TENANT is no longer used: webhooks are limited by plan.",
+                hint='Set the "webhooks" limit in PLANS instead.',
+                id="tenancy.W010",
+            )
+        )
     if settings.DEFAULT_PLAN not in settings.PLANS:
         errors.append(
             Error(

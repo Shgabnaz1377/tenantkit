@@ -150,7 +150,8 @@ function submitCode() {
     </template>
     <template v-else-if="mode === 'sent'">
       <p class="notice" role="status" data-testid="link-sent">
-        If an account matches, a sign-in link is on its way. It works once, for 15 minutes.
+        If an account with a confirmed address matches, a sign-in link is on its way. It works once,
+        for 15 minutes.
       </p>
       <button class="button button--ghost" type="button" @click="mode = 'password'">
         Sign in with a password instead

@@ -6,7 +6,7 @@ import pytest
 from django.contrib.auth import get_user_model
 from django.core import signing
 
-from accounts.emails import LINK_SALT, sign_in_link
+from accounts.emails import LINK_SALT, mark_verified, sign_in_link
 from accounts.models import VerifiedEmail
 
 from .conftest import PASSWORD
@@ -21,6 +21,13 @@ LOGIN_2FA = "/api/auth/login/2fa/"
 @pytest.fixture
 def commit(django_capture_on_commit_callbacks):
     return lambda: django_capture_on_commit_callbacks(execute=True)
+
+
+@pytest.fixture(autouse=True)
+def _confirmed(request):
+    """Links go only to confirmed addresses; alice's is, in these tests."""
+    if "alice" in request.fixturenames:
+        mark_verified(request.getfixturevalue("alice"))
 
 
 def token_of(link: str) -> str:
@@ -61,6 +68,13 @@ class TestRequest:
         assert ask(api, commit).status_code == 202
         assert mailoutbox == []
 
+    def test_no_mail_to_an_unconfirmed_address(self, api, commit, mailoutbox):
+        # A typo at sign-up, or someone else's address: not trusted with a sign-in.
+        get_user_model().objects.create_user("erin", "erin@example.com", PASSWORD)
+        assert ask(api, commit, user="erin").status_code == 202
+        assert ask(api, commit, user="erin@example.com").status_code == 202
+        assert mailoutbox == []
+
     def test_no_mail_for_an_inactive_account(self, alice, api, commit, mailoutbox):
         alice.is_active = False
         alice.save()
@@ -91,12 +105,21 @@ class TestSignIn:
         assert again.status_code == 401
         assert "used or expired" in again.json()["detail"]
 
-    def test_confirms_the_address(self, api, commit, mailoutbox):
-        get_user_model().objects.create_user("erin", "erin@example.com", PASSWORD)
-        ask(api, commit, user="erin")
-        assert not VerifiedEmail.objects.filter(user__username="erin").exists()
-        assert use(api, link_params(mailoutbox[0])["link"]).status_code == 200
-        assert VerifiedEmail.objects.get(user__username="erin").email == "erin@example.com"
+    def test_an_address_that_stopped_being_confirmed(self, alice, api):
+        token = token_of(sign_in_link(alice))
+        VerifiedEmail.objects.filter(user=alice).delete()
+        assert use(api, token).status_code == 401
+
+    def test_locks_the_account_while_checking(self, alice, api):
+        """Two requests with one link: the second waits, then sees the new last_login."""
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        with CaptureQueriesContext(connection) as queries:
+            assert use(api, token_of(sign_in_link(alice))).status_code == 200
+        if connection.features.has_select_for_update:
+            locked = [q["sql"] for q in queries if "FOR UPDATE" in q["sql"]]
+            assert any("auth_user" in sql for sql in locked)
 
     def test_the_tenant_asked_for_when_requesting(self, alice, api, commit, mailoutbox):
         ask(api, commit, tenant="Globex")
@@ -176,3 +199,27 @@ class TestWithTwoFactor:
         assert done.json()["access"]
         # Finishing the sign-in spends the link.
         assert use(api, token).status_code == 401
+
+    def test_tells_the_owner_when_a_new_device_used_the_link(
+        self, alice, django_capture_on_commit_callbacks, mailoutbox
+    ):
+        from rest_framework.test import APIClient
+
+        from .test_notices import FIREFOX, IPHONE, sign_in
+
+        sign_in(FIREFOX)  # A known device.
+        enable(alice)
+        alice.refresh_from_db()  # That sign-in changed last_login.
+        mailoutbox.clear()
+        with django_capture_on_commit_callbacks(execute=True):
+            response = APIClient().post(
+                CONFIRM,
+                {"token": token_of(sign_in_link(alice))},
+                format="json",
+                HTTP_USER_AGENT=IPHONE,
+            )
+        assert response.json()["two_factor_required"] is True
+        assert [m.subject for m in mailoutbox] == [
+            "Your tenantkit sign-in link was used on a new device"
+        ]
+        assert "can read your email" in mailoutbox[0].body

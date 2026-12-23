@@ -14,7 +14,7 @@ Both send a link to the address on the account; the link goes to the SPA at
 * **Sign-in links** are signed over the user id and a stamp of the password
   hash, the last login and the address, and expire after
   ``SIGN_IN_LINK_TIMEOUT``. Signing in changes the last login, so a link works
-  once. Two-factor still asks for a code.
+  once. They go only to a confirmed address. Two-factor still asks for a code.
 
 Requests answer the same whether or not an account matches. A reset request
 always queues the same task, which looks the account up in the worker, so
@@ -211,7 +211,8 @@ def _sign_in_stamp(user) -> str:
     """Changes when the account signs in, or its password or address changes.
 
     Signing in updates ``last_login``, so a link works once: the sign-in it
-    starts is what kills it.
+    starts is what kills it. Links go only to a confirmed address: an address
+    nobody confirmed (a typo at sign-up, someone else's) must not open the account.
     """
     value = f"{user.password}|{user.last_login}|{(user.email or '').lower()}"
     return salted_hmac(LINK_SALT, value).hexdigest()[:20]
@@ -232,17 +233,21 @@ def sign_in_link(user, tenant: str | None = None) -> str:
 
 
 def read_sign_in_link(token: str):
-    """The user a sign-in link is for and the tenant it asked for; else AuthenticationFailed."""
+    """The user a sign-in link is for and the tenant it asked for; else AuthenticationFailed.
+
+    Call inside a transaction: the user row stays locked until it commits, so two
+    requests with the same link can't both pass before the first changes last_login.
+    """
     try:
         data = signing.loads(token, salt=LINK_SALT, max_age=settings.SIGN_IN_LINK_TIMEOUT)
     except signing.BadSignature as exc:
         raise AuthenticationFailed(BAD_SIGN_IN_LINK) from exc
-    user = get_user_model().objects.filter(pk=data.get("u"), is_active=True).first()
-    if user is None or not user.email:
+    users = get_user_model().objects.select_for_update()
+    user = users.filter(pk=data.get("u"), is_active=True).first()
+    if user is None or not is_verified(user):
         raise AuthenticationFailed(BAD_SIGN_IN_LINK)
     if not constant_time_compare(_sign_in_stamp(user), str(data.get("s", ""))):
         raise AuthenticationFailed(BAD_SIGN_IN_LINK)
-    mark_verified(user)  # The link was read at this address.
     return user, data.get("t")
 
 

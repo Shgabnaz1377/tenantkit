@@ -551,7 +551,11 @@ them off.
   button rather than signing in on page load, so a mail scanner that follows links
   spends nothing, and the token is taken out of the address bar. Two-factor still asks
   for a code: the link proves the inbox, not the phone. A link asked for on a tenant's
-  subdomain signs in to that tenant. Using it confirms the address too.
+  subdomain signs in to that tenant. Links go only to a confirmed address, since an
+  address nobody confirmed (a typo at sign-up, or someone else's) must not open the
+  account, and with two-factor on, a link opened on a new device warns the owner.
+  Checking the link locks the user row until the sign-in is saved, so two requests with
+  one link can't both get in.
 - **Your account page** changes the password (asks for the current one, signs out every
   other device and gives this one fresh tokens) and the email address. A new address
   takes effect only when a link sent to it is opened, and the old address is told

@@ -31,11 +31,17 @@ def send_sign_in_link_email(identifier: str, tenant: str | None = None) -> bool:
     """Look the account up here, in the worker, so the request's timing reveals nothing."""
     from django.conf import settings
 
-    from .emails import find_account, first_in_cooldown, send_template_mail, sign_in_link
+    from .emails import (
+        find_account,
+        first_in_cooldown,
+        is_verified,
+        send_template_mail,
+        sign_in_link,
+    )
 
     user = find_account(identifier)
-    if user is None or not user.email:
-        return False
+    if user is None or not is_verified(user):
+        return False  # No account, or no confirmed address to trust with a sign-in.
     if not first_in_cooldown("sign-in-link", user.pk):
         return False
     context = {

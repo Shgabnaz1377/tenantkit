@@ -23,6 +23,12 @@ KINDS = {
         "Signing in there still needs your two-factor code, so nobody is in, but whoever "
         "it was knows your password.",
     ),
+    "sign_in_link_on_new_device": (
+        "Your tenantkit sign-in link was used on a new device",
+        "A sign-in link sent to your email was just opened on a device your account hasn't "
+        "used. Signing in there still needs your two-factor code, so nobody is in, but "
+        "whoever it was can read your email.",
+    ),
     "api_key_created": (
         "A new tenantkit API key was made",
         "A new API key was made for your account. It can use your account's data in one "
@@ -70,6 +76,10 @@ _SYSTEMS = [
 ]
 
 
+# Notices that always name the device, even an unknown one.
+DEVICE_KINDS = ("new_sign_in", "password_on_new_device", "sign_in_link_on_new_device")
+
+
 def describe_agent(agent: str) -> str:
     """ "Firefox on macOS"; the same rules as the Account page's list."""
     if not agent:
@@ -94,9 +104,7 @@ def notify(user, kind: str, *, user_agent: str = "", ip_address: str | None = No
         return
     details = {
         "when": timezone.now().strftime("%Y-%m-%d %H:%M UTC"),
-        "device": describe_agent(user_agent)
-        if user_agent or kind in ("new_sign_in", "password_on_new_device")
-        else "",
+        "device": describe_agent(user_agent) if user_agent or kind in DEVICE_KINDS else "",
         "ip_address": ip_address or "",
     }
     queue(send_security_notice, user.pk, kind, details)

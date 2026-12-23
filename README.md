@@ -384,6 +384,45 @@ page; a key is sent as `Authorization: Api-Key tk_<prefix>_<secret>`.
 - The `ApiKey` table is tenant-scoped, under the same row-level security as the rest.
   Keys are listed (without the hash) in both data exports.
 
+### Webhooks
+
+Outgoing webhooks (`webhooks` app): owners and admins add URLs on the **Webhooks** page,
+and every event in the tenant's audit log is sent to them as a signed JSON `POST`.
+
+- An endpoint gets every action, or only those it picked (`GET /api/webhooks/events/`
+  lists them). New audit actions are webhook events for free, because events come from
+  `audit.signals.event_recorded`, sent by `record()`.
+- The body is `{id, type, created_at, tenant, actor, target, data}`. Headers:
+  `Tenantkit-Event`, `Tenantkit-Delivery` (the `id`, kept across retries so receivers
+  can drop repeats) and `Tenantkit-Signature: t=<unix time>,v1=<hex>`, an HMAC-SHA256
+  of `"<t>.<body>"` with the endpoint's secret. To check it:
+
+  ```python
+  expected = hmac.new(secret.encode(), f"{t}.".encode() + body, hashlib.sha256).hexdigest()
+  ok = hmac.compare_digest(expected, v1) and abs(time.time() - int(t)) < 300
+  ```
+
+  The secret (`whsec_...`) is shown when the endpoint is made or rotated, never again.
+- Any 2xx is a success. Anything else, including redirects (never followed) and
+  timeouts (`WEBHOOK_TIMEOUT`, 5 s), is retried after 1 min, 5 min, 30 min, 2 h and 8 h,
+  then marked failed. Retries are driven from the database by a Celery beat task that
+  runs every minute, so they survive a restarted worker, and a short lease stops two
+  workers sending the same delivery. After `WEBHOOK_DISABLE_AFTER_FAILURES` (30) failed
+  attempts in a row the endpoint turns itself off (audited as `webhook.disabled`);
+  turning it on again starts afresh.
+- **Requests can't reach internal hosts.** URLs must be `https`, with no user name or
+  password. Every address the host resolves to must be public (no loopback, private,
+  link-local such as cloud metadata, or reserved ranges), and the connection goes to
+  the address that was checked, with the certificate still verified for the host name,
+  so a second DNS answer can't swap in a private address. `WEBHOOK_ALLOW_HTTP` and
+  `WEBHOOK_ALLOW_PRIVATE` lift these rules for local development; `check --deploy`
+  warns if either is on.
+- The page shows each endpoint's recent deliveries with their status and response,
+  sends a test `ping`, and sends a finished delivery again. Deliveries are kept for
+  `WEBHOOK_DELIVERY_RETENTION_DAYS` (30). API keys can't manage webhooks: a key that
+  could add an endpoint could copy every future event out. Endpoints are in the tenant
+  export, without the secret. `WEBHOOKS_PER_TENANT` (10) caps them.
+
 ### Security notices
 
 The account owner gets a short email (`accounts/notices.py`) when:
@@ -638,6 +677,12 @@ All endpoints are under `/api/`. "Tenant" means the one resolved from the subdom
 | `GET` | `/api-keys/` | member | Your keys here (owners and admins: everyone's) |
 | `POST` | `/api-keys/` | member | `{name, read_only?, expires_in_days?}` → the key, shown once |
 | `DELETE` | `/api-keys/{id}/` | member | Revoke your key (owners and admins: any key) |
+| `GET` | `/webhooks/` · `/webhooks/events/` | owner/admin | The tenant's webhook endpoints · the event types they can ask for |
+| `POST` | `/webhooks/` | owner/admin | `{url, description?, events?}` → the endpoint with its `secret`, shown once |
+| `PATCH`/`DELETE` | `/webhooks/{id}/` | owner/admin | Change (`url`, `description`, `events`, `is_active`) or remove |
+| `POST` | `/webhooks/{id}/rotate-secret/` · `ping/` | owner/admin | `{secret}` · sends a test event → 202 |
+| `GET` | `/webhooks/{id}/deliveries/?status=&page=` | owner/admin | Recent deliveries, newest first |
+| `POST` | `/webhooks/{id}/deliveries/{delivery_id}/redeliver/` | owner/admin | Send a finished delivery again → 202 |
 | `GET` | `/projects/?status=&search=&ordering=&page=` | member | Paginated list of the tenant's projects |
 | `POST` | `/projects/` | member | Create (`name` is unique per tenant, case-insensitive) |
 | `GET`/`PATCH`/`PUT` | `/projects/{id}/` | member | Read or update; another tenant's id returns 404 |
@@ -709,7 +754,11 @@ backend/
                  resolution middleware, permissions, members rules, onboarding task,
                  seed_demo, row-level security (rls.py, db/postgresql/, checks.py)
   accounts/      JWT issuing (tenant claim), tenant-aware authentication, login/refresh/me
-  audit/         audit log: model, record(), admin-only API, retention task
+  audit/         audit log: model, record() (sends event_recorded), admin-only API,
+                 retention task
+  apikeys/       API keys: model, Api-Key authentication, API
+  webhooks/      outgoing webhooks: endpoints, deliveries, signing, safe HTTP client
+                 (net.py), retry and retention tasks
   projects/      example tenant-scoped resource: model, API, periodic task
   tests/         pytest suite
 frontend/
@@ -718,6 +767,7 @@ frontend/
   src/auth/      session store (tokens, tenant switching, theme loading)
   src/views/     Login, Sign-up, Projects (CRUD, search, paging), Members, Tenants,
                  Branding (live theme editor), Activity (audit log), Account,
+                 API keys, Webhooks,
                  password reset and email confirmation pages
   tests/         vitest
 ```

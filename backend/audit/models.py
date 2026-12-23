@@ -21,6 +21,11 @@ class AuditEvent(TenantScopedModel):
         TENANT_EXPORTED = "tenant.exported", "Tenant data exported"
         API_KEY_CREATED = "api_key.created", "API key created"
         API_KEY_REVOKED = "api_key.revoked", "API key revoked"
+        WEBHOOK_CREATED = "webhook.created", "Webhook added"
+        WEBHOOK_UPDATED = "webhook.updated", "Webhook changed"
+        WEBHOOK_DELETED = "webhook.deleted", "Webhook removed"
+        WEBHOOK_SECRET_ROTATED = "webhook.secret_rotated", "Webhook secret rotated"
+        WEBHOOK_DISABLED = "webhook.disabled", "Webhook turned off after failures"
 
     actor = models.ForeignKey(
         settings.AUTH_USER_MODEL,

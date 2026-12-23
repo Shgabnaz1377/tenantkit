@@ -1,0 +1,170 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+
+const api = {
+  listWebhooks: vi.fn(),
+  listWebhookEvents: vi.fn(),
+  createWebhook: vi.fn(),
+  updateWebhook: vi.fn(),
+  deleteWebhook: vi.fn(),
+  rotateWebhookSecret: vi.fn(),
+  pingWebhook: vi.fn(),
+  listWebhookDeliveries: vi.fn(),
+  redeliverWebhook: vi.fn(),
+  currentMembership: () => ({ name: 'Acme', slug: 'acme' }),
+}
+vi.mock('../src/auth/session.js', () => api)
+
+const { default: WebhooksView } = await import('../src/views/WebhooksView.vue')
+
+const events = [
+  { value: 'project.created', label: 'Project created' },
+  { value: 'member.joined', label: 'Member joined' },
+]
+const hook = {
+  id: 3,
+  url: 'https://example.com/in',
+  description: '',
+  events: ['project.created'],
+  is_active: true,
+  failure_streak: 0,
+  disabled_at: null,
+  created_at: '2026-01-01T00:00:00Z',
+}
+const delivery = {
+  id: 9,
+  event_type: 'ping',
+  status: 'failed',
+  attempts: 6,
+  response_status: 500,
+  error: 'HTTP 500',
+  created_at: '2026-01-01T00:00:00Z',
+  next_attempt_at: null,
+}
+const page = (results, extra = {}) => ({
+  count: results.length,
+  next: null,
+  previous: null,
+  results,
+  ...extra,
+})
+const button = (wrapper, text) => wrapper.findAll('button').find((b) => b.text() === text)
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  api.listWebhookEvents.mockResolvedValue(events)
+})
+
+describe('WebhooksView', () => {
+  it('adds a webhook for chosen events and shows the secret once', async () => {
+    api.listWebhooks.mockResolvedValueOnce([]).mockResolvedValueOnce([hook])
+    api.createWebhook.mockResolvedValueOnce({ ...hook, secret: 'whsec_abc' })
+    const wrapper = mount(WebhooksView)
+    await flushPromises()
+    expect(wrapper.find('[data-testid=no-webhooks]').exists()).toBe(true)
+    await wrapper.find('input[name=webhook_url]').setValue(' https://example.com/in ')
+    await wrapper.findAll('input[name=events_all]')[1].setValue()
+    const submit = wrapper.find('button[type=submit]')
+    expect(submit.attributes('disabled')).toBeDefined() // No event chosen yet.
+    await wrapper.find('[data-testid=event-choices] input[value="project.created"]').setValue(true)
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(api.createWebhook).toHaveBeenCalledWith({
+      url: 'https://example.com/in',
+      description: '',
+      events: ['project.created'],
+    })
+    expect(wrapper.find('[data-testid=webhook-secret-value]').text()).toBe('whsec_abc')
+    expect(wrapper.find('[data-testid=webhooks]').text()).toContain('Project created')
+    await button(wrapper, 'Done').trigger('click')
+    expect(wrapper.find('[data-testid=webhook-secret]').exists()).toBe(false)
+  })
+
+  it('shows field errors', async () => {
+    api.listWebhooks.mockResolvedValueOnce([])
+    const error = Object.assign(new Error('Bad'), { data: { url: ['Use an https:// URL.'] } })
+    api.createWebhook.mockRejectedValueOnce(error)
+    const wrapper = mount(WebhooksView)
+    await flushPromises()
+    await wrapper.find('input[name=webhook_url]').setValue('http://example.com')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.find('.field-error').text()).toContain('https://')
+    expect(api.createWebhook).toHaveBeenCalledWith(expect.objectContaining({ events: [] }))
+  })
+
+  it('sends a test, lists deliveries and sends one again', async () => {
+    api.listWebhooks.mockResolvedValue([hook])
+    api.listWebhookDeliveries.mockResolvedValue(page([delivery]))
+    const wrapper = mount(WebhooksView)
+    await flushPromises()
+    await button(wrapper, 'Send test').trigger('click')
+    await flushPromises()
+    expect(api.pingWebhook).toHaveBeenCalledWith(3)
+    const table = wrapper.find('[data-testid=deliveries]')
+    expect(table.text()).toContain('HTTP 500')
+    expect(table.text()).toContain('6 attempts')
+    await button(wrapper, 'Send again').trigger('click')
+    await flushPromises()
+    expect(api.redeliverWebhook).toHaveBeenCalledWith(3, 9)
+    await button(wrapper, 'Hide deliveries').trigger('click')
+    expect(wrapper.find('[data-testid=deliveries]').exists()).toBe(false)
+  })
+
+  it('pages through deliveries', async () => {
+    api.listWebhooks.mockResolvedValue([hook])
+    api.listWebhookDeliveries
+      .mockResolvedValueOnce(page([delivery], { next: 'x' }))
+      .mockResolvedValueOnce(page([], { previous: 'y' }))
+    const wrapper = mount(WebhooksView)
+    await flushPromises()
+    await button(wrapper, 'Deliveries').trigger('click')
+    await flushPromises()
+    await button(wrapper, 'Older').trigger('click')
+    await flushPromises()
+    expect(api.listWebhookDeliveries).toHaveBeenLastCalledWith(3, 2)
+    expect(wrapper.find('[data-testid=deliveries]').text()).toContain('Nothing sent yet.')
+  })
+
+  it('rotates the secret, turns off and removes', async () => {
+    api.listWebhooks
+      .mockResolvedValueOnce([hook])
+      .mockResolvedValueOnce([{ ...hook, is_active: false }])
+      .mockResolvedValueOnce([])
+    api.rotateWebhookSecret.mockResolvedValueOnce({ secret: 'whsec_new' })
+    const wrapper = mount(WebhooksView)
+    await flushPromises()
+    await button(wrapper, 'New secret').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid=webhook-secret-value]').text()).toBe('whsec_new')
+    await button(wrapper, 'Turn off').trigger('click')
+    await flushPromises()
+    expect(api.updateWebhook).toHaveBeenCalledWith(3, { is_active: false })
+    expect(button(wrapper, 'Send test').attributes('disabled')).toBeDefined()
+    await button(wrapper, 'Remove').trigger('click')
+    await flushPromises()
+    expect(api.deleteWebhook).toHaveBeenCalledWith(3)
+    expect(wrapper.find('[data-testid=webhook-secret]').exists()).toBe(false)
+  })
+
+  it('says when a webhook turned itself off', async () => {
+    api.listWebhooks.mockResolvedValueOnce([
+      { ...hook, events: [], is_active: false, disabled_at: '2026-01-02T00:00:00Z' },
+    ])
+    const wrapper = mount(WebhooksView)
+    await flushPromises()
+    const text = wrapper.find('[data-testid=webhooks]').text()
+    expect(text).toContain('All events')
+    expect(text).toContain('after repeated failures')
+  })
+
+  it('shows errors from actions', async () => {
+    api.listWebhooks.mockResolvedValueOnce([hook])
+    api.pingWebhook.mockRejectedValueOnce(new Error('Turn the webhook on first.'))
+    const wrapper = mount(WebhooksView)
+    await flushPromises()
+    await button(wrapper, 'Send test').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[role=alert]').text()).toBe('Turn the webhook on first.')
+  })
+})

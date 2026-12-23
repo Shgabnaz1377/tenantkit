@@ -55,6 +55,7 @@ INSTALLED_APPS = [
     "projects",
     "audit",
     "apikeys",
+    "webhooks",
 ]
 
 MIDDLEWARE = [
@@ -228,6 +229,15 @@ AUDIT_RETENTION_DAYS = env_int("AUDIT_RETENTION_DAYS", 365)
 # API keys a user may hold in one tenant.
 API_KEYS_PER_USER = env_int("API_KEYS_PER_USER", 10)
 
+# Outgoing webhooks (webhooks/). Endpoints must be public https URLs; the two
+# ALLOW_ settings are for local development and tests, never production.
+WEBHOOKS_PER_TENANT = env_int("WEBHOOKS_PER_TENANT", 10)
+WEBHOOK_TIMEOUT = env_int("WEBHOOK_TIMEOUT", 5)
+WEBHOOK_DISABLE_AFTER_FAILURES = env_int("WEBHOOK_DISABLE_AFTER_FAILURES", 30)
+WEBHOOK_DELIVERY_RETENTION_DAYS = env_int("WEBHOOK_DELIVERY_RETENTION_DAYS", 30)
+WEBHOOK_ALLOW_HTTP = env_bool("WEBHOOK_ALLOW_HTTP", default=False)
+WEBHOOK_ALLOW_PRIVATE = env_bool("WEBHOOK_ALLOW_PRIVATE", default=False)
+
 # Email the account owner (at a confirmed address) when its security changes:
 # a sign-in from a new device, password, two-factor, recovery codes.
 SECURITY_NOTICES = env_bool("SECURITY_NOTICES", True)
@@ -286,6 +296,14 @@ CELERY_BEAT_SCHEDULE = {
     "prune-audit-log": {
         "task": "audit.tasks.prune_audit_log",
         "schedule": crontab(hour=4, minute=0),
+    },
+    "retry-webhook-deliveries": {
+        "task": "webhooks.tasks.retry_webhook_deliveries",
+        "schedule": crontab(),  # Every minute.
+    },
+    "prune-webhook-deliveries": {
+        "task": "webhooks.tasks.prune_webhook_deliveries",
+        "schedule": crontab(hour=4, minute=15),
     },
     "flush-expired-tokens": {
         "task": "accounts.tasks.flush_expired_tokens",

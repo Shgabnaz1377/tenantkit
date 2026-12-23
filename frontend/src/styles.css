@@ -440,3 +440,75 @@ select:focus,
   min-width: 0;
   max-width: 18rem;
 }
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.events {
+  border: 1px solid var(--tk-color-border);
+  border-radius: 6px;
+  padding: 0.5rem 1rem 0.75rem;
+}
+
+.events__list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  gap: 0.25rem 1rem;
+  margin: 0.25rem 0 0 1.5rem;
+}
+
+.url {
+  word-break: break-all;
+}
+
+.list__actions--wrap {
+  flex-wrap: wrap;
+}
+
+.deliveries {
+  flex-basis: 100%;
+  overflow-x: auto;
+}
+
+.deliveries table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.deliveries th,
+.deliveries td {
+  text-align: left;
+  padding: 0.35rem 0.5rem;
+  border-bottom: 1px solid var(--tk-color-border);
+  vertical-align: baseline;
+}
+
+.badge--succeeded {
+  background: var(--tk-color-primary-soft);
+  border-color: var(--tk-color-primary);
+}
+
+.badge--failed {
+  color: #b91c1c;
+  border-color: currentColor;
+}
+
+.badge--pending {
+  border-style: dashed;
+}
+
+.form label.checkbox {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 400;
+}

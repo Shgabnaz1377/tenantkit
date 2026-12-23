@@ -20,5 +20,8 @@ export const backendEnv = {
   // Every test signs in from the same address; the real limit (30/min) would trip
   // as the suite grows. The per-username limit stays as configured.
   THROTTLE_AUTH_IP: '600/min',
+  // The webhook test receives on http://127.0.0.1; never set these in production.
+  WEBHOOK_ALLOW_HTTP: '1',
+  WEBHOOK_ALLOW_PRIVATE: '1',
   DATABASE_URL: process.env.E2E_DATABASE_URL ?? `sqlite:///${backendDir}/e2e.sqlite3`,
 }

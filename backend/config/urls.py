@@ -31,4 +31,5 @@ urlpatterns = [
     path("api/", include("projects.urls")),
     path("api/", include("audit.urls")),
     path("api/", include("apikeys.urls")),
+    path("api/", include("webhooks.urls")),
 ]

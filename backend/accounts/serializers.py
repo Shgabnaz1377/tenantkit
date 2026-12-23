@@ -2,6 +2,7 @@ from django.contrib.auth import authenticate, get_user_model, password_validatio
 from django.contrib.auth.models import update_last_login
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
+from django.utils import timezone
 from rest_framework import exceptions, serializers
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.settings import api_settings
@@ -13,7 +14,23 @@ from tenancy.serializers import MembershipTenantSerializer
 from tenancy.services import create_tenant
 from tenancy.validators import validate_tenant_slug
 
+from .models import SessionCutoff
 from .tokens import access_token_for, active_memberships, find_membership, issue_token_pair
+
+
+def issued_before_cutoff(user, token) -> bool:
+    """True if "sign out everywhere" happened after ``token`` was issued.
+
+    ``iat`` has whole-second precision, so a token from the same second as the
+    cutoff is let through here; the blacklist (filled at the same moment)
+    catches those that existed then.
+    """
+    try:
+        cutoff = user.session_cutoff.not_before
+    except SessionCutoff.DoesNotExist:
+        return False
+    issued_at = token.get("iat")
+    return issued_at is None or issued_at < int(cutoff.timestamp())
 
 
 def _requested_slug(attrs, request) -> str | None:
@@ -69,9 +86,18 @@ class TenantRefreshSerializer(serializers.Serializer):
             raise exceptions.AuthenticationFailed(str(exc), code="token_not_valid") from exc
 
         user_id = refresh.get(api_settings.USER_ID_CLAIM)
-        user = get_user_model().objects.filter(pk=user_id, is_active=True).first()
+        user = (
+            get_user_model()
+            .objects.filter(pk=user_id, is_active=True)
+            .select_related("session_cutoff")
+            .first()
+        )
         if user is None:
             raise exceptions.AuthenticationFailed("User not found or inactive.")
+        if issued_before_cutoff(user, refresh):
+            raise exceptions.AuthenticationFailed(
+                "This session was signed out. Sign in again.", code="token_not_valid"
+            )
 
         membership = _membership_or_403(user, _requested_slug(attrs, request))
         return {
@@ -156,11 +182,17 @@ class LogoutSerializer(serializers.Serializer):
             refresh.blacklist()
             return 1
         user_id = refresh.get(api_settings.USER_ID_CLAIM)
-        outstanding = OutstandingToken.objects.filter(
-            user_id=user_id, blacklistedtoken__isnull=True
-        )
-        revoked = [BlacklistedToken(token=token) for token in outstanding]
-        BlacklistedToken.objects.bulk_create(revoked, ignore_conflicts=True)
+        with transaction.atomic():
+            # The cutoff covers every refresh token, even ones with no blacklist row;
+            # blacklisting the known ones as well keeps the token tables truthful.
+            SessionCutoff.objects.update_or_create(
+                user_id=user_id, defaults={"not_before": timezone.now()}
+            )
+            outstanding = OutstandingToken.objects.filter(
+                user_id=user_id, blacklistedtoken__isnull=True
+            )
+            revoked = [BlacklistedToken(token=token) for token in outstanding]
+            BlacklistedToken.objects.bulk_create(revoked, ignore_conflicts=True)
         return len(revoked)
 
 

@@ -1,7 +1,12 @@
 """Logout (refresh-token revocation) and rate limits on the token endpoints."""
 
+from datetime import timedelta
+
 import pytest
+from django.utils import timezone
 from rest_framework.throttling import SimpleRateThrottle
+
+from .conftest import PASSWORD
 
 REFRESH = "/api/auth/refresh/"
 LOGOUT = "/api/auth/logout/"
@@ -51,13 +56,15 @@ class TestLogout:
 @pytest.fixture
 def tight_limits(monkeypatch):
     monkeypatch.setattr(
-        SimpleRateThrottle, "THROTTLE_RATES", {"auth_ip": "5/min", "auth_user": "3/min"}
+        SimpleRateThrottle,
+        "THROTTLE_RATES",
+        {"auth_ip": "5/min", "auth_user_failures": "3/min", "auth_refresh": "8/min"},
     )
 
 
-def _attempt(api, username, ip="10.0.0.1"):
+def _attempt(api, username, ip="10.0.0.1", password="wrong"):
     return api.post(
-        LOGIN, {"username": username, "password": "wrong"}, format="json", REMOTE_ADDR=ip
+        LOGIN, {"username": username, "password": password}, format="json", REMOTE_ADDR=ip
     )
 
 
@@ -69,11 +76,24 @@ class TestThrottling:
         codes = [_attempt(api, "alice", ip=f"10.0.0.{i}").status_code for i in range(4)]
         assert codes == [401, 401, 401, 429]
 
-    def test_username_limit_ignores_case(self, alice, api):
+    def test_throttled_user_gets_429_even_with_the_right_password(self, alice, api):
+        for i in range(3):
+            _attempt(api, "alice", ip=f"10.0.4.{i}")
+        assert _attempt(api, "alice", ip="10.0.4.9", password=PASSWORD).status_code == 429
+
+    def test_successful_logins_do_not_use_up_the_budget(self, alice, api):
+        # A stranger can't lock alice out by logging in as... alice. And her own
+        # frequent sign-ins (new devices, tabs) never count against her.
         codes = [
-            _attempt(api, name, ip=f"10.0.1.{i}").status_code
-            for i, name in enumerate(["alice", "ALICE", "Alice", "aLiCe"])
+            _attempt(api, "alice", ip=f"10.0.5.{i}", password=PASSWORD).status_code
+            for i in range(5)
         ]
+        assert codes == [200] * 5
+        assert _attempt(api, "alice", ip="10.0.5.9").status_code == 401
+
+    def test_username_limit_ignores_case(self, alice, api):
+        names = ["alice", "ALICE", "Alice", "aLiCe"]
+        codes = [_attempt(api, n, ip=f"10.0.1.{i}").status_code for i, n in enumerate(names)]
         assert codes[-1] == 429
 
     def test_one_ip_trying_many_users_is_throttled(self, db, api):
@@ -87,13 +107,55 @@ class TestThrottling:
         assert response.status_code == 429
         assert int(response["Retry-After"]) > 0
 
-    def test_refresh_is_ip_throttled(self, db, api):
+    def test_refresh_has_its_own_higher_limit(self, alice, login, api):
+        # Five logins use up the strict sign-in budget for this IP...
+        refresh = None
+        for _ in range(5):
+            refresh = api.post(
+                LOGIN,
+                {"username": "alice", "password": PASSWORD},
+                format="json",
+                REMOTE_ADDR="10.0.3.1",
+            ).json()["refresh"]
+        # ...but refreshing from the same IP still works, up to its own limit.
         codes = [
-            api.post(REFRESH, {"refresh": "x"}, format="json", REMOTE_ADDR="10.0.3.1").status_code
-            for _ in range(6)
+            api.post(
+                REFRESH, {"refresh": refresh}, format="json", REMOTE_ADDR="10.0.3.1"
+            ).status_code
+            for _ in range(9)
         ]
-        assert codes[-1] == 429
+        assert codes == [200] * 8 + [429]
 
     def test_authenticated_api_is_not_throttled(self, alice, client_for):
         client = client_for("alice", "acme")
         assert all(client.get("/api/projects/").status_code == 200 for _ in range(10))
+
+
+@pytest.mark.django_db
+class TestSignOutEverywhereCutoff:
+    def test_covers_tokens_the_blacklist_never_saw(self, alice, login, api, monkeypatch):
+        from rest_framework_simplejwt.token_blacklist.models import OutstandingToken
+
+        old = login("alice")["refresh"]
+        # Simulate a token minted before token_blacklist was installed.
+        OutstandingToken.objects.all().delete()
+        current = login("alice")["refresh"]
+
+        # The cutoff lands in a later second than the tokens' iat.
+        later = timezone.now() + timedelta(seconds=2)
+        monkeypatch.setattr("accounts.serializers.timezone.now", lambda: later)
+        response = api.post(LOGOUT, {"refresh": current, "everywhere": True}, format="json")
+        assert response.status_code == 204
+        refused = api.post(REFRESH, {"refresh": old}, format="json")
+        assert refused.status_code == 401
+
+    def test_new_sign_in_after_cutoff_works(self, alice, login, api):
+        current = login("alice")["refresh"]
+        api.post(LOGOUT, {"refresh": current, "everywhere": True}, format="json")
+        fresh = login("alice")["refresh"]
+        assert api.post(REFRESH, {"refresh": fresh}, format="json").status_code == 200
+
+    def test_cutoff_is_per_user(self, alice, bob, login, api):
+        bobs = login("bob")["refresh"]
+        api.post(LOGOUT, {"refresh": login("alice")["refresh"], "everywhere": True}, format="json")
+        assert api.post(REFRESH, {"refresh": bobs}, format="json").status_code == 200

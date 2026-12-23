@@ -1,7 +1,7 @@
 from django.conf import settings
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import status
-from rest_framework.exceptions import NotFound
+from rest_framework.exceptions import AuthenticationFailed, NotFound
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -19,7 +19,7 @@ from .serializers import (
     SignupSerializer,
     TenantRefreshSerializer,
 )
-from .throttles import AuthIPThrottle, AuthUsernameThrottle
+from .throttles import AuthIPThrottle, AuthRefreshThrottle, LoginFailureThrottle
 from .tokens import active_memberships
 
 
@@ -28,7 +28,7 @@ class PublicAuthView(APIView):
 
     authentication_classes = []
     permission_classes = [AllowAny]
-    throttle_classes = [AuthIPThrottle]
+    throttle_classes = [AuthRefreshThrottle]
 
     def get_authenticate_header(self, request):
         return 'Bearer realm="api"'
@@ -37,7 +37,14 @@ class PublicAuthView(APIView):
 class LoginView(PublicAuthView):
     """Username/password -> SSO refresh token + access token for one tenant."""
 
-    throttle_classes = [AuthIPThrottle, AuthUsernameThrottle]
+    throttle_classes = [AuthIPThrottle, LoginFailureThrottle]
+
+    def get_throttles(self):
+        # DRF builds new instances on every call; keep the ones that checked this
+        # request, so the failure is recorded on the same key.
+        if not hasattr(self, "_throttles"):
+            self._throttles = super().get_throttles()
+        return self._throttles
 
     @extend_schema(
         tags=["auth"],
@@ -51,12 +58,20 @@ class LoginView(PublicAuthView):
     )
     def post(self, request):
         serializer = LoginSerializer(data=request.data, context={"request": request})
-        serializer.is_valid(raise_exception=True)
+        try:
+            serializer.is_valid(raise_exception=True)
+        except AuthenticationFailed:
+            for throttle in self.get_throttles():
+                if isinstance(throttle, LoginFailureThrottle):
+                    throttle.record_failure()
+            raise
         return Response(serializer.validated_data)
 
 
 class SignupView(PublicAuthView):
     """Self-service sign-up: a new user plus their first tenant, already signed in."""
+
+    throttle_classes = [AuthIPThrottle]
 
     @extend_schema(
         tags=["auth"],

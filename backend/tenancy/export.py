@@ -88,7 +88,8 @@ def export_tenant(tenant: Tenant) -> dict:
                     "invited_by": i.invited_by.get_username() if i.invited_by else None,
                     "created_at": _when(i.created_at),
                     "expires_at": _when(i.expires_at),
-                    "declined_at": _when(i.declined_at),
+                    # No declined_at: a declined invitation stays "pending" for the
+                    # tenant so it can't learn the identifier belongs to an account.
                 }
                 for i in Invitation.objects.select_related("invited_by").order_by("created_at")
             ],
@@ -98,7 +99,11 @@ def export_tenant(tenant: Tenant) -> dict:
 
 
 def export_account(user) -> dict:
+    """What the app holds about ``user``, limited to tenants they still belong to:
+    their rows in a tenant they left (a project they owned, which others may have
+    edited since) are that tenant's data now, not theirs to take."""
     with no_tenant():
+        tenant_ids = list(Membership.objects.filter(user=user).values_list("tenant_id", flat=True))
         document = {
             "format": "tenantkit.account-export",
             "version": FORMAT_VERSION,
@@ -128,10 +133,12 @@ def export_account(user) -> dict:
                     "role": i.role,
                     "created_at": _when(i.created_at),
                 }
-                for i in Invitation.all_tenants.filter(invited_by=user)
+                for i in Invitation.all_tenants.filter(invited_by=user, tenant_id__in=tenant_ids)
                 .select_related("tenant")
                 .order_by("created_at")
             ],
         }
-        document.update(_sections(account_export, sender=type(user), user=user))
+        document.update(
+            _sections(account_export, sender=type(user), user=user, tenant_ids=tenant_ids)
+        )
     return document

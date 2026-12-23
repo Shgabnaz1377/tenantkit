@@ -17,5 +17,7 @@ tenant_export = Signal()
 
 # Sent when a user downloads their own data, with no tenant active (the
 # receiver reaches every tenant through ``all_tenants``). Each receiver returns
-# ``(section_name, json_ready_data)``. Receivers get: sender=User, user=<User>.
+# ``(section_name, json_ready_data)``. Receivers get: sender=User, user=<User>,
+# tenant_ids=<ids of the tenants the user still belongs to>; rows in any other
+# tenant must stay out.
 account_export = Signal()

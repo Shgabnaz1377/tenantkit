@@ -44,6 +44,14 @@ class TestTenantExport:
         assert {e["data"].get("name") for e in doc["audit_log"]} == {"Acme roadmap"}
         assert "Globex" not in response.content.decode()
 
+    def test_does_not_reveal_who_declined(self, data, client_for, acme):
+        from django.utils import timezone
+
+        with tenant_context(acme):
+            Invitation.objects.update(declined_at=timezone.now())
+        doc = client_for("alice", "acme").get(TENANT_EXPORT).json()
+        assert all("declined_at" not in i for i in doc["invitations"])
+
     def test_is_recorded_after_building(self, data, client_for, acme):
         doc = client_for("alice", "acme").get(TENANT_EXPORT).json()
         assert "tenant.exported" not in [e["action"] for e in doc["audit_log"]]
@@ -91,6 +99,14 @@ class TestAccountExport:
         assert doc["email_verification"]["current_email_verified"] is False
         # Other people's things stay out.
         assert "Globex secret" not in response.content.decode()
+
+    def test_leaves_out_tenants_the_user_left(self, data, alice, globex, client_for):
+        record(globex, Action.MEMBER_INVITED, actor=alice, data={"identifier": "x"})
+        Membership.objects.filter(user=alice, tenant=globex).delete()
+        doc = client_for("alice", "acme").get(ACCOUNT_EXPORT).json()
+        assert [p["name"] for p in doc["projects_owned"]] == ["Acme roadmap"]
+        assert {e["tenant"] for e in doc["activity"]} == {"acme"}
+        assert "globex" not in str(doc)
 
     def test_works_without_a_tenant(self, db, api, login):
         from django.contrib.auth import get_user_model

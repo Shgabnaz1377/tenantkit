@@ -427,8 +427,11 @@ later would need that account's address confirmed first, and is left as an exten
   logged as `tenant.exported`.
 - Anyone downloads what the app holds about them at `GET /api/auth/account/export/`:
   profile, memberships, invitations they sent, projects they own and everything they
-  did, in every tenant (`format: "tenantkit.account-export"`). Only their own rows are
-  included, never other members' projects.
+  did, in each tenant they still belong to (`format: "tenantkit.account-export"`).
+  Only their own rows are included, never other members' projects. Rows in a tenant
+  they left stay out: a project they owned there is that tenant's data now.
+- Declined invitations are exported without `declined_at`, as in the API, so an owner
+  can't learn that an identifier belongs to a real account.
 - Apps add sections through the `tenant_export` and `account_export` signals and return
   `(section_name, data)`. `projects/export.py` and `audit/export.py` are the examples,
   so `tenancy` never imports them. A new app that stores tenant data should add one.

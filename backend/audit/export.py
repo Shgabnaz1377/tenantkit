@@ -10,10 +10,10 @@ def tenant_section(sender, tenant, **kwargs):
     return "audit_log", AuditEventSerializer(events.iterator(), many=True).data
 
 
-def account_section(sender, user, **kwargs):
-    """``account_export`` receiver: what this user did, in every tenant."""
+def account_section(sender, user, tenant_ids, **kwargs):
+    """``account_export`` receiver: what this user did, in their tenants."""
     events = (
-        AuditEvent.all_tenants.filter(actor=user)
+        AuditEvent.all_tenants.filter(actor=user, tenant_id__in=tenant_ids)
         .select_related("tenant")
         .order_by("created_at", "id")
     )

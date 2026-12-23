@@ -20,10 +20,10 @@ def tenant_section(sender, tenant, **kwargs):
     return "projects", [_row(p) for p in projects]
 
 
-def account_section(sender, user, **kwargs):
-    """``account_export`` receiver: projects this user owns, in every tenant."""
+def account_section(sender, user, tenant_ids, **kwargs):
+    """``account_export`` receiver: projects this user owns, in their tenants."""
     projects = (
-        Project.all_tenants.filter(owner=user)
+        Project.all_tenants.filter(owner=user, tenant_id__in=tenant_ids)
         .select_related("owner", "tenant")
         .order_by("created_at", "id")
     )

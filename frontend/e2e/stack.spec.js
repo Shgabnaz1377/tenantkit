@@ -1,3 +1,5 @@
+import { createHmac } from 'node:crypto'
+import { createServer } from 'node:http'
 import { expect, test } from '@playwright/test'
 import { cssVar, expectProjects, signIn, switchTenant } from './helpers.js'
 
@@ -97,5 +99,48 @@ test.describe('API keys', () => {
     await page.getByTestId('keys').getByRole('button', { name: 'Revoke' }).click()
     await expect(page.getByTestId('no-keys')).toBeVisible()
     expect((await call('GET')).status).toBe(401)
+  })
+})
+
+test.describe('webhooks', () => {
+  test('sends signed events to the endpoint and logs the delivery', async ({ page }) => {
+    const received = []
+    const server = createServer((request, response) => {
+      let body = ''
+      request.on('data', (chunk) => (body += chunk))
+      request.on('end', () => {
+        received.push({ headers: request.headers, body })
+        response.writeHead(204).end()
+      })
+    })
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const url = `http://127.0.0.1:${server.address().port}/hooks`
+    try {
+      await signIn(page, 'bob') // owner of globex
+      await page.getByRole('link', { name: 'Webhooks' }).click()
+      await page.fill('input[name=webhook_url]', url)
+      await page.getByRole('button', { name: 'Add webhook' }).click()
+      const secret = await page.getByTestId('webhook-secret-value').innerText()
+      expect(secret).toMatch(/^whsec_/)
+      await page.getByRole('button', { name: 'Done' }).click()
+
+      await page.getByRole('button', { name: 'Send test' }).click()
+      const deliveries = page.getByTestId('deliveries')
+      await expect(deliveries.getByRole('row', { name: /ping .* succeeded/ })).toBeVisible()
+      // The webhook's own "added" event went out too.
+      await expect(
+        deliveries.getByRole('row', { name: /webhook\.created .* succeeded/ }),
+      ).toBeVisible()
+
+      const ping = received.find((r) => r.headers['tenantkit-event'] === 'ping')
+      expect(JSON.parse(ping.body)).toMatchObject({ type: 'ping', tenant: 'globex', actor: 'bob' })
+      const [, t, v1] = ping.headers['tenantkit-signature'].match(/^t=(\d+),v1=([0-9a-f]+)$/)
+      expect(createHmac('sha256', secret).update(`${t}.${ping.body}`).digest('hex')).toBe(v1)
+
+      await page.getByRole('button', { name: 'Remove' }).click()
+      await expect(page.getByTestId('no-webhooks')).toBeVisible()
+    } finally {
+      server.close()
+    }
   })
 })

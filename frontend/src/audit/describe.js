@@ -29,6 +29,18 @@ export function describeEvent(event) {
       return `${who} created API key “${event.data.name}”${event.data.read_only ? ' (read only)' : ''}`
     case 'api_key.revoked':
       return `${who} revoked ${event.data.owner}'s API key “${event.data.name}”`
+    case 'webhook.created':
+      return `${who} added a webhook to ${event.data.url}`
+    case 'webhook.updated':
+      if (Object.keys(event.data).length === 1 && 'is_active' in event.data)
+        return `${who} turned the webhook to ${what} ${event.data.is_active ? 'on' : 'off'}`
+      return `${who} changed the webhook to ${what} (${Object.keys(event.data).join(', ')})`
+    case 'webhook.deleted':
+      return `${who} removed the webhook to ${event.data.url}`
+    case 'webhook.secret_rotated':
+      return `${who} rotated the secret of the webhook to ${what}`
+    case 'webhook.disabled':
+      return `The webhook to ${event.data.url} turned off after ${event.data.failures} failed attempts`
     case 'tenant.exported':
       return `${who} downloaded the tenant's data`
     case 'tenant.closed':

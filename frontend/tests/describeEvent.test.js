@@ -28,6 +28,20 @@ describe('describeEvent', () => {
     ['tenant.exported', {}, "alice downloaded the tenant's data"],
     ['api_key.created', { name: 'CI', read_only: true }, 'alice created API key “CI” (read only)'],
     ['api_key.revoked', { name: 'CI', owner: 'bob' }, "alice revoked bob's API key “CI”"],
+    ['webhook.created', { url: 'https://x.test/' }, 'alice added a webhook to https://x.test/'],
+    ['webhook.updated', { is_active: false }, 'alice turned the webhook to dave off'],
+    [
+      'webhook.updated',
+      { url: 'u', events: [] },
+      'alice changed the webhook to dave (url, events)',
+    ],
+    ['webhook.deleted', { url: 'https://x.test/' }, 'alice removed the webhook to https://x.test/'],
+    ['webhook.secret_rotated', {}, 'alice rotated the secret of the webhook to dave'],
+    [
+      'webhook.disabled',
+      { url: 'https://x.test/', failures: 30 },
+      'The webhook to https://x.test/ turned off after 30 failed attempts',
+    ],
     [
       'theme.updated',
       { primary_color: {}, logo_url: {} },

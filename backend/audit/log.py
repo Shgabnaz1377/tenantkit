@@ -8,6 +8,7 @@ from tenancy.context import tenant_context
 from tenancy.models import Tenant
 
 from .models import AuditEvent
+from .signals import event_recorded
 
 Action = AuditEvent.Action
 
@@ -28,7 +29,7 @@ def record(
     changed, never secrets.
     """
     with tenant_context(tenant):
-        return AuditEvent.objects.create(
+        event = AuditEvent.objects.create(
             actor=actor if actor is not None and actor.is_authenticated else None,
             actor_username=getattr(actor, "username", "") or "",
             action=action,
@@ -37,3 +38,5 @@ def record(
             target_repr=str(target)[:200] if target is not None else "",
             data=data or {},
         )
+        event_recorded.send(sender=AuditEvent, event=event)
+    return event

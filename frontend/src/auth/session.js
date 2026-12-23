@@ -432,3 +432,45 @@ export function createApiKey({ name, readOnly, expiresInDays }) {
 export function revokeApiKey(id) {
   return api.delete(`/api-keys/${id}/`)
 }
+
+// --- Webhooks (owners and admins) -------------------------------------------
+
+export function listWebhooks() {
+  return api.get('/webhooks/')
+}
+
+/** The event types an endpoint can ask for: `[{ value, label }]`. */
+export function listWebhookEvents() {
+  return api.get('/webhooks/events/')
+}
+
+/** Returns the new endpoint, with `secret` set: the only time it is shown. */
+export function createWebhook({ url, description, events }) {
+  return api.post('/webhooks/', { url, description, events })
+}
+
+export function updateWebhook(id, changes) {
+  return api.patch(`/webhooks/${id}/`, changes)
+}
+
+export function deleteWebhook(id) {
+  return api.delete(`/webhooks/${id}/`)
+}
+
+/** Returns `{ secret }`. The old one stops working at once. */
+export function rotateWebhookSecret(id) {
+  return api.post(`/webhooks/${id}/rotate-secret/`)
+}
+
+export function pingWebhook(id) {
+  return api.post(`/webhooks/${id}/ping/`)
+}
+
+/** One page of deliveries, newest first: `{ count, next, previous, results }`. */
+export function listWebhookDeliveries(id, page = 1) {
+  return api.get(`/webhooks/${id}/deliveries/?page=${page}`)
+}
+
+export function redeliverWebhook(id, deliveryId) {
+  return api.post(`/webhooks/${id}/deliveries/${deliveryId}/redeliver/`)
+}

@@ -13,6 +13,7 @@ import VerifyEmailView from '../views/VerifyEmailView.vue'
 import AccountView from '../views/AccountView.vue'
 import ConfirmEmailChangeView from '../views/ConfirmEmailChangeView.vue'
 import ApiKeysView from '../views/ApiKeysView.vue'
+import WebhooksView from '../views/WebhooksView.vue'
 
 const routes = [
   { path: '/', redirect: { name: 'projects' } },
@@ -45,6 +46,7 @@ const routes = [
   { path: '/tenants', name: 'tenants', component: TenantsView },
   { path: '/branding', name: 'branding', component: BrandingView, meta: { tenant: true } },
   { path: '/api-keys', name: 'api-keys', component: ApiKeysView, meta: { tenant: true } },
+  { path: '/webhooks', name: 'webhooks', component: WebhooksView, meta: { tenant: true } },
   { path: '/:pathMatch(.*)*', redirect: { name: 'projects' } },
 ]
 

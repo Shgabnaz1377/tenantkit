@@ -1,7 +1,10 @@
 <script setup>
 import { reactive } from 'vue'
-import { changePassword, requestEmailChange, session } from '../auth/session.js'
+import { useRouter } from 'vue-router'
+import { changePassword, deleteAccount, requestEmailChange, session } from '../auth/session.js'
 import { fieldErrors } from '../api/client.js'
+
+const router = useRouter()
 
 const pw = reactive({ current: '', next: '', confirm: '' })
 const pwState = reactive({ busy: false, done: false, errors: {}, error: '' })
@@ -29,6 +32,21 @@ async function submitPassword() {
     failed(pwState, e)
   } finally {
     pwState.busy = false
+  }
+}
+
+const del = reactive({ open: false, password: '', sure: false })
+const delState = reactive({ busy: false, errors: {}, error: '' })
+
+async function submitDelete() {
+  Object.assign(delState, { busy: true, errors: {}, error: '' })
+  try {
+    const closed = await deleteAccount(del.password)
+    router.push({ name: 'login', query: { deleted: closed.length ? closed.join(',') : '1' } })
+  } catch (e) {
+    failed(delState, e)
+  } finally {
+    delState.busy = false
   }
 }
 
@@ -136,5 +154,46 @@ async function submitEmail() {
       </p>
       <button class="button" type="submit" :disabled="mailState.busy">Send link</button>
     </form>
+
+    <div class="danger" data-testid="delete-account">
+      <h2>Delete your account</h2>
+      <p class="muted small">
+        This can't be undone. Tenants where you are the only member are closed with it. If you are
+        the only owner of a tenant that has other members, make one of them an owner first.
+      </p>
+      <button v-if="!del.open" type="button" class="button button--danger" @click="del.open = true">
+        Delete my account…
+      </button>
+      <form v-else class="form" @submit.prevent="submitDelete">
+        <label>
+          Your password
+          <input
+            v-model="del.password"
+            name="delete_password"
+            type="password"
+            autocomplete="current-password"
+            required
+          />
+        </label>
+        <p v-if="delState.errors.password" class="field-error">{{ delState.errors.password }}</p>
+        <label class="checkbox">
+          <input v-model="del.sure" type="checkbox" name="delete_sure" />
+          I understand this deletes my account for good.
+        </label>
+        <p v-if="delState.error" class="alert" role="alert">{{ delState.error }}</p>
+        <div class="form__actions">
+          <button
+            class="button button--danger"
+            type="submit"
+            :disabled="delState.busy || !del.sure"
+          >
+            Delete account
+          </button>
+          <button class="button button--ghost" type="button" @click="del.open = false">
+            Cancel
+          </button>
+        </div>
+      </form>
+    </div>
   </section>
 </template>

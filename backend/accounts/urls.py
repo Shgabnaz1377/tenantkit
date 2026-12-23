@@ -4,6 +4,7 @@ from .views import (
     ChangeEmailView,
     ChangePasswordView,
     ConfirmEmailChangeView,
+    DeleteAccountView,
     LoginView,
     LogoutView,
     MeView,
@@ -32,4 +33,5 @@ urlpatterns = [
     path("password/", ChangePasswordView.as_view(), name="account-password"),
     path("email/", ChangeEmailView.as_view(), name="account-email"),
     path("email/confirm/", ConfirmEmailChangeView.as_view(), name="account-email-confirm"),
+    path("account/delete/", DeleteAccountView.as_view(), name="account-delete"),
 ]

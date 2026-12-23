@@ -237,6 +237,12 @@ select:focus,
   border-color: var(--tk-color-border);
 }
 
+.danger {
+  margin-top: 2rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--tk-color-border);
+}
+
 .button--danger {
   background: transparent;
   color: #b91c1c;

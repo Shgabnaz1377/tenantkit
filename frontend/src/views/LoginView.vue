@@ -30,6 +30,9 @@ async function submit() {
 <template>
   <section class="card card--narrow">
     <h1>Sign in{{ session.themeTenantName ? ` to ${session.themeTenantName}` : '' }}</h1>
+    <p v-if="route.query.deleted" class="notice" role="status" data-testid="account-deleted">
+      Your account is deleted.
+    </p>
     <p class="muted">One sign-in covers every tenant you belong to.</p>
     <form class="form" @submit.prevent="submit">
       <label>

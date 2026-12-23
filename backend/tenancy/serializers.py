@@ -108,3 +108,8 @@ class MemberRoleSerializer(serializers.Serializer):
 class CurrentTenantSerializer(serializers.Serializer):
     tenant = serializers.CharField(allow_null=True, help_text="Slug, or null on the main site.")
     name = serializers.CharField(allow_null=True)
+
+
+class CloseTenantSerializer(serializers.Serializer):
+    slug = serializers.CharField(help_text="The tenant's slug, typed again to confirm.")
+    password = serializers.CharField(write_only=True, trim_whitespace=False)

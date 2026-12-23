@@ -237,6 +237,16 @@ class ChangeEmailSerializer(serializers.Serializer):
     email = serializers.EmailField(max_length=254)
 
 
+class DeleteAccountSerializer(serializers.Serializer):
+    password = serializers.CharField(write_only=True, trim_whitespace=False)
+
+
+class DeleteAccountResponseSerializer(serializers.Serializer):
+    closed_tenants = serializers.ListField(
+        child=serializers.CharField(), help_text="Tenants closed because you were alone in them."
+    )
+
+
 class ConfirmEmailChangeSerializer(serializers.Serializer):
     # Carries both addresses, so it is longer than a verification token.
     token = serializers.CharField(max_length=2048)

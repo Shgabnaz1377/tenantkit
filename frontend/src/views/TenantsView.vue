@@ -1,20 +1,23 @@
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   acceptInvitation,
   api,
   createTenant,
+  currentMembership,
   loadTenants,
   logout,
   session,
 } from '../auth/session.js'
+import CloseTenant from '../components/CloseTenant.vue'
 
 const router = useRouter()
 const form = reactive({ slug: '', name: '' })
 const error = ref('')
 const notice = ref('')
 const offers = ref([])
+const ownsCurrent = computed(() => currentMembership()?.role === 'owner')
 
 async function loadOffers() {
   offers.value = await api.get('/me/invitations/')
@@ -131,5 +134,6 @@ onMounted(() => Promise.all([loadTenants(), loadOffers()]).catch((e) => (error.v
     <button class="button button--danger" type="button" @click="signOutEverywhere">
       Sign out everywhere
     </button>
+    <CloseTenant v-if="ownsCurrent" :tenant="currentMembership()" />
   </section>
 </template>

@@ -391,6 +391,27 @@ later would need that account's address confirmed first, and is left as an exten
   stop reaching them until they confirm (invitations by username still work). The
   banner asks them to.
 
+### Closing a tenant, deleting an account
+
+- An owner closes a tenant at `POST /api/tenant/close/`, typing the slug again and their
+  password. Closing sets `is_active=False` and `closed_at`. From that moment every
+  member's access token for it is refused, sign-in no longer lists it, and nobody can
+  switch to it. A superuser can reopen it in the Django admin by ticking `is_active`.
+- `purge_closed_tenants` (daily, Celery beat) deletes tenants closed more than
+  `TENANT_PURGE_AFTER_DAYS` (default 30) ago. The delete cascades through every
+  tenant-scoped table, audit log included.
+- Anyone deletes their own account at `POST /api/auth/account/delete/` with their
+  password. Tenants where they were the only member are closed with it. Tenants with
+  other members keep running: the departure is logged as `member.left`, and rows that
+  pointed at the user (project owner, inviter, audit actor) keep their data with the
+  link set to null. One case is refused with `code: "sole_owner"`: the only owner of a
+  tenant that has other members must hand ownership over (or close the tenant) first,
+  so a tenant is never left without an owner.
+- The delete runs with no tenant in context, so the `SET NULL` updates reach rows in
+  every tenant even under row-level security, and in one transaction.
+- Both actions check the password under the same failed-sign-in limit as login, so a
+  stolen access token can't be used to guess it.
+
 ### Audit log
 
 `audit.AuditEvent` records who did what in a tenant: invitations sent, withdrawn and
@@ -439,6 +460,8 @@ variables, so a tenant switch re-skins the whole app without a reload or a rebui
   sends a `tenant_onboarding` signal with the tenant active. Other apps connect to that
   signal to seed their own defaults. The projects app uses it to create a welcome
   project, and `tenancy` never imports `projects`.
+- `purge_closed_tenants` runs daily and deletes tenants past their grace period (see
+  above).
 - `archive_stale_projects` runs daily from Celery beat. It walks the tenants one at a
   time inside `tenant_context`, so it uses the same scoped manager as the API instead of
   a bulk query across tenants.
@@ -465,11 +488,13 @@ All endpoints are under `/api/`. "Tenant" means the one resolved from the subdom
 | `POST` | `/auth/password/` | user | `{current_password, new_password}` → new session; other devices signed out |
 | `POST` | `/auth/email/` | user | `{email, password}` → 202; sends a confirmation link to the new address |
 | `POST` | `/auth/email/confirm/` | none | `{token}` from that link → 204; the address changes |
+| `POST` | `/auth/account/delete/` | user | `{password}` → `{closed_tenants}`; the account is gone |
 | `GET` | `/tenants/` | user | Tenants the user belongs to (with role) |
 | `POST` | `/tenants/` | user | `{slug, name}` creates a tenant; the caller becomes owner; onboarding is queued |
 | `GET` | `/tenant/current/` | none | `{tenant, name}` for this host or `X-Tenant`; `null` on the main site |
 | `GET` | `/tenant/theme/` | none | The tenant's theme |
 | `PATCH`/`PUT` | `/tenant/theme/` | owner/admin | Update colours, `logo_url`, `font_family` |
+| `POST` | `/tenant/close/` | owner | `{slug, password}` → 204; closes the tenant for everyone |
 | `GET` | `/members/` | member | Members of the tenant, with roles |
 | `GET` | `/invitations/` | owner/admin | Pending invitations to this tenant |
 | `POST` | `/invitations/` | owner/admin | `{user, role?}` invites a username or email address |

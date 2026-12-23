@@ -1,19 +1,22 @@
 from django.db import transaction
 from django.utils import timezone
-from drf_spectacular.utils import extend_schema, extend_schema_view
+from drf_spectacular.utils import OpenApiResponse, extend_schema, extend_schema_view
 from rest_framework import generics, mixins, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import NotFound
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
+from accounts.throttles import confirm_password
 from audit.log import Action, record
 
 from . import members
+from .lifecycle import close_tenant
 from .mixins import TenantScopedViewMixin
 from .models import Invitation, Membership, TenantTheme
-from .permissions import IsTenantAdmin, ReadOnlyOrTenantAdmin
+from .permissions import IsTenantAdmin, IsTenantMember, ReadOnlyOrTenantAdmin
 from .serializers import (
+    CloseTenantSerializer,
     CurrentTenantSerializer,
     InvitationCreateSerializer,
     InvitationSerializer,
@@ -213,3 +216,29 @@ class CurrentTenantView(generics.GenericAPIView):
         tenant = getattr(request, "tenant", None)
         data = {"tenant": tenant.slug if tenant else None, "name": tenant.name if tenant else None}
         return Response(self.get_serializer(data).data)
+
+
+class CloseTenantView(generics.GenericAPIView):
+    """Close the current tenant (owners only). Its data is purged after a grace period."""
+
+    permission_classes = [IsTenantMember]
+    serializer_class = CloseTenantSerializer
+
+    @extend_schema(
+        tags=["tenancy"],
+        responses={
+            204: None,
+            400: OpenApiResponse(description="Wrong password, or the slug doesn't match."),
+            403: OpenApiResponse(description="Only owners can close a tenant."),
+        },
+    )
+    def post(self, request):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        if serializer.validated_data["slug"] != request.tenant.slug:
+            raise ValidationError({"slug": ["Type the tenant's slug exactly to confirm."]})
+        if request.membership.role != Membership.Role.OWNER:
+            raise PermissionDenied("Only owners can close a tenant.")
+        confirm_password(request.user, serializer.validated_data["password"])
+        close_tenant(request.membership)
+        return Response(status=status.HTTP_204_NO_CONTENT)

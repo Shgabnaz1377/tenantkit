@@ -16,13 +16,17 @@ export function describeEvent(event) {
     case 'member.removed':
       return `${who} removed ${what}`
     case 'member.left':
-      return `${who} left the tenant`
+      return event.data.account_deleted
+        ? `${who} deleted their account and left the tenant`
+        : `${who} left the tenant`
     case 'theme.updated':
       return `${who} changed the theme (${Object.keys(event.data).join(', ')})`
     case 'project.created':
       return `${who} created project “${what}”`
     case 'project.deleted':
       return `${who} deleted project “${event.data.name ?? what}”`
+    case 'tenant.closed':
+      return `${who} closed the tenant`
     default:
       return `${who}: ${event.action_label}`
   }

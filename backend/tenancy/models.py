@@ -16,12 +16,23 @@ class Tenant(models.Model):
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     onboarded_at = models.DateTimeField(null=True, blank=True)
+    # Set when an owner closes the tenant; its data is purged TENANT_PURGE_AFTER_DAYS later.
+    closed_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ["name"]
 
     def __str__(self) -> str:
         return self.name
+
+    def save(self, *args, **kwargs):
+        # Reopening a closed tenant (ticking is_active in the admin) cancels the purge.
+        # Without this, deactivating it again later would purge it at once.
+        if self.is_active and self.closed_at is not None:
+            self.closed_at = None
+            if kwargs.get("update_fields") is not None:
+                kwargs["update_fields"] = {*kwargs["update_fields"], "closed_at"}
+        super().save(*args, **kwargs)
 
 
 class Membership(models.Model):

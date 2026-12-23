@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 
@@ -83,7 +84,12 @@ def invite(actor: Membership, identifier: str, role: str) -> Invitation:
     ):
         # Members are visible to admins anyway, so this reveals nothing new.
         raise ValidationError({"user": ["This person is already a member."]})
-    Invitation.objects.filter(identifier=identifier).delete()
+    previous = Invitation.objects.filter(identifier=identifier).first()
+    if previous is not None and previous.role == Role.OWNER and not _is_owner(actor):
+        # Replacing it would be a way around revoke()'s rule.
+        raise PermissionDenied("Only owners can replace an owner invitation.")
+    if previous is not None:
+        previous.delete()
     return Invitation.objects.create(
         identifier=identifier, invitee=invitee, role=role, invited_by=actor.user
     )
@@ -96,12 +102,25 @@ def revoke(actor: Membership, invitation: Invitation) -> None:
     invitation.delete()
 
 
-def invitations_for(user):
-    """Pending, unexpired invitations addressed to ``user``, across every tenant.
+def _inviter_still_entitled():
+    """The inviter is still an owner or admin of the tenant, and an owner if the
+    invitation is for the owner role. An invitation is only as good as the
+    authority of whoever sent it, at the moment it is accepted."""
+    inviter = Membership.objects.filter(tenant=OuterRef("tenant"), user=OuterRef("invited_by"))
+    return Exists(inviter.filter(role=Role.OWNER)) | (
+        ~Q(role=Role.OWNER) & Exists(inviter.filter(role=Role.ADMIN))
+    )
 
-    Deliberately cross-tenant (``all_tenants``): the user isn't in those tenants
-    yet. Must run with no tenant active, or row-level security hides them.
+
+def invitations_for(user):
+    """Invitations ``user`` can accept right now, across every tenant.
+
+    Pending, unexpired, not declined, to an active tenant the user is not
+    already in, from someone still entitled to send it. Deliberately
+    cross-tenant (``all_tenants``): the user isn't in those tenants yet. Must
+    run with no tenant active, or row-level security hides them.
     """
+    already_in = Membership.objects.filter(user=user).values("tenant")
     return (
         Invitation.all_tenants.filter(
             invitee=user,
@@ -109,6 +128,8 @@ def invitations_for(user):
             declined_at__isnull=True,
             tenant__is_active=True,
         )
+        .exclude(tenant__in=already_in)
+        .filter(_inviter_still_entitled())
         .select_related("tenant", "invited_by")
         .order_by("-created_at")
     )

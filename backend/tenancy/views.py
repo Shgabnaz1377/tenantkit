@@ -29,6 +29,8 @@ class TenantListCreateView(generics.ListCreateAPIView):
 
     permission_classes = [IsAuthenticated]
     pagination_class = None
+    # A user with no tenant yet must be able to create their first one.
+    allow_without_tenant = True
 
     def get_serializer_class(self):
         if self.request.method == "POST":
@@ -61,6 +63,8 @@ class TenantThemeView(generics.RetrieveUpdateAPIView):
 
     serializer_class = TenantThemeSerializer
     permission_classes = [ReadOnlyOrTenantAdmin]
+    # Reading is public, so a signed-in user who has no tenant yet may read it too.
+    allow_without_tenant = True
 
     def get_object(self):
         tenant = getattr(self.request, "tenant", None)
@@ -153,6 +157,8 @@ class MyInvitationViewSet(viewsets.GenericViewSet):
 
     serializer_class = MyInvitationSerializer
     permission_classes = [IsAuthenticated]
+    # Someone who belongs to no tenant yet must be able to accept an invitation.
+    allow_without_tenant = True
     pagination_class = None
     lookup_value_converter = "int"
 

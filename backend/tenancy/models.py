@@ -167,9 +167,11 @@ class Invitation(TenantScopedModel):
     """
 
     identifier = models.CharField(max_length=254)
+    # SET_NULL, not CASCADE: if deleting the account removed the invitation,
+    # the inviters would learn the identifier had been a real account.
     invitee = models.ForeignKey(
         settings.AUTH_USER_MODEL,
-        on_delete=models.CASCADE,
+        on_delete=models.SET_NULL,
         null=True,
         blank=True,
         related_name="tenant_invitations",

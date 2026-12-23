@@ -47,6 +47,12 @@ class TestLogout:
         api.post(LOGOUT, {"refresh": refresh}, format="json")
         assert api.post(LOGOUT, {"refresh": refresh}, format="json").status_code == 204
 
+    def test_sign_out_everywhere_after_the_account_was_deleted(self, alice, login, api):
+        refresh = login("alice")["refresh"]
+        alice.delete()
+        response = api.post(LOGOUT, {"refresh": refresh, "everywhere": True}, format="json")
+        assert response.status_code == 204
+
     def test_flush_expired_tokens_task_runs(self, db):
         from accounts.tasks import flush_expired_tokens
 
@@ -125,6 +131,32 @@ class TestThrottling:
             for _ in range(9)
         ]
         assert codes == [200] * 8 + [429]
+
+    def test_attempts_in_flight_are_counted_before_they_finish(self, alice):
+        # Review finding: counting only after a failure let parallel guesses all
+        # pass the check. Each attempt now reserves its slot up front.
+        from rest_framework.test import APIRequestFactory
+
+        from accounts.throttles import LoginFailureThrottle
+
+        factory = APIRequestFactory()
+
+        def request():
+            from rest_framework.parsers import JSONParser
+            from rest_framework.request import Request
+
+            raw = factory.post(LOGIN, {"username": "alice", "password": "x"}, format="json")
+            return Request(raw, parsers=[JSONParser()])
+
+        in_flight = [LoginFailureThrottle() for _ in range(4)]
+        allowed = [t.allow_request(request(), None) for t in in_flight]
+        assert allowed == [True, True, True, False]
+
+    def test_successful_attempts_hand_their_slot_back(self, alice, api):
+        for i in range(5):  # Right password; not a guess, so never counted.
+            _attempt(api, "alice", ip=f"10.0.6.{i}", password=PASSWORD)
+        codes = [_attempt(api, "alice", ip=f"10.0.7.{i}").status_code for i in range(4)]
+        assert codes == [401, 401, 401, 429]
 
     def test_authenticated_api_is_not_throttled(self, alice, client_for):
         client = client_for("alice", "acme")

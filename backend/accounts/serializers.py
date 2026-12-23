@@ -42,17 +42,21 @@ def _requested_slug(attrs, request) -> str | None:
 
 
 def _membership_or_403(user, slug):
+    """The membership to issue an access token for.
+
+    None (a tenantless session) when no tenant was asked for and the user
+    belongs to none yet: they can still accept an invitation or create a
+    tenant. Asking for a tenant you're not in is always 403.
+    """
     membership = find_membership(user, slug)
-    if membership is None:
-        if slug:
-            raise exceptions.PermissionDenied(f"You are not a member of tenant '{slug}'.")
-        raise exceptions.PermissionDenied("You do not belong to any tenant yet.")
+    if membership is None and slug:
+        raise exceptions.PermissionDenied(f"You are not a member of tenant '{slug}'.")
     return membership
 
 
 def _session_payload(user, membership) -> dict:
     return {
-        "tenant": MembershipTenantSerializer(membership).data,
+        "tenant": MembershipTenantSerializer(membership).data if membership else None,
         "tenants": MembershipTenantSerializer(active_memberships(user), many=True).data,
     }
 
@@ -182,6 +186,8 @@ class LogoutSerializer(serializers.Serializer):
             refresh.blacklist()
             return 1
         user_id = refresh.get(api_settings.USER_ID_CLAIM)
+        if not get_user_model().objects.filter(pk=user_id).exists():
+            return 0  # Deleted user: nothing left to sign out (RFC 7009: still a success).
         with transaction.atomic():
             # The cutoff covers every refresh token, even ones with no blacklist row;
             # blacklisting the known ones as well keeps the token tables truthful.
@@ -207,7 +213,10 @@ class MeSerializer(serializers.Serializer):
 
 class SessionResponseSerializer(serializers.Serializer):
     access = serializers.CharField(help_text="Access token for `tenant` (short-lived).")
-    tenant = MembershipTenantSerializer(help_text="The tenant this access token is for.")
+    tenant = MembershipTenantSerializer(
+        allow_null=True,
+        help_text="The tenant this access token is for; null if the user is in none yet.",
+    )
     tenants = MembershipTenantSerializer(many=True, help_text="Every tenant the user is in.")
 
 

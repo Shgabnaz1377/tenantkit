@@ -236,6 +236,13 @@ Then point `DATABASE_URL` at `tenantkit_app`.
   authorization, so revocation is immediate.
 - A token for tenant A sent with `X-Tenant: B` (or to `b.example.com`) is rejected with
   401 and `code: "tenant_mismatch"`.
+- A user who belongs to no tenant yet (invited but not joined, or who left their last
+  tenant) still signs in. The session's `tenant` is `null` and the access token has no
+  tenant claim. Such a token is accepted only by the few views that set
+  `allow_without_tenant = True`: the tenant list and create, "my invitations", and the
+  public theme. Every tenant-scoped endpoint refuses it. The web app sends these users
+  to the Tenants page, and accepting an invitation or creating a tenant moves the
+  session into it.
 
 - `POST /api/auth/logout/ {refresh}` revokes that refresh token (simplejwt's
   `token_blacklist`). Revoking a token that is already invalid succeeds, as RFC 7009
@@ -257,8 +264,10 @@ important case, which is removing a user from a tenant.
 | `THROTTLE_AUTH_USER_FAILURES` | login | failed attempts only, per username | 10/min |
 | `THROTTLE_AUTH_REFRESH` | refresh, logout | every call, per client IP | 300/min |
 
-The per-username limit is what stops many IPs guessing one account's password. It counts
-only failures, so the user's own sign-ins never use it up. Someone who keeps failing can
+The per-username limit is what stops many IPs guessing one account's password. Each
+attempt reserves a slot with an atomic cache increment before the password is checked,
+so a burst of parallel guesses can't all slip past the check, and a successful sign-in
+hands its slot back, so the user's own sign-ins never use it up. Someone who keeps failing can
 still delay the real user by one window: that is the cost of any per-account limit, and
 it is a delay, not a lockout. Refresh has its own, higher limit because it already needs
 a valid signed token, and many users behind one office NAT refresh often.
@@ -302,6 +311,12 @@ page and accepts or declines it. Invitations expire after `INVITATION_EXPIRY_DAY
 - Declining hides the invitation from the invited person only. The tenant keeps seeing
   it as pending until it expires, just like an invitation for an unknown address, because
   a disappearing invitation would reveal that a real account saw it.
+- An invitation is only as good as its sender's authority when it is accepted. If the
+  inviter has left the tenant or lost the admin role since (or, for an owner invitation,
+  is no longer an owner), the invitation stops being offered. An admin can't replace an
+  owner's pending owner invitation with one of their own.
+- Invitations to a tenant the person has already joined aren't offered, and deleting the
+  invited account leaves the invitation pending on the tenant's side, like any other.
 - The "my invitations" view is deliberately not tenant-scoped: those invitations belong
   to tenants the user isn't in yet, so it runs with no tenant active (with one active,
   row-level security would hide them).

@@ -12,7 +12,10 @@ def _fail(message: str, code: str) -> AuthenticationFailed:
 class TenantJWTAuthentication(JWTAuthentication):
     """JWT authentication that also pins the request to the token's tenant.
 
-    * The access token must carry a ``tenant`` claim.
+    * The access token must carry a ``tenant`` claim, except on the few views
+      that set ``allow_without_tenant = True`` (accepting an invitation,
+      creating a tenant): a user who belongs to no tenant yet gets a token
+      without the claim, and those are the only places it works.
     * If the request already names a tenant (subdomain or X-Tenant), it must be
       the same one: a token for tenant A is useless against tenant B.
     * The user must still be a member of that tenant.
@@ -28,6 +31,9 @@ class TenantJWTAuthentication(JWTAuthentication):
 
         slug = token.get(TENANT_CLAIM)
         if not slug:
+            view = (getattr(request, "parser_context", None) or {}).get("view")
+            if getattr(view, "allow_without_tenant", False):
+                return user, token
             raise _fail("Token has no tenant claim.", "no_tenant_claim")
 
         requested = getattr(request._request, "tenant", None)

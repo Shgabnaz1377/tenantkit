@@ -52,7 +52,9 @@ export const api = createApiClient({
 function applySession(data) {
   if (data.access) state.access = data.access
   if (data.refresh) state.refresh = data.refresh
-  if (data.tenant) state.tenant = data.tenant.slug
+  // A session can have no tenant (a new user who was invited, or who left
+  // their last tenant): the payload then says `tenant: null`.
+  if ('tenant' in data) state.tenant = data.tenant?.slug ?? null
   if (data.tenants) state.tenants = data.tenants
   persist()
 }
@@ -61,6 +63,11 @@ export const session = readonly(state)
 
 export function isAuthenticated() {
   return Boolean(state.refresh && state.access)
+}
+
+/** True when the session is scoped to a tenant; pages with tenant data need one. */
+export function hasTenant() {
+  return Boolean(state.tenant)
 }
 
 export function currentMembership() {
@@ -153,7 +160,7 @@ export async function refreshAccess(tenant = state.tenant) {
 
 export async function switchTenant(slug) {
   if (slug === state.tenant) return
-  if (state.hostTenant) {
+  if (state.hostTenant && slug !== state.hostTenant) {
     throw new Error(`This page is pinned to '${state.hostTenant}' by its subdomain.`)
   }
   const body = { refresh: state.refresh, tenant: slug }
@@ -171,13 +178,30 @@ export async function loadTenants() {
 export async function createTenant(slug, name) {
   const membership = await api.post('/tenants/', { slug, name })
   await loadTenants()
+  await enterIfTenantless(membership.slug)
   return membership
+}
+
+/** Accept an invitation; a session with no tenant yet moves straight into it. */
+export async function acceptInvitation(invitation) {
+  await api.post(`/me/invitations/${invitation.id}/accept/`)
+  await loadTenants()
+  return enterIfTenantless(invitation.tenant)
+}
+
+/** Returns true when the session moved into `slug`. */
+async function enterIfTenantless(slug) {
+  if (state.tenant) return false
+  await switchTenant(slug)
+  return true
 }
 
 /**
  * After the user left (or was removed from) the current tenant: move to
- * another tenant they still belong to, or end the session if there is none.
- * Returns the new tenant slug, or null when the session ended.
+ * another tenant they still belong to. With none left the user stays signed
+ * in without a tenant, so they can accept an invitation or create one.
+ * Returns the new tenant slug, or null when there is none (or the session
+ * could not be renewed, in which case it ends).
  */
 export async function afterLeavingTenant() {
   try {

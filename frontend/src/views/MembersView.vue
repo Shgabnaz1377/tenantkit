@@ -85,7 +85,8 @@ async function remove(member) {
   try {
     await api.delete(`/members/${member.id}/`)
     const next = await afterLeavingTenant()
-    router.push(next ? { name: 'projects' } : { name: 'login' })
+    // The router sends a session with no tenant left to the Tenants page.
+    router.push({ name: next ? 'projects' : 'tenants' })
   } catch (e) {
     error.value = e.message
   }

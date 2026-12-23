@@ -143,17 +143,76 @@ describe('afterLeavingTenant', () => {
     expect(s.session.tenants.map((t) => t.slug)).toEqual(['globex'])
   })
 
-  it('ends the session when no tenant is left', async () => {
+  it('stays signed in without a tenant when none is left', async () => {
     const s = await freshSession({
       'POST /api/auth/login/': jsonResponse(200, SESSION),
       'GET /api/tenant/theme/': jsonResponse(200, THEME),
-      'POST /api/auth/refresh/': jsonResponse(403, {
-        detail: 'You do not belong to any tenant yet.',
+      'POST /api/auth/refresh/': jsonResponse(200, {
+        access: 'acc-none',
+        tenant: null,
+        tenants: [],
       }),
+    })
+    await s.login('alice', 'pw')
+    expect(await s.afterLeavingTenant()).toBeNull()
+    expect(s.isAuthenticated()).toBe(true)
+    expect(s.hasTenant()).toBe(false)
+    expect(s.session.tenants).toEqual([])
+  })
+
+  it('ends the session when it cannot be renewed', async () => {
+    const s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, SESSION),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/refresh/': jsonResponse(401, { detail: 'Token is blacklisted' }),
       'POST /api/auth/logout/': jsonResponse(204, null),
     })
     await s.login('alice', 'pw')
     expect(await s.afterLeavingTenant()).toBeNull()
     expect(s.isAuthenticated()).toBe(false)
+  })
+})
+
+describe('sessions without a tenant', () => {
+  const TENANTLESS = { access: 'acc-none', refresh: 'ref-9', tenant: null, tenants: [] }
+  const DAVE_IN_ACME = [{ slug: 'acme', name: 'Acme', role: 'member', onboarded: true }]
+
+  it('signs in with no tenant, then moves straight into an accepted invitation', async () => {
+    const s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, TENANTLESS),
+      'GET /api/tenant/theme/': (_, init) =>
+        init.headers['X-Tenant'] ? jsonResponse(200, THEME) : jsonResponse(404, {}),
+      'POST /api/me/invitations/7/accept/': (_, init) => {
+        expect(init.headers['X-Tenant']).toBeUndefined()
+        return jsonResponse(200, {})
+      },
+      'GET /api/tenants/': jsonResponse(200, DAVE_IN_ACME),
+      'POST /api/auth/refresh/': (body) => {
+        expect(body).toEqual({ refresh: 'ref-9', tenant: 'acme' })
+        return jsonResponse(200, {
+          access: 'acc-acme',
+          tenant: DAVE_IN_ACME[0],
+          tenants: DAVE_IN_ACME,
+        })
+      },
+    })
+    await s.login('dave', 'pw')
+    expect(s.isAuthenticated()).toBe(true)
+    expect(s.hasTenant()).toBe(false)
+    expect(await s.acceptInvitation({ id: 7, tenant: 'acme' })).toBe(true)
+    expect(s.session.tenant).toBe('acme')
+    expect(s.session.theme.primary_color).toBe('#112233')
+  })
+
+  it('accepting while in a tenant keeps the current one', async () => {
+    const s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, SESSION),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/me/invitations/3/accept/': jsonResponse(200, {}),
+      'GET /api/tenants/': jsonResponse(200, SESSION.tenants),
+    })
+    await s.login('alice', 'pw')
+    expect(await s.acceptInvitation({ id: 3, tenant: 'globex' })).toBe(false)
+    expect(s.session.tenant).toBe('acme')
   })
 })

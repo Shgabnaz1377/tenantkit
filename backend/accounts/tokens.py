@@ -37,14 +37,19 @@ def find_membership(user: AbstractBaseUser, tenant_slug: str | None) -> Membersh
     return memberships.first()
 
 
-def access_token_for(refresh: RefreshToken, membership: Membership) -> AccessToken:
+def access_token_for(refresh: RefreshToken, membership: Membership | None) -> AccessToken:
+    """Access token for ``membership``'s tenant, or a tenantless one when it is None.
+
+    A tenantless token only opens the views that set ``allow_without_tenant``.
+    """
     access = refresh.access_token
-    access[TENANT_CLAIM] = membership.tenant.slug
-    access[ROLE_CLAIM] = membership.role
+    if membership is not None:
+        access[TENANT_CLAIM] = membership.tenant.slug
+        access[ROLE_CLAIM] = membership.role
     return access
 
 
-def issue_token_pair(user: AbstractBaseUser, membership: Membership) -> dict:
+def issue_token_pair(user: AbstractBaseUser, membership: Membership | None) -> dict:
     refresh = RefreshToken.for_user(user)
     access = access_token_for(refresh, membership)
     return {"refresh": str(refresh), "access": str(access)}

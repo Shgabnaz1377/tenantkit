@@ -1,7 +1,14 @@
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { api, createTenant, loadTenants, logout, session } from '../auth/session.js'
+import {
+  acceptInvitation,
+  api,
+  createTenant,
+  loadTenants,
+  logout,
+  session,
+} from '../auth/session.js'
 
 const router = useRouter()
 const form = reactive({ slug: '', name: '' })
@@ -17,10 +24,13 @@ async function respond(offer, answer) {
   error.value = ''
   notice.value = ''
   try {
-    await api.post(`/me/invitations/${offer.id}/${answer}/`)
     if (answer === 'accept') {
-      await loadTenants()
-      notice.value = `You joined ${offer.tenant_name}. Switch to it from the menu.`
+      const entered = await acceptInvitation(offer)
+      notice.value = entered
+        ? `You joined ${offer.tenant_name}.`
+        : `You joined ${offer.tenant_name}. Switch to it from the menu.`
+    } else {
+      await api.post(`/me/invitations/${offer.id}/decline/`)
     }
     await loadOffers()
   } catch (e) {
@@ -32,8 +42,11 @@ async function submit() {
   error.value = ''
   notice.value = ''
   try {
+    const wasTenantless = !session.tenant
     const tenant = await createTenant(form.slug.trim().toLowerCase(), form.name.trim())
-    notice.value = `Created “${tenant.name}”. Onboarding runs in the background; switch to it from the menu.`
+    notice.value = wasTenantless
+      ? `Created “${tenant.name}”. Onboarding runs in the background.`
+      : `Created “${tenant.name}”. Onboarding runs in the background; switch to it from the menu.`
     form.slug = ''
     form.name = ''
   } catch (e) {
@@ -53,6 +66,9 @@ onMounted(() => Promise.all([loadTenants(), loadOffers()]).catch((e) => (error.v
 <template>
   <section class="card">
     <h1>Your tenants</h1>
+    <p v-if="!session.tenants.length" class="muted" data-testid="no-tenants">
+      You are not in a tenant yet. Accept an invitation below, or create a tenant of your own.
+    </p>
     <ul class="list">
       <li v-for="tenant in session.tenants" :key="tenant.slug" class="list__item">
         <div class="list__main">

@@ -132,17 +132,20 @@ class TestPolicy:
             assert names == ["acme-1", "acme-2"]
             assert raw_names() == ["acme-1", "acme-2"]
 
-    def test_invitee_sees_invitations_from_other_tenants(self, acme, globex, alice):
+    def test_invitee_sees_invitations_from_other_tenants(self, acme, globex, alice, bob):
+        from django.contrib.auth import get_user_model
+
         from tenancy.members import invitations_for
         from tenancy.models import Invitation
 
-        with tenant_context(acme):
-            Invitation.objects.create(identifier="alice", invitee=alice)
-        # The "my invitations" view runs with no tenant active, so RLS steps aside...
-        assert invitations_for(alice).count() == 1
-        # ...which matters: with another tenant active, the database hides it.
+        dave = get_user_model().objects.create_user("dave", password="x")
         with tenant_context(globex):
-            assert invitations_for(alice).count() == 0
+            Invitation.objects.create(identifier="dave", invitee=dave, invited_by=bob)
+        # The "my invitations" view runs with no tenant active, so RLS steps aside...
+        assert invitations_for(dave).count() == 1
+        # ...which matters: with another tenant active, the database hides it.
+        with tenant_context(acme):
+            assert invitations_for(dave).count() == 0
 
     def test_setting_survives_a_rolled_back_savepoint(self, acme, globex):
         # set_config() inside a savepoint is undone by its rollback; the backend

@@ -33,6 +33,14 @@ from .serializers import (
     TrashedProjectSerializer,
 )
 
+
+def lock_tenant(tenant: Tenant) -> None:
+    """Hold the tenant row until the transaction ends. Every path that checks
+    project names and then writes one takes it first, so two of them can't
+    both pass the check with the same name (and fail on the constraint)."""
+    Tenant.objects.select_for_update().filter(pk=tenant.pk).first()
+
+
 # These see only projects in the trash; every other action sees only live ones.
 TRASH_ACTIONS = {"trash", "restore", "purge"}
 # Writes to one project: its row is locked while If-Match is checked and the write made.
@@ -138,6 +146,8 @@ class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewS
 
     @transaction.atomic
     def update(self, request, *args, **kwargs):
+        if "name" in request.data:
+            lock_tenant(request.tenant)  # A rename checks names too.
         return super().update(request, *args, **kwargs)
 
     def finalize_response(self, request, response, *args, **kwargs):
@@ -154,8 +164,9 @@ class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewS
 
     @transaction.atomic
     def create(self, request, *args, **kwargs):
-        # The plan check takes the tenant lock before the serializer checks the
-        # name, so two requests can't both pass it with the same name.
+        # Lock before the serializer checks the name, so two requests can't both
+        # pass it with the same name. (enforce() locks only when there is a limit.)
+        lock_tenant(request.tenant)
         plans.enforce(request.tenant, "projects")
         return super().create(request, *args, **kwargs)
 
@@ -209,7 +220,8 @@ class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewS
         """Take the project out of the trash, optionally under a new ``name``.
         The project owner or a tenant admin."""
         project = self.get_object()
-        # Takes the tenant lock first, so the name check below can't race a create.
+        # Lock first, so the name check below can't race a create.
+        lock_tenant(request.tenant)
         plans.enforce(request.tenant, "projects")
         body = RestoreSerializer(data=request.data)
         body.is_valid(raise_exception=True)
@@ -254,8 +266,8 @@ class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewS
         body.is_valid(raise_exception=True)
         ids, act = body.validated_data["ids"], body.validated_data["action"]
         if act == "restore":
-            # The tenant lock first, so the name check below can't race a create.
-            Tenant.objects.select_for_update().filter(pk=request.tenant.pk).first()
+            # Lock first, so the name check below can't race a create.
+            lock_tenant(request.tenant)
         projects = list(
             Project.objects.select_related("owner")
             .filter(pk__in=ids, deleted_at__isnull=act != "restore")
@@ -344,8 +356,9 @@ class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewS
             return Response(
                 {"detail": str(exc), "code": "unreadable_file"}, status=status.HTTP_400_BAD_REQUEST
             )
-        # On a dry run too, so the preview says if the plan has no room. It also
-        # takes the tenant lock, so the name check below can't race a create.
+        if not dry_run:
+            lock_tenant(request.tenant)  # So the name check below can't race a create.
+        # On a dry run too, so the preview says if the plan has no room.
         plans.enforce(request.tenant, "projects", adding=len(rows))
         ok = importer.check(rows)
         result = {"dry_run": dry_run, "created": 0, "rows": [r.as_dict() for r in rows]}

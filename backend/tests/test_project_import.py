@@ -126,3 +126,26 @@ def test_a_retried_import_is_not_done_twice(owner):
     assert first.status_code == again.status_code == 201
     assert again["Idempotent-Replayed"] == "true"
     assert Project.all_tenants.count() == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("where", ["create", "rename", "restore", "import"])
+def test_name_checks_hold_the_tenant_lock_on_unlimited_plans(owner, acme, monkeypatch, where):
+    """enforce() takes no lock without a limit, so name checks must take it themselves:
+    else two requests with one name both pass, and the second fails on the constraint."""
+    import projects.views
+
+    assert acme.plan == "unlimited"
+    pk = owner.post("/api/projects/", {"name": "Old"}, format="json").json()["id"]
+    if where == "restore":
+        owner.delete(f"/api/projects/{pk}/")
+    locked = []
+    monkeypatch.setattr(projects.views, "lock_tenant", lambda tenant: locked.append(tenant.pk))
+    response = {
+        "create": lambda: owner.post("/api/projects/", {"name": "New"}, format="json"),
+        "rename": lambda: owner.patch(f"/api/projects/{pk}/", {"name": "New"}, format="json"),
+        "restore": lambda: owner.post(f"/api/projects/{pk}/restore/"),
+        "import": lambda: send(owner, "name\nNew\n"),
+    }[where]()
+    assert response.status_code in (200, 201), response.content
+    assert locked == [acme.pk]

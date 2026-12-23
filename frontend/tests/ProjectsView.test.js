@@ -12,6 +12,8 @@ function project(id, name, owner, status = 'active') {
 // PATCHes the test sees, and how it answers them (default: accept).
 let patches = []
 let answerPatch = () => jsonResponse(200, {})
+let bulkCalls = []
+let answerBulk = () => jsonResponse(200, { results: [] })
 
 async function mountAs(role, { pages = 1 } = {}) {
   vi.resetModules()
@@ -32,6 +34,11 @@ async function mountAs(role, { pages = 1 } = {}) {
         })
       }
       if (url === '/api/tenant/theme/') return jsonResponse(200, { tenant: 'acme' })
+      if (url === '/api/projects/bulk/') {
+        const body = JSON.parse(init.body)
+        bulkCalls.push(body)
+        return answerBulk(body)
+      }
       if (init.method === 'PATCH') {
         patches.push({ url, ifMatch: init.headers['If-Match'], body: JSON.parse(init.body) })
         return answerPatch(patches.length)
@@ -222,6 +229,83 @@ describe('ProjectsView', () => {
       expect(patches[0]).toMatchObject({ ifMatch: '"3"', body: { status: 'done' } })
       expect(wrapper.find('[role=alert]').text()).toContain('now shows it as it is')
       expect(requests.filter((r) => r.startsWith('GET /api/projects/?')).length).toBe(before + 1)
+    })
+  })
+
+  describe('changing several at once', () => {
+    const tick = (wrapper, name) => wrapper.find(`input[aria-label="Select ${name}"]`)
+    const clickText = (wrapper, text) =>
+      wrapper
+        .findAll('button')
+        .find((b) => b.text() === text)
+        .trigger('click')
+
+    it('sets the status of the ticked projects in one request', async () => {
+      bulkCalls = []
+      answerBulk = () => jsonResponse(200, { results: [] })
+      const { wrapper } = await mountAs('member')
+      await tick(wrapper, 'Mine').setValue(true)
+      await tick(wrapper, 'Theirs').setValue(true)
+      expect(wrapper.find('[data-testid=bulk-bar]').text()).toContain('2 selected')
+      await wrapper.find('select[name=bulk-status]').setValue('archived')
+      await clickText(wrapper, 'Apply')
+      await flushPromises()
+      expect(bulkCalls).toEqual([{ ids: [1, 2], action: 'set_status', status: 'archived' }])
+      expect(wrapper.find('[data-testid=bulk-bar]').text()).toContain('Select all')
+    })
+
+    it('offers the trash only when every ticked project could be deleted', async () => {
+      const { wrapper } = await mountAs('member')
+      await tick(wrapper, 'Mine').setValue(true)
+      expect(wrapper.find('[data-testid=bulk-bar]').text()).toContain('Move to trash')
+      await tick(wrapper, 'Theirs').setValue(true)
+      expect(wrapper.find('[data-testid=bulk-bar]').text()).not.toContain('Move to trash')
+    })
+
+    it('trashes the page and undoes it in one go', async () => {
+      bulkCalls = []
+      answerBulk = () => jsonResponse(200, { results: [] })
+      const { wrapper } = await mountAs('admin')
+      await wrapper.find('input[aria-label="Select every project on this page"]').setValue(true)
+      await clickText(wrapper, 'Move to trash')
+      await flushPromises()
+      expect(wrapper.find('[data-testid=trashed]').text()).toContain('Moved 2 projects')
+      await clickText(wrapper, 'Undo')
+      await flushPromises()
+      expect(bulkCalls).toEqual([
+        { ids: [1, 2], action: 'trash' },
+        { ids: [1, 2], action: 'restore' },
+      ])
+      expect(wrapper.find('[data-testid=trashed]').exists()).toBe(false)
+    })
+
+    it('when one can’t come back, Undo brings back the rest and names it', async () => {
+      bulkCalls = []
+      answerBulk = (body) =>
+        body.action === 'restore' && body.ids.length === 2
+          ? jsonResponse(409, { detail: 'Name taken.', code: 'name_taken', ids: [2] })
+          : jsonResponse(200, { results: [] })
+      const { wrapper, requests } = await mountAs('admin')
+      await wrapper.find('input[aria-label="Select every project on this page"]').setValue(true)
+      await clickText(wrapper, 'Move to trash')
+      await flushPromises()
+      await clickText(wrapper, 'Undo')
+      await flushPromises()
+      expect(bulkCalls.map((b) => b.action)).toEqual(['trash', 'restore'])
+      expect(requests).toContain('POST /api/projects/1/restore/')
+      expect(wrapper.find('[role=alert]').text()).toBe('Restored 1, but not Theirs: Name taken.')
+    })
+
+    it('names the projects that stood in the way', async () => {
+      answerBulk = () =>
+        jsonResponse(403, { detail: 'Not allowed.', code: 'permission_denied', ids: [2] })
+      const { wrapper } = await mountAs('admin')
+      await tick(wrapper, 'Mine').setValue(true)
+      await tick(wrapper, 'Theirs').setValue(true)
+      await clickText(wrapper, 'Move to trash')
+      await flushPromises()
+      expect(wrapper.find('[role=alert]').text()).toBe('Not allowed. (Theirs)')
+      expect(wrapper.find('[data-testid=bulk-bar]').text()).toContain('2 selected')
     })
   })
 })

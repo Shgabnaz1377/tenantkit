@@ -1,5 +1,8 @@
+from collections import Counter
+
 from django.conf import settings
 from django.db import transaction
+from django.db.models.functions import Lower
 from django.utils import timezone
 from drf_spectacular.utils import (
     OpenApiParameter,
@@ -16,10 +19,17 @@ from audit.log import Action, record
 from idempotency.mixins import IdempotentMixin
 from tenancy import plans
 from tenancy.mixins import TenantScopedViewMixin
+from tenancy.models import Tenant
 
 from . import preconditions
 from .models import Project
-from .serializers import ProjectSerializer, RestoreSerializer, TrashedProjectSerializer
+from .serializers import (
+    BulkResultSerializer,
+    BulkSerializer,
+    ProjectSerializer,
+    RestoreSerializer,
+    TrashedProjectSerializer,
+)
 
 # These see only projects in the trash; every other action sees only live ones.
 TRASH_ACTIONS = {"trash", "restore", "purge"}
@@ -93,7 +103,7 @@ class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewS
     ordering_fields = ["name", "created_at", "updated_at", "status"]
     permission_classes = [*TenantScopedViewMixin.permission_classes, CanDeleteProject]
     allow_api_keys = True
-    idempotent_actions = frozenset({"create", "restore"})
+    idempotent_actions = frozenset({"create", "restore", "bulk"})
 
     def get_queryset(self):
         trashed = self.action in TRASH_ACTIONS
@@ -218,6 +228,106 @@ class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewS
         project.save(update_fields=["name", "deleted_at", "deleted_by", "updated_at"])
         record(request.tenant, Action.PROJECT_RESTORED, actor=request.user, target=project)
         return Response(ProjectSerializer(project).data)
+
+    @extend_schema(
+        request=BulkSerializer,
+        parameters=[IDEMPOTENCY_KEY],
+        responses={
+            200: BulkResultSerializer,
+            403: OpenApiResponse(description="Not allowed to trash or restore some (ids)."),
+            404: OpenApiResponse(description="Some ids aren't there (ids)."),
+            409: OpenApiResponse(description="Restoring would repeat a live name (ids)."),
+        },
+    )
+    @action(detail=False, methods=["post"])
+    @transaction.atomic
+    def bulk(self, request):
+        """Set the status of, trash or restore up to 100 projects in one go.
+
+        All or nothing: if any project can't be changed, none is, and the answer
+        lists the ids that stood in the way. Trash and restore need the same
+        rights as for one project (its owner, or a tenant admin). Each project
+        changed is audited as if done one by one."""
+        body = BulkSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        ids, act = body.validated_data["ids"], body.validated_data["action"]
+        if act == "restore":
+            # The tenant lock first, so the name check below can't race a create.
+            Tenant.objects.select_for_update().filter(pk=request.tenant.pk).first()
+        projects = list(
+            Project.objects.select_related("owner")
+            .filter(pk__in=ids, deleted_at__isnull=act != "restore")
+            .select_for_update(of=("self",))
+            .order_by("pk")
+        )
+        missing = sorted(set(ids) - {p.pk for p in projects})
+        if missing:
+            where = "in the trash" if act == "restore" else "here"
+            return self._bulk_refusal(
+                status.HTTP_404_NOT_FOUND, "not_found", f"Some projects aren't {where}.", missing
+            )
+        if act in ("trash", "restore") and not request.membership.can_manage:
+            denied = [p.pk for p in projects if p.owner_id != request.user.pk]
+            if denied:
+                return self._bulk_refusal(
+                    status.HTTP_403_FORBIDDEN,
+                    "permission_denied",
+                    CanDeleteProject.message,
+                    denied,
+                )
+        if act == "restore":
+            clashing = self._restore_clashes(projects)
+            if clashing:
+                return self._bulk_refusal(
+                    status.HTTP_409_CONFLICT,
+                    "name_taken",
+                    "Some of these would have the same name as a live project, or as each "
+                    "other. Restore those one by one under another name.",
+                    clashing,
+                )
+            # Last, so a wrong id or a missing right is reported as such.
+            plans.enforce(request.tenant, "projects", adding=len(projects))
+        now = timezone.now()
+        for project in projects:
+            if act == "set_status":
+                project.status = body.validated_data["status"]
+                project.save(update_fields=["status", "updated_at"])
+            elif act == "trash":
+                project.deleted_at, project.deleted_by = now, request.user
+                project.save(update_fields=["deleted_at", "deleted_by", "updated_at"])
+                record(
+                    request.tenant,
+                    Action.PROJECT_TRASHED,
+                    actor=request.user,
+                    target=project,
+                    data={"name": project.name, "status": project.status, "bulk": True},
+                )
+            else:
+                project.deleted_at, project.deleted_by = None, None
+                project.save(update_fields=["deleted_at", "deleted_by", "updated_at"])
+                record(
+                    request.tenant,
+                    Action.PROJECT_RESTORED,
+                    actor=request.user,
+                    target=project,
+                    data={"bulk": True},
+                )
+        return Response({"results": ProjectSerializer(projects, many=True).data})
+
+    @staticmethod
+    def _bulk_refusal(code: int, name: str, detail: str, ids: list[int]) -> Response:
+        return Response({"detail": detail, "code": name, "ids": ids}, status=code)
+
+    @staticmethod
+    def _restore_clashes(projects) -> list[int]:
+        """Ids whose name (in any case) a live project has, or another of these has."""
+        names = Counter(p.name.lower() for p in projects)
+        live = set(
+            Project.objects.annotate(lower_name=Lower("name"))
+            .filter(deleted_at__isnull=True, lower_name__in=names)
+            .values_list("lower_name", flat=True)
+        )
+        return [p.pk for p in projects if p.name.lower() in live or names[p.name.lower()] > 1]
 
     @extend_schema(request=None, responses={204: None})
     @action(detail=True, methods=["post"])

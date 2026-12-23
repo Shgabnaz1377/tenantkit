@@ -300,3 +300,30 @@ test.describe('edits that cross', () => {
     await expect(page.getByTestId('edit-conflict')).toHaveCount(0)
   })
 })
+
+test.describe('bulk changes', () => {
+  test('ticks two projects, marks them done, trashes them and undoes it', async ({ page }) => {
+    await signIn(page, 'alice')
+    const stamp = Date.now()
+    const names = [`Bulk A ${stamp}`, `Bulk B ${stamp}`]
+    for (const name of names) {
+      await page.fill('input[name=name]', name)
+      await page.getByRole('button', { name: 'Add', exact: true }).click()
+      await expect(page.getByText(name)).toBeVisible()
+    }
+    for (const name of names) await page.getByLabel(`Select ${name}`).check()
+    await expect(page.getByTestId('bulk-bar')).toContainText('2 selected')
+    await page.selectOption('select[name=bulk-status]', 'done')
+    await page.getByRole('button', { name: 'Apply' }).click()
+    for (const name of names) {
+      await expect(page.getByLabel(`Status of ${name}`)).toHaveValue('done')
+    }
+
+    for (const name of names) await page.getByLabel(`Select ${name}`).check()
+    await page.getByRole('button', { name: 'Move to trash' }).click()
+    await expect(page.getByTestId('trashed')).toContainText('Moved 2 projects to the trash.')
+    for (const name of names) await expect(page.getByText(name)).toHaveCount(0)
+    await page.getByTestId('trashed').getByRole('button', { name: 'Undo' }).click()
+    for (const name of names) await expect(page.getByText(name)).toBeVisible()
+  })
+})

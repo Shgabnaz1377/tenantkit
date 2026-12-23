@@ -740,6 +740,24 @@ or delete for good, and the Projects page offers Undo right after a delete.
   seeding ignores trashed copies of the welcome and demo projects.
 - Both exports include trashed projects, with their `deleted_at`.
 
+**Bulk changes.** `POST /api/projects/bulk/` takes `{ids, action, status?}` and sets
+the status of, trashes or restores up to 100 projects at once. The Projects page
+uses it for the ticked projects, with Undo after a bulk trash.
+
+- All or nothing: the rows are locked, and if any project can't be changed, none is.
+  The answer names the ids in the way: 404 `not_found` (not there, another tenant's,
+  or not in the trash for a restore), 403 `permission_denied` (trash and restore
+  need the project's owner or an admin, as for one project), or 409 `name_taken` (a
+  restore would repeat a live name, or two restored projects share one).
+- Restoring checks the plan's project limit for all of them together, after the
+  checks above, so a wrong id or a missing right is reported as such.
+- Undo after a bulk trash restores what it can: if some can't come back (restored
+  meanwhile, purged, or their name is taken again), the rest are restored and the
+  page names the ones left.
+- Each project changed is audited (and sent to webhooks) as if done one by one, with
+  `bulk: true` in the event's data. Every save bumps its ETag.
+- It takes `Idempotency-Key`, so a retried bulk request isn't done twice.
+
 ### Edits that cross: ETags on projects
 
 Two people editing the same project shouldn't silently overwrite each other. Every
@@ -770,7 +788,7 @@ made. If it sends an `Idempotency-Key` header (any unique string, such as a UUID
 retries with the same key, the retry gets the first answer back, with
 `Idempotent-Replayed: true`, and nothing is made twice (`idempotency/mixins.py`).
 
-- Project create and restore take it. Views opt in through `idempotent_actions`.
+- Project create, restore and bulk changes take it. Views opt in through `idempotent_actions`.
   Answers that show a secret once (new API keys, webhook secrets, invite links)
   deliberately don't, since keeping the answer would store the secret.
 - Keys are per sender (each user and each API key) and tenant, and are kept for
@@ -856,6 +874,7 @@ All endpoints are under `/api/`. "Tenant" means the one resolved from the subdom
 | `POST` | `/projects/` | member | Create (`name` is unique per tenant, case-insensitive). Takes `Idempotency-Key` |
 | `GET`/`PATCH`/`PUT` | `/projects/{id}/` | member | Read or update; another tenant's id returns 404. Sends an `ETag`; honours `If-Match` (412 when stale) and `If-None-Match` (304) |
 | `DELETE` | `/projects/{id}/` | owner of project or tenant admin | Move to the trash; honours `If-Match` |
+| `POST` | `/projects/bulk/` | member (trash, restore: owner of each project or admin) | `{ids, action: set_status\|trash\|restore, status?}` for up to 100, all or nothing |
 | `GET` | `/projects/trash/?page=` | member | Projects in the trash, with `deleted_by` and `purge_at` |
 | `POST` | `/projects/{id}/restore/` · `purge/` | owner of project or tenant admin | `{name?}` takes it out of the trash (409 if the name is taken) · delete it for good |
 

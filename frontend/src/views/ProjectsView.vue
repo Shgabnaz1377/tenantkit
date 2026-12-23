@@ -24,8 +24,17 @@ const search = ref('')
 const ordering = ref('-created_at')
 const draft = reactive({ name: '', description: '' })
 const editing = ref(null)
-// The project just moved to the trash, for the "Undo" notice.
+// What was just moved to the trash, for the "Undo" notice: `{ ids, label }`.
 const trashed = ref(null)
+// Ticked projects on this page, by id.
+const selected = ref(new Set())
+const bulkStatus = ref('done')
+const selectedProjects = computed(() => projects.value.filter((p) => selected.value.has(p.id)))
+const allSelected = computed(
+  () => projects.value.length > 0 && selectedProjects.value.length === projects.value.length,
+)
+// Offer the bulk trash only when every ticked project could be deleted alone.
+const canTrashSelection = computed(() => selectedProjects.value.every(canDelete))
 const trashVersion = ref(0)
 
 // Mirrors the API rule, so nobody is offered a button that can only fail.
@@ -50,6 +59,9 @@ async function load() {
     const data = await api.get(`/projects/?${params}`)
     if (ticket !== latest) return
     projects.value = data.results
+    // Keep ticks only on projects still shown.
+    const shown = new Set(data.results.map((p) => p.id))
+    selected.value = new Set([...selected.value].filter((id) => shown.has(id)))
     count.value = data.count
     hasNext.value = Boolean(data.next)
   } catch (e) {
@@ -150,29 +162,108 @@ async function remove(project) {
   error.value = ''
   try {
     await api.delete(`/projects/${project.id}/`)
-    trashed.value = project
+    trashed.value = { ids: [project.id], label: `“${project.name}”` }
     trashVersion.value += 1
     await load()
   } catch (e) {
     error.value = e.message
   }
+}
+
+function toggle(project) {
+  const next = new Set(selected.value)
+  if (next.has(project.id)) next.delete(project.id)
+  else next.add(project.id)
+  selected.value = next
+}
+
+function toggleAll() {
+  selected.value = allSelected.value ? new Set() : new Set(projects.value.map((p) => p.id))
+}
+
+// One request for the whole selection: the API changes all of them or none.
+async function runBulk(action, extra = {}) {
+  const ids = selectedProjects.value.map((p) => p.id)
+  error.value = ''
+  try {
+    await api.post('/projects/bulk/', { ids, action, ...extra })
+  } catch (e) {
+    error.value = e.data?.ids ? `${e.message} (${namesOf(e.data.ids)})` : e.message
+    return false
+  }
+  selected.value = new Set()
+  return ids
+}
+
+function namesOf(ids) {
+  return selectedNames(ids)
+    .map(([, name]) => name)
+    .join(', ')
+}
+
+async function setSelectionStatus() {
+  if (await runBulk('set_status', { status: bulkStatus.value })) await load()
+}
+
+function selectedNames(ids) {
+  const byId = new Map(projects.value.map((p) => [p.id, p.name]))
+  return ids.map((id) => [id, byId.get(id) ?? `#${id}`])
+}
+
+async function trashSelection() {
+  const ids = await runBulk('trash')
+  if (!ids) return
+  const names = Object.fromEntries(selectedNames(ids))
+  trashed.value = {
+    ids,
+    names,
+    label: ids.length === 1 ? `“${names[ids[0]]}”` : `${ids.length} projects`,
+  }
+  trashVersion.value += 1
+  await load()
 }
 
 async function undo() {
-  const project = trashed.value
+  const { ids, names } = trashed.value
   error.value = ''
+  const restore = (some) =>
+    some.length === 1
+      ? api.post(`/projects/${some[0]}/restore/`)
+      : api.post('/projects/bulk/', { ids: some, action: 'restore' })
   try {
-    await api.post(`/projects/${project.id}/restore/`)
+    await restore(ids)
+  } catch (e) {
+    // All or nothing: when some can't come back (restored meanwhile, purged, or
+    // their name is taken again), bring back the rest and name the ones left.
+    const blocked = ids.length > 1 && [404, 409].includes(e.status) ? (e.data?.ids ?? []) : []
+    const rest = ids.filter((id) => !blocked.includes(id))
+    if (!blocked.length || !rest.length) {
+      error.value = e.message
+      return
+    }
+    try {
+      await restore(rest)
+    } catch (again) {
+      error.value = again.message
+      return
+    }
+    const left = blocked.map((id) => names?.[id] ?? `#${id}`).join(', ')
     trashed.value = null
     trashVersion.value += 1
     await load()
-  } catch (e) {
-    error.value = e.message
+    error.value = `Restored ${rest.length}, but not ${left}: ${e.message}`
+    return
   }
+  trashed.value = null
+  trashVersion.value += 1
+  await load()
 }
 
 function onRestored(project) {
-  if (trashed.value?.id === project.id) trashed.value = null
+  if (trashed.value?.ids.includes(project.id)) {
+    const ids = trashed.value.ids.filter((id) => id !== project.id)
+    trashed.value = ids.length ? { ...trashed.value, ids, label: `${ids.length} projects` } : null
+  }
   load()
 }
 
@@ -182,6 +273,7 @@ watch(
   () => session.tenant,
   () => {
     trashed.value = null
+    selected.value = new Set()
     restart()
   },
 )
@@ -239,7 +331,7 @@ watch([filter, ordering], restart)
 
     <p v-if="error" class="alert" role="alert">{{ error }}</p>
     <div v-if="trashed" class="notice inline" role="status" data-testid="trashed">
-      <span>Moved “{{ trashed.name }}” to the trash.</span>
+      <span>Moved {{ trashed.label }} to the trash.</span>
       <button class="button button--ghost" type="button" @click="undo">Undo</button>
       <button class="button button--ghost" type="button" @click="trashed = null">Dismiss</button>
     </div>
@@ -247,6 +339,41 @@ watch([filter, ordering], restart)
     <p v-else-if="!projects.length" class="muted">
       {{ search || filter ? 'No projects match.' : 'No projects here yet.' }}
     </p>
+
+    <div v-if="projects.length" class="bulk-bar" data-testid="bulk-bar">
+      <label class="inline">
+        <input
+          type="checkbox"
+          :checked="allSelected"
+          :indeterminate="selected.size > 0 && !allSelected"
+          aria-label="Select every project on this page"
+          @change="toggleAll"
+        />
+        {{ selected.size ? `${selected.size} selected` : 'Select all' }}
+      </label>
+      <template v-if="selected.size">
+        <label class="inline">
+          Set status
+          <select v-model="bulkStatus" name="bulk-status">
+            <option v-for="s in STATUSES" :key="s" :value="s">{{ s }}</option>
+          </select>
+        </label>
+        <button class="button button--ghost" type="button" @click="setSelectionStatus">
+          Apply
+        </button>
+        <button
+          v-if="canTrashSelection"
+          class="button button--danger"
+          type="button"
+          @click="trashSelection"
+        >
+          Move to trash
+        </button>
+        <button class="button button--ghost" type="button" @click="selected = new Set()">
+          Clear
+        </button>
+      </template>
+    </div>
 
     <ul class="list">
       <li v-for="project in projects" :key="project.id" class="list__item">
@@ -275,6 +402,13 @@ watch([filter, ordering], restart)
           </div>
         </template>
         <template v-else>
+          <input
+            type="checkbox"
+            class="list__check"
+            :checked="selected.has(project.id)"
+            :aria-label="`Select ${project.name}`"
+            @change="toggle(project)"
+          />
           <div class="list__main">
             <strong>{{ project.name }}</strong>
             <span :class="['badge', `badge--${project.status}`]">{{ project.status }}</span>

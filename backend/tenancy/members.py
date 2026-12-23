@@ -18,6 +18,8 @@ from django.db import transaction
 from django.db.models import Q
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 
+from audit.log import Action, record
+
 from .models import Membership, Tenant
 
 Role = Membership.Role
@@ -67,6 +69,13 @@ def add_member(actor: Membership, identifier: str, role: str) -> Membership:
     )
     if not created:
         raise ValidationError({"user": [f"'{user.username}' is already a member."]})
+    record(
+        actor.tenant,
+        Action.MEMBER_ADDED,
+        actor=actor.user,
+        target=user,
+        data={"role": role},
+    )
     return membership
 
 
@@ -80,8 +89,16 @@ def change_role(actor: Membership, target: Membership, role: str) -> Membership:
         raise PermissionDenied("Only owners can grant or take away the owner role.")
     if _is_owner(target):
         _ensure_another_owner(actor.tenant, target)
+    previous = target.role
     target.role = role
     target.save(update_fields=["role"])
+    record(
+        actor.tenant,
+        Action.MEMBER_ROLE_CHANGED,
+        actor=actor.user,
+        target=target.user,
+        data={"from": previous, "to": role},
+    )
     return target
 
 
@@ -94,4 +111,6 @@ def remove_member(actor: Membership, target: Membership) -> None:
             raise PermissionDenied("Only owners can remove an owner.")
     if _is_owner(target):
         _ensure_another_owner(actor.tenant, target)
+    action = Action.MEMBER_LEFT if leaving_self else Action.MEMBER_REMOVED
+    record(actor.tenant, action, actor=actor.user, target=target.user, data={"role": target.role})
     target.delete()

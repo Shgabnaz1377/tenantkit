@@ -20,10 +20,10 @@ select = ["E", "F", "W", "I", "B", "UP", "DJ", "SIM", "RUF"]
 ignore = ["RUF012"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["config", "tenancy", "accounts", "projects"]
+known-first-party = ["config", "tenancy", "accounts", "projects", "audit"]
 
 [tool.coverage.run]
-source = ["accounts", "config", "projects", "tenancy"]
+source = ["accounts", "audit", "config", "projects", "tenancy"]
 omit = ["*/migrations/*", "config/asgi.py", "config/wsgi.py", "manage.py"]
 branch = true
 

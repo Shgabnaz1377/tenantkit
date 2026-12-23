@@ -5,6 +5,7 @@ import ProjectsView from '../views/ProjectsView.vue'
 import TenantsView from '../views/TenantsView.vue'
 import BrandingView from '../views/BrandingView.vue'
 import MembersView from '../views/MembersView.vue'
+import ActivityView from '../views/ActivityView.vue'
 import SignupView from '../views/SignupView.vue'
 
 const routes = [
@@ -13,6 +14,7 @@ const routes = [
   { path: '/signup', name: 'signup', component: SignupView, meta: { public: true } },
   { path: '/projects', name: 'projects', component: ProjectsView },
   { path: '/members', name: 'members', component: MembersView },
+  { path: '/activity', name: 'activity', component: ActivityView },
   { path: '/tenants', name: 'tenants', component: TenantsView },
   { path: '/branding', name: 'branding', component: BrandingView },
   { path: '/:pathMatch(.*)*', redirect: { name: 'projects' } },

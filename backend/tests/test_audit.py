@@ -1,0 +1,131 @@
+"""Audit log: what gets recorded, who can read it, and that it stays per tenant."""
+
+from datetime import timedelta
+
+import pytest
+from django.contrib.auth import get_user_model
+from django.utils import timezone
+
+from audit.models import AuditEvent
+from audit.tasks import prune_audit_log
+from tenancy.context import tenant_context
+from tenancy.models import Membership
+
+from .conftest import PASSWORD
+
+URL = "/api/audit/"
+Action = AuditEvent.Action
+
+
+@pytest.fixture
+def dave(db):
+    return get_user_model().objects.create_user(username="dave", password=PASSWORD)
+
+
+def events(tenant):
+    with tenant_context(tenant):
+        return list(AuditEvent.objects.order_by("id"))
+
+
+@pytest.mark.django_db
+class TestRecording:
+    def test_member_lifecycle_is_logged(self, alice, dave, acme, client_for):
+        client = client_for("alice", "acme")
+        member_id = client.post("/api/members/", {"user": "dave"}, format="json").json()["id"]
+        client.patch(f"/api/members/{member_id}/", {"role": "admin"}, format="json")
+        client.delete(f"/api/members/{member_id}/")
+
+        logged = events(acme)
+        assert [e.action for e in logged] == [
+            Action.MEMBER_ADDED,
+            Action.MEMBER_ROLE_CHANGED,
+            Action.MEMBER_REMOVED,
+        ]
+        assert all(e.actor_username == "alice" for e in logged)
+        assert all(e.target_repr == "dave" for e in logged)
+        assert logged[1].data == {"from": "member", "to": "admin"}
+
+    def test_leaving_is_logged_as_left(self, alice, globex, client_for):
+        client = client_for("alice", "globex")
+        own = Membership.objects.get(user=alice, tenant=globex)
+        client.delete(f"/api/members/{own.pk}/")
+        assert [e.action for e in events(globex)] == [Action.MEMBER_LEFT]
+
+    def test_refused_changes_are_not_logged(self, alice, acme, client_for):
+        own = Membership.objects.get(user=alice, tenant=acme)
+        response = client_for("alice", "acme").delete(f"/api/members/{own.pk}/")
+        assert response.status_code == 400  # last owner
+        assert events(acme) == []
+
+    def test_theme_update_logs_only_changed_fields(self, alice, acme, client_for):
+        client = client_for("alice", "acme")
+        client.patch(
+            "/api/tenant/theme/",
+            {"primary_color": "#E11D48", "text_color": "#111827"},  # text colour unchanged
+            format="json",
+        )
+        (event,) = events(acme)
+        assert event.action == Action.THEME_UPDATED
+        assert event.data == {"primary_color": {"from": "#4F46E5", "to": "#E11D48"}}
+
+    def test_theme_save_without_changes_is_not_logged(self, alice, acme, client_for):
+        client_for("alice", "acme").patch(
+            "/api/tenant/theme/", {"primary_color": "#4F46E5"}, format="json"
+        )
+        assert events(acme) == []
+
+    def test_project_create_and_delete(self, alice, acme, client_for):
+        client = client_for("alice", "acme")
+        project_id = client.post("/api/projects/", {"name": "Roadmap"}, format="json").json()["id"]
+        client.delete(f"/api/projects/{project_id}/")
+        created, deleted = events(acme)
+        assert (created.action, created.target_id) == (Action.PROJECT_CREATED, str(project_id))
+        assert deleted.action == Action.PROJECT_DELETED
+        assert deleted.data == {"name": "Roadmap", "status": "active"}
+
+    def test_actor_name_survives_user_deletion(self, alice, dave, acme, client_for):
+        client_for("alice", "acme").post("/api/members/", {"user": "dave"}, format="json")
+        alice.delete()
+        (event,) = events(acme)
+        assert event.actor is None
+        assert event.actor_username == "alice"
+
+
+@pytest.mark.django_db
+class TestReading:
+    def test_admin_reads_own_tenant_newest_first(self, alice, bob, acme, globex, client_for):
+        client_for("alice", "acme").post("/api/projects/", {"name": "A1"}, format="json")
+        client_for("alice", "acme").post("/api/projects/", {"name": "A2"}, format="json")
+        client_for("bob", "globex").post("/api/projects/", {"name": "G1"}, format="json")
+
+        data = client_for("alice", "acme").get(URL).json()
+        assert [e["target_repr"] for e in data["results"]] == ["A2", "A1"]
+        assert data["results"][0]["action_label"] == "Project created"
+        assert data["results"][0]["actor"] == "alice"
+
+    def test_filter_by_action(self, alice, dave, acme, client_for):
+        client = client_for("alice", "acme")
+        client.post("/api/projects/", {"name": "A1"}, format="json")
+        client.post("/api/members/", {"user": "dave"}, format="json")
+        data = client.get(f"{URL}?action=member.added").json()
+        assert [e["action"] for e in data["results"]] == ["member.added"]
+
+    def test_plain_member_cannot_read(self, alice, client_for):
+        assert client_for("alice", "globex").get(URL).status_code == 403
+
+    def test_log_is_read_only(self, alice, client_for):
+        client = client_for("alice", "acme")
+        assert client.post(URL, {"action": "theme.updated"}, format="json").status_code == 405
+
+
+@pytest.mark.django_db
+class TestRetention:
+    def test_prunes_only_old_events_in_every_tenant(self, alice, acme, globex, client_for):
+        client_for("alice", "acme").post("/api/projects/", {"name": "old"}, format="json")
+        client_for("alice", "globex").post("/api/projects/", {"name": "old"}, format="json")
+        client_for("alice", "acme").post("/api/projects/", {"name": "new"}, format="json")
+        long_ago = timezone.now() - timedelta(days=400)
+        AuditEvent.all_tenants.filter(target_repr="old").update(created_at=long_ago)
+
+        assert prune_audit_log.delay().get() == 2
+        assert list(AuditEvent.all_tenants.values_list("target_repr", flat=True)) == ["new"]

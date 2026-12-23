@@ -5,6 +5,8 @@ from rest_framework.exceptions import NotFound
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from audit.log import Action, record
+
 from . import members
 from .mixins import TenantScopedViewMixin
 from .models import Membership, TenantTheme
@@ -64,6 +66,18 @@ class TenantThemeView(generics.RetrieveUpdateAPIView):
             raise NotFound("No tenant in this request. Use a tenant subdomain or X-Tenant.")
         theme, _ = TenantTheme.objects.select_related("tenant").get_or_create(tenant=tenant)
         return theme
+
+    @transaction.atomic
+    def perform_update(self, serializer):
+        before = {field: getattr(serializer.instance, field) for field in serializer.validated_data}
+        theme = serializer.save()
+        changed = {
+            field: {"from": before[field], "to": getattr(theme, field)}
+            for field in before
+            if before[field] != getattr(theme, field)
+        }
+        if changed:
+            record(theme.tenant, Action.THEME_UPDATED, actor=self.request.user, data=changed)
 
 
 @extend_schema_view(

@@ -228,3 +228,79 @@ describe('sessions without a tenant', () => {
     expect(s.session.tenant).toBe('acme')
   })
 })
+
+describe('password reset and email verification', () => {
+  it('asks for a reset link without a token or tenant', async () => {
+    const s = await freshSession({
+      'POST /api/auth/password-reset/': (body, init) => {
+        expect(body).toEqual({ user: 'alice' })
+        expect(init.headers.Authorization).toBeUndefined()
+        expect(init.headers['X-Tenant']).toBeUndefined()
+        return jsonResponse(202, null)
+      },
+    })
+    await s.requestPasswordReset('alice')
+    expect(s.fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('a reset ends the session in this browser too', async () => {
+    const s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, SESSION),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/password-reset/confirm/': (body) => {
+        expect(body).toEqual({ uid: 'MQ', token: 't0k', password: 'new-pass-123' })
+        return jsonResponse(204, null)
+      },
+    })
+    await s.login('alice', 'pw')
+    await s.resetPassword({ uid: 'MQ', token: 't0k', password: 'new-pass-123' })
+    expect(s.isAuthenticated()).toBe(false)
+  })
+
+  it('a refused reset keeps the session', async () => {
+    const s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, SESSION),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/password-reset/confirm/': jsonResponse(400, { token: ['expired'] }),
+    })
+    await s.login('alice', 'pw')
+    await expect(s.resetPassword({ uid: 'MQ', token: 'old', password: 'x' })).rejects.toThrow()
+    expect(s.isAuthenticated()).toBe(true)
+  })
+
+  it('verifying while signed in refreshes the flag', async () => {
+    const unverified = { ...SESSION, user: { id: 1, username: 'alice', email_verified: false } }
+    const s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, unverified),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/verify-email/': jsonResponse(204, null),
+      'POST /api/auth/refresh/': jsonResponse(200, {
+        access: 'acc-2',
+        tenant: SESSION.tenant,
+        tenants: SESSION.tenants,
+        user: { id: 1, username: 'alice', email_verified: true },
+      }),
+    })
+    await s.login('alice', 'pw')
+    expect(s.session.user.email_verified).toBe(false)
+    await s.verifyEmail('tok')
+    expect(s.session.user.email_verified).toBe(true)
+  })
+})
+
+describe('resendVerification', () => {
+  it('updates the flag when there was nothing to send', async () => {
+    const unverified = { ...SESSION, user: { id: 1, username: 'alice', email_verified: false } }
+    const s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, unverified),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/verify-email/resend/': jsonResponse(200, {
+        sent: false,
+        email_verified: true,
+      }),
+    })
+    await s.login('alice', 'pw')
+    expect(await s.resendVerification()).toBe(false)
+    expect(s.session.user.email_verified).toBe(true)
+  })
+})

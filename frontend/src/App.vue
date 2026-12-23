@@ -2,6 +2,7 @@
 import { ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import TenantSwitcher from './components/TenantSwitcher.vue'
+import VerifyEmailBanner from './components/VerifyEmailBanner.vue'
 import {
   canManageTenant,
   hasTenant,
@@ -68,6 +69,9 @@ async function onLogout() {
       <button type="button" class="button button--ghost" @click="onLogout">Log out</button>
     </div>
   </header>
+  <VerifyEmailBanner
+    v-if="isAuthenticated() && session.user && session.user.email_verified === false"
+  />
   <p v-if="error" class="alert" role="alert">{{ error }}</p>
   <main class="page">
     <RouterView />

@@ -216,6 +216,30 @@ SIGNUP_ENABLED = env_bool("SIGNUP_ENABLED", default=True)
 
 AUDIT_RETENTION_DAYS = env_int("AUDIT_RETENTION_DAYS", 365)
 
+# --- Email -----------------------------------------------------------------
+
+# Where links in emails point: the SPA's address on the main site.
+APP_URL = os.environ.get("APP_URL", "http://localhost:5173")
+# SMTP when EMAIL_HOST is set (docker compose uses Mailpit); otherwise mail is
+# printed to the console, which is enough for development and tests.
+# EMAIL_BACKEND overrides both (the end-to-end tests write mail to files).
+EMAIL_HOST = os.environ.get("EMAIL_HOST", "")
+EMAIL_BACKEND = os.environ.get("EMAIL_BACKEND") or (
+    "django.core.mail.backends.smtp.EmailBackend"
+    if EMAIL_HOST
+    else "django.core.mail.backends.console.EmailBackend"
+)
+EMAIL_FILE_PATH = os.environ.get("EMAIL_FILE_PATH", str(BASE_DIR / "sent-mail"))
+EMAIL_PORT = env_int("EMAIL_PORT", 587)
+EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
+EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
+EMAIL_USE_TLS = env_bool("EMAIL_USE_TLS", default=EMAIL_PORT == 587)
+EMAIL_TIMEOUT = 10
+DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "tenantkit <no-reply@localhost>")
+# Password-reset links work for an hour; verification links for a week.
+PASSWORD_RESET_TIMEOUT = env_int("PASSWORD_RESET_TIMEOUT", 3600)
+EMAIL_VERIFICATION_MAX_AGE = env_int("EMAIL_VERIFICATION_MAX_AGE", 7 * 24 * 3600)
+
 PROJECT_ARCHIVE_AFTER_DAYS = env_int("PROJECT_ARCHIVE_AFTER_DAYS", 30)
 
 # --- Celery ----------------------------------------------------------------

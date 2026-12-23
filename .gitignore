@@ -30,3 +30,5 @@ coverage.xml
 frontend/playwright-report/
 frontend/test-results/
 backend/e2e.sqlite3
+backend/e2e-mail/
+backend/sent-mail/

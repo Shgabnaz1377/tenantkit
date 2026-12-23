@@ -6,6 +6,7 @@ import pytest
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 
+from accounts.emails import mark_verified
 from tenancy.context import tenant_context
 from tenancy.models import Invitation, Membership
 
@@ -28,11 +29,12 @@ def carol(acme):
 
 @pytest.fixture
 def dave(globex):
-    """Member of globex only (so he can sign in), not of acme."""
+    """Member of globex only (so he can sign in), not of acme. Email verified."""
     user = get_user_model().objects.create_user(
         username="dave", email="Dave@Example.com", password=PASSWORD
     )
     Membership.objects.create(user=user, tenant=globex)
+    mark_verified(user)
     return user
 
 
@@ -113,12 +115,29 @@ class TestEmailMatching:
         invite(client_for("alice", "acme"), "ceo@corp.com")
         assert client_for("ceo@corp.com", "globex").get(MINE).json() == []
 
+    def test_unverified_email_matches_nobody(self, alice, globex, client_for):
+        # Anyone can type any address at sign-up. Until it is verified, an
+        # invitation to that address must not reach the account that typed it.
+        squatter = get_user_model().objects.create_user(
+            username="squatter", email="ceo@corp.com", password=PASSWORD
+        )
+        Membership.objects.create(user=squatter, tenant=globex)
+        invite(client_for("alice", "acme"), "ceo@corp.com")
+        assert client_for("squatter", "globex").get(MINE).json() == []
+
+    def test_verification_of_another_address_does_not_count(self, alice, dave, client_for):
+        dave.email = "dave@new.example.com"  # Changed after verifying the old one.
+        dave.save()
+        invite(client_for("alice", "acme"), "dave@new.example.com")
+        assert client_for("dave", "globex").get(MINE).json() == []
+
     def test_ambiguous_email_matches_nobody(self, alice, globex, client_for):
         for name in ("twin1", "twin2"):
             user = get_user_model().objects.create_user(
                 username=name, email="shared@example.com", password=PASSWORD
             )
             Membership.objects.create(user=user, tenant=globex)
+            mark_verified(user)
         invite(client_for("alice", "acme"), "shared@example.com")
         assert client_for("twin1", "globex").get(MINE).json() == []
 

@@ -6,3 +6,42 @@ from django.core.management import call_command
 def flush_expired_tokens() -> None:
     """Periodic (Celery beat): drop expired rows from the token blacklist tables."""
     call_command("flushexpiredtokens")
+
+
+def _active_user(user_id):
+    from django.contrib.auth import get_user_model
+
+    return get_user_model().objects.filter(pk=user_id, is_active=True).first()
+
+
+@shared_task
+def send_verification_email(user_id: int) -> bool:
+    from .emails import app_link, is_verified, send_template_mail, verification_token
+
+    user = _active_user(user_id)
+    if user is None or not user.email or is_verified(user):
+        return False
+    link = app_link("/verify-email", token=verification_token(user))
+    send_template_mail(user.email, "verify", {"user": user, "link": link})
+    return True
+
+
+@shared_task
+def send_password_reset_email(identifier: str) -> bool:
+    """Look the account up here, in the worker, so the request's timing reveals nothing."""
+    from django.conf import settings
+
+    from .emails import find_account, first_in_cooldown, password_reset_link, send_template_mail
+
+    user = find_account(identifier)
+    if user is None or not user.email or not user.has_usable_password():
+        return False
+    if not first_in_cooldown("reset", user.pk):
+        return False
+    context = {
+        "user": user,
+        "link": password_reset_link(user),
+        "minutes": settings.PASSWORD_RESET_TIMEOUT // 60,
+    }
+    send_template_mail(user.email, "password_reset", context)
+    return True

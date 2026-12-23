@@ -256,3 +256,46 @@ export async function logout({ everywhere = false } = {}) {
     // Offline or server error: the token still expires on its own.
   }
 }
+
+// --- Email verification and password reset ----------------------------------
+
+/** Ask for a reset link. The server answers the same whether or not the account exists. */
+export async function requestPasswordReset(user) {
+  await api.post('/auth/password-reset/', { user }, { auth: false, tenant: false })
+}
+
+/**
+ * Set a new password from a reset link. The server signs the user out on
+ * every device, so any session in this browser ends too.
+ */
+export async function resetPassword({ uid, token, password }) {
+  await api.post(
+    '/auth/password-reset/confirm/',
+    { uid, token, password },
+    { auth: false, tenant: false },
+  )
+  if (state.refresh) clearSession()
+}
+
+/** Confirm an email address from its link; refreshes the session's flag if signed in. */
+export async function verifyEmail(token) {
+  await api.post('/auth/verify-email/', { token }, { auth: false, tenant: false })
+  if (state.refresh) await refreshAccess()
+}
+
+/**
+ * Send the confirmation link again. Returns true if a mail went out; false if
+ * there was nothing to confirm (then the session's flag is brought up to date).
+ */
+export async function resendVerification() {
+  const { sent, email_verified: verified } = await api.post(
+    '/auth/verify-email/resend/',
+    undefined,
+    { tenant: false },
+  )
+  if (!sent && state.user) {
+    state.user = { ...state.user, email_verified: verified }
+    persist()
+  }
+  return sent
+}

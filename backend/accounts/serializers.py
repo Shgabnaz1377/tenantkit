@@ -2,11 +2,9 @@ from django.contrib.auth import authenticate, get_user_model, password_validatio
 from django.contrib.auth.models import update_last_login
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
-from django.utils import timezone
 from rest_framework import exceptions, serializers
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.settings import api_settings
-from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from tenancy.models import Tenant
@@ -14,7 +12,9 @@ from tenancy.serializers import MembershipTenantSerializer
 from tenancy.services import create_tenant
 from tenancy.validators import validate_tenant_slug
 
+from .emails import send_verification, verification_status
 from .models import SessionCutoff
+from .sessions import end_all_sessions
 from .tokens import access_token_for, active_memberships, find_membership, issue_token_pair
 
 
@@ -56,7 +56,11 @@ def _membership_or_403(user, slug):
 
 def _session_payload(user, membership) -> dict:
     return {
-        "user": {"id": user.pk, "username": user.username},
+        "user": {
+            "id": user.pk,
+            "username": user.username,
+            "email_verified": verification_status(user),
+        },
         "tenant": MembershipTenantSerializer(membership).data if membership else None,
         "tenants": MembershipTenantSerializer(active_memberships(user), many=True).data,
     }
@@ -158,6 +162,7 @@ class SignupSerializer(serializers.Serializer):
                     username=data["username"], email=data["email"], password=data["password"]
                 )
                 membership = create_tenant(user, slug=data["tenant_slug"], name=data["tenant_name"])
+                send_verification(user)
         except IntegrityError as exc:
             # Lost a race with a concurrent sign-up for the same username or slug.
             raise serializers.ValidationError(
@@ -189,24 +194,36 @@ class LogoutSerializer(serializers.Serializer):
         user_id = refresh.get(api_settings.USER_ID_CLAIM)
         if not get_user_model().objects.filter(pk=user_id).exists():
             return 0  # Deleted user: nothing left to sign out (RFC 7009: still a success).
-        with transaction.atomic():
-            # The cutoff covers every refresh token, even ones with no blacklist row;
-            # blacklisting the known ones as well keeps the token tables truthful.
-            SessionCutoff.objects.update_or_create(
-                user_id=user_id, defaults={"not_before": timezone.now()}
-            )
-            outstanding = OutstandingToken.objects.filter(
-                user_id=user_id, blacklistedtoken__isnull=True
-            )
-            revoked = [BlacklistedToken(token=token) for token in outstanding]
-            BlacklistedToken.objects.bulk_create(revoked, ignore_conflicts=True)
-        return len(revoked)
+        return end_all_sessions(user_id)
 
 
 class MeSerializer(serializers.Serializer):
     id = serializers.IntegerField()
     username = serializers.CharField()
     email = serializers.EmailField()
+    email_verified = serializers.SerializerMethodField()
+
+    def get_email_verified(self, user) -> bool | None:
+        return verification_status(user)
+
+
+class PasswordResetRequestSerializer(serializers.Serializer):
+    user = serializers.CharField(max_length=254, help_text="Username or email address.")
+
+
+class PasswordResetConfirmSerializer(serializers.Serializer):
+    uid = serializers.CharField(max_length=64)
+    token = serializers.CharField(max_length=128)
+    password = serializers.CharField(max_length=128, write_only=True)
+
+
+class VerifyEmailSerializer(serializers.Serializer):
+    token = serializers.CharField(max_length=512)
+
+
+class ResendVerificationResponseSerializer(serializers.Serializer):
+    sent = serializers.BooleanField()
+    email_verified = serializers.BooleanField(allow_null=True)
 
 
 # --- Response shapes (used for the OpenAPI schema) ---------------------------
@@ -215,6 +232,9 @@ class MeSerializer(serializers.Serializer):
 class SessionUserSerializer(serializers.Serializer):
     id = serializers.IntegerField()
     username = serializers.CharField()
+    email_verified = serializers.BooleanField(
+        allow_null=True, help_text="null when the account has no email address."
+    )
 
 
 class SessionResponseSerializer(serializers.Serializer):

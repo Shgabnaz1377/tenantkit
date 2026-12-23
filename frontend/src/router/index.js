@@ -7,11 +7,28 @@ import BrandingView from '../views/BrandingView.vue'
 import MembersView from '../views/MembersView.vue'
 import ActivityView from '../views/ActivityView.vue'
 import SignupView from '../views/SignupView.vue'
+import ForgotPasswordView from '../views/ForgotPasswordView.vue'
+import ResetPasswordView from '../views/ResetPasswordView.vue'
+import VerifyEmailView from '../views/VerifyEmailView.vue'
 
 const routes = [
   { path: '/', redirect: { name: 'projects' } },
   { path: '/login', name: 'login', component: LoginView, meta: { public: true } },
   { path: '/signup', name: 'signup', component: SignupView, meta: { public: true } },
+  {
+    path: '/forgot-password',
+    name: 'forgot-password',
+    component: ForgotPasswordView,
+    meta: { public: true },
+  },
+  // Links from emails: they work whether or not someone is signed in here.
+  {
+    path: '/reset-password',
+    name: 'reset-password',
+    component: ResetPasswordView,
+    meta: { open: true },
+  },
+  { path: '/verify-email', name: 'verify-email', component: VerifyEmailView, meta: { open: true } },
   { path: '/projects', name: 'projects', component: ProjectsView, meta: { tenant: true } },
   { path: '/members', name: 'members', component: MembersView, meta: { tenant: true } },
   { path: '/activity', name: 'activity', component: ActivityView, meta: { tenant: true } },
@@ -23,6 +40,7 @@ const routes = [
 export const router = createRouter({ history: createWebHistory(), routes })
 
 router.beforeEach((to) => {
+  if (to.meta.open) return true
   if (!to.meta.public && !isAuthenticated()) {
     return { name: 'login', query: to.fullPath !== '/' ? { next: to.fullPath } : {} }
   }

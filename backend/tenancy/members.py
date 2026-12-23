@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from django.contrib.auth import get_user_model
 from django.db import transaction
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Exists, F, OuterRef, Q
 from django.utils import timezone
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 
@@ -53,14 +53,17 @@ def normalize_identifier(identifier: str) -> str:
 def resolve_invitee(identifier: str):
     """The account an invitation is for, or None. Never reported back to the inviter.
 
-    An identifier with ``@`` is an email address and matches email only; anything
-    else matches username only. (Sign-up refuses usernames containing ``@``, so a
+    An identifier with ``@`` is an email address and matches a *verified* address
+    only (anyone can type any address at sign-up); anything else matches
+    username only. (Sign-up refuses usernames containing ``@``, so a
     stranger can't register someone else's address as a username.) An email that
     more than one account uses matches nobody rather than a guess.
     """
     users = get_user_model().objects.filter(is_active=True)
     if "@" in identifier:
-        matches = list(users.filter(email__iexact=identifier)[:2])
+        matches = list(
+            users.filter(email__iexact=identifier, verified_email__email__iexact=identifier)[:2]
+        )
         return matches[0] if len(matches) == 1 else None
     return users.filter(username__iexact=identifier).first()
 
@@ -101,7 +104,33 @@ def invite(actor: Membership, identifier: str, role: str) -> Invitation:
         actor=actor.user,
         data={"identifier": identifier, "role": role},
     )
+    if invitee is not None:
+        from accounts.emails import queue
+
+        from .tasks import send_invitation_email
+
+        queue(send_invitation_email, invitation.pk)
     return invitation
+
+
+def claim_invitations(user) -> int:
+    """Give ``user`` the pending invitations to the address they just confirmed.
+
+    Invitations sent to an address before anyone had confirmed it were stored
+    without an account. Skipped if another account has confirmed the same
+    address too: then the address names nobody in particular.
+    """
+    from accounts.models import VerifiedEmail
+
+    email = (user.email or "").lower()
+    if not email or VerifiedEmail.objects.filter(email__iexact=email).exclude(user=user).exists():
+        return 0
+    return Invitation.all_tenants.filter(
+        identifier=email,
+        invitee__isnull=True,
+        declined_at__isnull=True,
+        expires_at__gt=timezone.now(),
+    ).update(invitee=user)
 
 
 def revoke(actor: Membership, invitation: Invitation) -> None:
@@ -145,6 +174,11 @@ def invitations_for(user):
         )
         .exclude(tenant__in=already_in)
         .filter(_inviter_still_entitled())
+        # An invitation by email counts only while that address is confirmed on the
+        # account (also covers invitations matched before confirmation was required).
+        .filter(
+            ~Q(identifier__contains="@") | Q(invitee__verified_email__email__iexact=F("identifier"))
+        )
         .select_related("tenant", "invited_by")
         .order_by("-created_at")
     )

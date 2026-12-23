@@ -302,6 +302,9 @@ PROJECT_ARCHIVE_AFTER_DAYS = env_int("PROJECT_ARCHIVE_AFTER_DAYS", 30)
 PROJECT_TRASH_DAYS = env_int("PROJECT_TRASH_DAYS", 30)
 # How long a retry with the same Idempotency-Key gets the first answer back.
 IDEMPOTENCY_KEY_TTL_HOURS = env_int("IDEMPOTENCY_KEY_TTL_HOURS", 24)
+# A first try with no answer after this long is taken as dead, and a retry runs.
+# Keep it above the slowest create.
+IDEMPOTENCY_LEASE_SECONDS = env_int("IDEMPOTENCY_LEASE_SECONDS", 300)
 
 # --- Celery ----------------------------------------------------------------
 

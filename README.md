@@ -778,6 +778,9 @@ retries with the same key, the retry gets the first answer back, with
 - The same key on a different request (method, path or body, compared as JSON so
   key order and spacing don't matter) answers 422 `idempotency_key_reused`. While
   the first request is still running, a retry answers 409 `idempotency_key_in_use`.
+  A first try with no answer after `IDEMPOTENCY_LEASE_SECONDS` (default 300) is taken
+  as dead (a killed worker, say), and the next retry runs. A claim inside its lease
+  is never expired, however short the TTL.
 - 2xx and 4xx answers are kept. 5xx, 429 and crashes free the key, so a retry runs
   again.
 - Without the header nothing changes. The table has row-level security like every

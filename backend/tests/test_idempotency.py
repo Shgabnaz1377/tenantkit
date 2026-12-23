@@ -93,6 +93,36 @@ class TestMisuse:
         assert response.status_code == 409
         assert response.json()["code"] == "idempotency_key_in_use"
 
+    def test_an_abandoned_claim_is_taken_over_after_its_lease(self, owner, alice, acme, settings):
+        settings.IDEMPOTENCY_LEASE_SECONDS = 300
+        claim = IdempotencyKey.all_tenants.create(
+            tenant=acme,
+            principal=f"user:{alice.pk}",
+            key="k-1",
+            method="POST",
+            path=PROJECTS,
+            request_hash=request_hash(SimpleNamespace(data={"name": "Apollo"})),
+        )
+        IdempotencyKey.all_tenants.filter(pk=claim.pk).update(
+            created_at=timezone.now() - timedelta(seconds=301)
+        )
+        response = post(owner, {"name": "Apollo"})
+        assert response.status_code == 201 and "Idempotent-Replayed" not in response
+
+    def test_a_short_ttl_never_cuts_a_running_claim(self, owner, alice, acme, settings):
+        settings.IDEMPOTENCY_KEY_TTL_HOURS = 0
+        settings.IDEMPOTENCY_LEASE_SECONDS = 300
+        IdempotencyKey.all_tenants.create(
+            tenant=acme,
+            principal=f"user:{alice.pk}",
+            key="k-1",
+            method="POST",
+            path=PROJECTS,
+            request_hash=request_hash(SimpleNamespace(data={"name": "Apollo"})),
+        )
+        assert post(owner, {"name": "Apollo"}).status_code == 409
+        assert prune_idempotency_keys() == 0
+
     @pytest.mark.parametrize("key", ["", "has space", "x" * 256, "naïve"])
     def test_bad_keys(self, owner, key):
         response = post(owner, {"name": "Apollo"}, key=key)
@@ -151,12 +181,20 @@ class TestFailures:
 
 
 @pytest.mark.django_db
-def test_prune_forgets_old_keys(owner, settings):
+def test_prune_forgets_old_answers_and_dead_claims(owner, alice, acme, settings):
     settings.IDEMPOTENCY_KEY_TTL_HOURS = 24
+    settings.IDEMPOTENCY_LEASE_SECONDS = 300
     post(owner, {"name": "Apollo"})
     post(owner, {"name": "Zeus"}, key="k-2")
     IdempotencyKey.all_tenants.filter(key="k-1").update(
         created_at=timezone.now() - timedelta(hours=25)
     )
-    assert prune_idempotency_keys() == 1
-    assert list(IdempotencyKey.all_tenants.values_list("key", flat=True)) == ["k-2"]
+    for key, age in (("dead", 301), ("running", 10)):
+        claim = IdempotencyKey.all_tenants.create(
+            tenant=acme, principal=f"user:{alice.pk}", key=key, method="POST", path="/"
+        )
+        IdempotencyKey.all_tenants.filter(pk=claim.pk).update(
+            created_at=timezone.now() - timedelta(seconds=age)
+        )
+    assert prune_idempotency_keys() == 2
+    assert sorted(IdempotencyKey.all_tenants.values_list("key", flat=True)) == ["k-2", "running"]

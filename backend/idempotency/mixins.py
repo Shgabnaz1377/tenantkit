@@ -9,6 +9,8 @@ nothing is made twice.
   ``IDEMPOTENCY_KEY_TTL_HOURS``.
 * The same key with another method, path or body: 422 ``idempotency_key_reused``.
 * While the first request is still running: 409 ``idempotency_key_in_use``.
+  A claim with no answer after ``IDEMPOTENCY_LEASE_SECONDS`` counts as
+  abandoned (its worker died), and the next retry runs.
 * Answers 2xx and 4xx are kept. 5xx and 429 aren't: a retry runs again.
 * Only views that list actions in ``idempotent_actions`` take the header, and
   never answers that show a secret once (new API keys, webhook secrets, invite
@@ -24,6 +26,7 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.exceptions import APIException, ValidationError
@@ -76,6 +79,22 @@ def _ttl() -> timedelta:
     return timedelta(hours=settings.IDEMPOTENCY_KEY_TTL_HOURS)
 
 
+def _lease() -> timedelta:
+    return timedelta(seconds=settings.IDEMPOTENCY_LEASE_SECONDS)
+
+
+def expired(queryset, now=None):
+    """Keys to forget: answered ones past the TTL, and claims that never got an
+    answer within the lease (their worker was killed, or the connection dropped
+    before cleanup could run). A claim still inside its lease is never touched,
+    whatever the TTL, so a short TTL can't let a retry run the work twice."""
+    now = now or timezone.now()
+    return queryset.filter(
+        Q(status_code__isnull=False, created_at__lt=now - _ttl())
+        | Q(status_code__isnull=True, created_at__lt=now - _lease())
+    )
+
+
 class IdempotentMixin:
     """Put before ``TenantScopedViewMixin``, so the tenant is active around it."""
 
@@ -99,7 +118,7 @@ class IdempotentMixin:
         scope = {"tenant": request.tenant, "principal": principal_of(request), "key": key}
         # Its own transaction: other tries must see the claim at once.
         with transaction.atomic():
-            IdempotencyKey.objects.filter(**scope, created_at__lt=timezone.now() - _ttl()).delete()
+            expired(IdempotencyKey.objects.filter(**scope)).delete()
             try:
                 with transaction.atomic():
                     self._idempotency_record = IdempotencyKey.objects.create(**scope, **fingerprint)

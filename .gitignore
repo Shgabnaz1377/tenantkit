@@ -24,3 +24,4 @@ frontend/coverage/
 *.swp
 .DS_Store
 Thumbs.db
+coverage.xml

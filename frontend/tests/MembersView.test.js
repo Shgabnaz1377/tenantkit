@@ -11,6 +11,17 @@ const MEMBERS = [
   { id: 3, user_id: 12, username: 'dave', email: '', role: 'member', is_you: false },
 ]
 
+const INVITATIONS = [
+  {
+    id: 7,
+    identifier: 'erin@example.com',
+    role: 'admin',
+    invited_by: 'alice',
+    created_at: '2026-12-01T10:00:00Z',
+    expires_at: '2026-12-15T10:00:00Z',
+  },
+]
+
 async function mountAs(role, you) {
   vi.resetModules()
   localStorage.clear()
@@ -23,6 +34,11 @@ async function mountAs(role, you) {
     }
     if (key === 'GET /api/tenant/theme/') return jsonResponse(200, { tenant: 'acme' })
     if (key === 'GET /api/members/') return jsonResponse(200, members)
+    if (key === 'GET /api/invitations/') {
+      if (role === 'member') throw new Error('members must not ask for invitations')
+      return jsonResponse(200, INVITATIONS)
+    }
+    if (key === 'POST /api/invitations/') return jsonResponse(201, INVITATIONS[0])
     if (key === 'PATCH /api/members/3/') return jsonResponse(200, { ...members[2], role: 'admin' })
     throw new Error(`Unexpected request: ${key}`)
   })
@@ -63,9 +79,23 @@ describe('MembersView', () => {
   it('shows a plain member read-only roles and only a Leave button', async () => {
     const { wrapper } = await mountAs('member', 'dave')
     expect(wrapper.findAll('li select')).toHaveLength(0)
-    expect(wrapper.text()).not.toContain('Add a member')
+    expect(wrapper.text()).not.toContain('Invite someone')
+    expect(wrapper.find('[data-testid="invitations"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('Remove')
     expect(rowOf(wrapper, 'dave').text()).toContain('Leave')
+  })
+
+  it('shows pending invitations to managers and sends new ones', async () => {
+    const { wrapper, fetchMock } = await mountAs('admin', 'carol')
+    expect(wrapper.find('[data-testid="invitations"]').text()).toContain('erin@example.com')
+    await wrapper.find('input[name="user"]').setValue('  frank ')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    const post = fetchMock.mock.calls.find(
+      ([url, init]) => url === '/api/invitations/' && init.method === 'POST',
+    )
+    expect(JSON.parse(post[1].body)).toEqual({ user: 'frank', role: 'member' })
+    expect(wrapper.text()).toContain('Invited frank.')
   })
 
   it('sends a role change and reloads', async () => {

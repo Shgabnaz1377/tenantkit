@@ -1,4 +1,4 @@
-"""Members API: who may add, re-role and remove members of a tenant."""
+"""Members API: who may re-role and remove members of a tenant (see test_invitations.py)."""
 
 import pytest
 from django.contrib.auth import get_user_model
@@ -52,59 +52,6 @@ class TestList:
         other = membership(carol, carol.memberships.get().tenant)
         response = client_for("bob", "globex").get(f"{URL}{other.pk}/")
         assert response.status_code == 404
-
-
-@pytest.mark.django_db
-class TestAdd:
-    def test_admin_adds_by_username(self, carol, dave, client_for):
-        response = client_for("carol", "acme").post(URL, {"user": "dave"}, format="json")
-        assert response.status_code == 201, response.content
-        assert response.json()["role"] == "member"
-        assert Membership.objects.filter(user=dave, tenant__slug="acme").exists()
-
-    def test_lookup_by_email_is_case_insensitive(self, carol, dave, client_for):
-        response = client_for("carol", "acme").post(
-            URL, {"user": "dave@example.com", "role": "admin"}, format="json"
-        )
-        assert response.status_code == 201, response.content
-        assert response.json()["role"] == "admin"
-
-    def test_plain_member_cannot_add(self, alice, dave, client_for):
-        response = client_for("alice", "globex").post(URL, {"user": "dave"}, format="json")
-        assert response.status_code == 403
-
-    def test_only_owner_can_add_owner(self, alice, carol, dave, client_for):
-        denied = client_for("carol", "acme").post(
-            URL, {"user": "dave", "role": "owner"}, format="json"
-        )
-        assert denied.status_code == 403
-        allowed = client_for("alice", "acme").post(
-            URL, {"user": "dave", "role": "owner"}, format="json"
-        )
-        assert allowed.status_code == 201
-
-    def test_unknown_user_is_404(self, alice, client_for):
-        response = client_for("alice", "acme").post(URL, {"user": "nobody"}, format="json")
-        assert response.status_code == 404
-
-    def test_existing_member_is_400(self, alice, carol, client_for):
-        response = client_for("alice", "acme").post(URL, {"user": "carol"}, format="json")
-        assert response.status_code == 400
-
-    def test_invalid_role_is_400(self, alice, dave, client_for):
-        response = client_for("alice", "acme").post(
-            URL, {"user": "dave", "role": "superuser"}, format="json"
-        )
-        assert response.status_code == 400
-
-    def test_added_member_can_switch_in_without_password(self, alice, dave, client_for, login, api):
-        client_for("alice", "acme").post(URL, {"user": "dave"}, format="json")
-        refresh = login("dave")["refresh"]
-        response = api.post(
-            "/api/auth/refresh/", {"refresh": refresh, "tenant": "acme"}, format="json"
-        )
-        assert response.status_code == 200
-        assert response.json()["tenant"]["slug"] == "acme"
 
 
 @pytest.mark.django_db

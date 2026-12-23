@@ -18,8 +18,11 @@ Action = AuditEvent.Action
 
 
 @pytest.fixture
-def dave(db):
-    return get_user_model().objects.create_user(username="dave", password=PASSWORD)
+def dave(globex):
+    """In globex only, so he can sign in and accept an invitation to acme."""
+    user = get_user_model().objects.create_user(username="dave", password=PASSWORD)
+    Membership.objects.create(user=user, tenant=globex)
+    return user
 
 
 def events(tenant):
@@ -31,19 +34,35 @@ def events(tenant):
 class TestRecording:
     def test_member_lifecycle_is_logged(self, alice, dave, acme, client_for):
         client = client_for("alice", "acme")
-        member_id = client.post("/api/members/", {"user": "dave"}, format="json").json()["id"]
+        client.post("/api/invitations/", {"user": "dave", "role": "member"}, format="json")
+        daves = client_for("dave", "globex")
+        (offer,) = daves.get("/api/me/invitations/").json()
+        daves.post(f"/api/me/invitations/{offer['id']}/accept/")
+        member_id = Membership.objects.get(user=dave, tenant=acme).pk
         client.patch(f"/api/members/{member_id}/", {"role": "admin"}, format="json")
         client.delete(f"/api/members/{member_id}/")
 
         logged = events(acme)
         assert [e.action for e in logged] == [
-            Action.MEMBER_ADDED,
+            Action.MEMBER_INVITED,
+            Action.MEMBER_JOINED,
             Action.MEMBER_ROLE_CHANGED,
             Action.MEMBER_REMOVED,
         ]
-        assert all(e.actor_username == "alice" for e in logged)
-        assert all(e.target_repr == "dave" for e in logged)
-        assert logged[1].data == {"from": "member", "to": "admin"}
+        assert [e.actor_username for e in logged] == ["alice", "dave", "alice", "alice"]
+        assert logged[0].data == {"identifier": "dave", "role": "member"}
+        assert logged[0].target_repr == ""  # never says whether an account matched
+        assert all(e.target_repr == "dave" for e in logged[1:])
+        assert logged[2].data == {"from": "member", "to": "admin"}
+
+    def test_withdrawn_invitation_is_logged(self, alice, acme, client_for):
+        client = client_for("alice", "acme")
+        invitation_id = client.post("/api/invitations/", {"user": "x@y.io"}).json()["id"]
+        client.delete(f"/api/invitations/{invitation_id}/")
+        assert [e.action for e in events(acme)] == [
+            Action.MEMBER_INVITED,
+            Action.INVITATION_REVOKED,
+        ]
 
     def test_leaving_is_logged_as_left(self, alice, globex, client_for):
         client = client_for("alice", "globex")
@@ -84,7 +103,7 @@ class TestRecording:
         assert deleted.data == {"name": "Roadmap", "status": "active"}
 
     def test_actor_name_survives_user_deletion(self, alice, dave, acme, client_for):
-        client_for("alice", "acme").post("/api/members/", {"user": "dave"}, format="json")
+        client_for("alice", "acme").post("/api/invitations/", {"user": "dave"}, format="json")
         alice.delete()
         (event,) = events(acme)
         assert event.actor is None
@@ -106,9 +125,9 @@ class TestReading:
     def test_filter_by_action(self, alice, dave, acme, client_for):
         client = client_for("alice", "acme")
         client.post("/api/projects/", {"name": "A1"}, format="json")
-        client.post("/api/members/", {"user": "dave"}, format="json")
-        data = client.get(f"{URL}?action=member.added").json()
-        assert [e["action"] for e in data["results"]] == ["member.added"]
+        client.post("/api/invitations/", {"user": "dave"}, format="json")
+        data = client.get(f"{URL}?action=member.invited").json()
+        assert [e["action"] for e in data["results"]] == ["member.invited"]
 
     def test_plain_member_cannot_read(self, alice, client_for):
         assert client_for("alice", "globex").get(URL).status_code == 403

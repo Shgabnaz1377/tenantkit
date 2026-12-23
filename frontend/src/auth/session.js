@@ -108,6 +108,11 @@ export function setTheme(theme) {
 
 /** Create an account and its first tenant; the response signs the user straight in. */
 export async function signup({ username, email, password, tenantSlug, tenantName }) {
+  if (state.hostTenant) {
+    // Every later request would send X-Tenant: <new tenant> to a host that names
+    // another tenant, and the API rejects that combination.
+    throw new Error(`Sign up on the main site, not on ${state.hostTenant}'s address.`)
+  }
   const body = {
     username,
     email,

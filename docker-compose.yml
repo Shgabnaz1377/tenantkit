@@ -38,8 +38,10 @@ services:
   backend:
     <<: *backend
     command: sh -c "python manage.py migrate --noinput && python manage.py check --database default && gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 3 --access-logfile -"
+    # Only reachable from this machine. Everything else goes through nginx, which
+    # is what makes trusting its X-Forwarded-For (DJANGO_NUM_PROXIES=1) safe.
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health/')"]
       interval: 10s

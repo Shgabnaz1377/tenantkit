@@ -26,5 +26,9 @@ MIDDLEWARE = [m for m in MIDDLEWARE if not m.startswith("whitenoise.")]  # noqa:
 # lowers them on purpose. The cache is cleared before every test (conftest).
 REST_FRAMEWORK = {
     **REST_FRAMEWORK,  # noqa: F405
-    "DEFAULT_THROTTLE_RATES": {"auth_ip": "1000/min", "auth_user": "1000/min"},
+    "DEFAULT_THROTTLE_RATES": {
+        "auth_ip": "1000/min",
+        "auth_user_failures": "1000/min",
+        "auth_refresh": "1000/min",
+    },
 }

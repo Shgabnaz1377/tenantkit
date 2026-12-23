@@ -19,3 +19,7 @@ class AuditEventAdmin(admin.ModelAdmin):
 
     def has_change_permission(self, request, obj=None) -> bool:
         return False
+
+    def has_delete_permission(self, request, obj=None) -> bool:
+        # Retention is the prune_audit_log task's job; nobody edits history by hand.
+        return False

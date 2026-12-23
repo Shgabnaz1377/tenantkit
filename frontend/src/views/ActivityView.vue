@@ -5,7 +5,9 @@ import { describeEvent as describe } from '../audit/describe.js'
 
 const ACTIONS = [
   ['', 'All activity'],
-  ['member.added', 'Member added'],
+  ['member.invited', 'Member invited'],
+  ['invitation.revoked', 'Invitation withdrawn'],
+  ['member.joined', 'Member joined'],
   ['member.role_changed', 'Role changed'],
   ['member.removed', 'Member removed'],
   ['member.left', 'Member left'],

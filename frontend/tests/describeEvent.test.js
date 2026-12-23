@@ -5,7 +5,17 @@ const base = { actor: 'alice', target_repr: 'dave', data: {}, action_label: 'Som
 
 describe('describeEvent', () => {
   it.each([
-    ['member.added', { role: 'admin' }, 'alice added dave as admin'],
+    [
+      'member.invited',
+      { identifier: 'erin@x.io', role: 'admin' },
+      'alice invited erin@x.io as admin',
+    ],
+    [
+      'invitation.revoked',
+      { identifier: 'erin@x.io' },
+      'alice withdrew the invitation for erin@x.io',
+    ],
+    ['member.joined', { role: 'member' }, 'alice joined as member'],
     [
       'member.role_changed',
       { from: 'member', to: 'admin' },

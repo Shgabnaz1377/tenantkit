@@ -166,7 +166,8 @@ REST_FRAMEWORK = {
     # Only the unauthenticated token endpoints are throttled (see accounts.throttles).
     "DEFAULT_THROTTLE_RATES": {
         "auth_ip": os.environ.get("THROTTLE_AUTH_IP", "30/min"),
-        "auth_user": os.environ.get("THROTTLE_AUTH_USER", "10/min"),
+        "auth_user_failures": os.environ.get("THROTTLE_AUTH_USER_FAILURES", "10/min"),
+        "auth_refresh": os.environ.get("THROTTLE_AUTH_REFRESH", "300/min"),
     },
     # How many reverse proxies sit in front of Django. 0 means "use REMOTE_ADDR",
     # which is the only safe default: X-Forwarded-For is client-controlled.
@@ -206,6 +207,9 @@ TENANT_BASE_DOMAIN = os.environ.get("TENANT_BASE_DOMAIN", "localhost")
 TENANT_HEADER = "X-Tenant"
 # Subdomains that never name a tenant.
 TENANT_RESERVED_SLUGS = frozenset({"www", "api", "admin", "static", "app", "mail"})
+
+# Days an invitation to join a tenant stays valid.
+INVITATION_EXPIRY_DAYS = env_int("INVITATION_EXPIRY_DAYS", 14)
 
 # Self-service sign-up (POST /api/auth/signup/). Turn off for invite-only products.
 SIGNUP_ENABLED = env_bool("SIGNUP_ENABLED", default=True)

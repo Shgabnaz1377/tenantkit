@@ -33,8 +33,13 @@ class DatabaseWrapper(base.DatabaseWrapper):
         # setting is re-sent after it, because a rollback forgets the cache.
         failed = self.connection.info.transaction_status == pq.TransactionStatus.INERROR
         if wanted != self._rls_tenant_id and not failed:
-            # The raw DB-API cursor: going through Django would re-enter this wrapper.
-            context["cursor"].cursor.execute("SELECT set_config(%s, %s, false)", [SETTING, wanted])
+            # Straight on the psycopg connection, which uses a plain client-side
+            # cursor: the query's own cursor may be a server-side one (.iterator()),
+            # where the statement would only be DECLAREd, never run. Going through
+            # Django would also re-enter this wrapper. wrap_database_errors turns a
+            # failure into Django's error types and marks the connection unusable.
+            with self.wrap_database_errors:
+                self.connection.execute("SELECT set_config(%s, %s, false)", [SETTING, wanted])
             self._rls_tenant_id = wanted
         return execute(sql, params, many, context)
 

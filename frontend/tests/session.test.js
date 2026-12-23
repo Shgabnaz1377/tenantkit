@@ -62,6 +62,20 @@ describe('signup', () => {
   })
 })
 
+describe('signup on a tenant subdomain', () => {
+  it('is refused before anything is sent', async () => {
+    const s = await freshSession({
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+    })
+    await s.detectHostTenant()
+    expect(s.session.hostTenant).toBe('acme')
+    await expect(
+      s.signup({ username: 'x', email: 'x@x.io', password: 'p', tenantSlug: 'n', tenantName: 'N' }),
+    ).rejects.toThrow(/main site/)
+    expect(s.fetchMock.mock.calls.map(([url]) => url)).not.toContain('/api/auth/signup/')
+  })
+})
+
 describe('logout', () => {
   async function signedIn(extraRoutes = {}) {
     const s = await freshSession({

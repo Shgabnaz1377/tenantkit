@@ -3,6 +3,8 @@
 The views stay thin; every decision about who may add, promote, demote or
 remove whom lives here so it can be read (and tested) in one place.
 
+* Nobody joins a tenant without agreeing: owners and admins send an
+  invitation, and the invited person accepts or declines it.
 * Owners and admins manage members. Plain members can only see the list and
   leave the tenant themselves.
 * Only owners can create owners, change an owner's role or remove an owner.
@@ -15,12 +17,12 @@ from __future__ import annotations
 
 from django.contrib.auth import get_user_model
 from django.db import transaction
-from django.db.models import Q
+from django.utils import timezone
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 
 from audit.log import Action, record
 
-from .models import Membership, Tenant
+from .models import Invitation, Membership, Tenant
 
 Role = Membership.Role
 
@@ -43,40 +45,113 @@ def _ensure_another_owner(tenant: Tenant, leaving: Membership) -> None:
         )
 
 
-def find_user(identifier: str):
-    """Look a user up by username or email (case-insensitive)."""
-    identifier = identifier.strip()
-    user = (
-        get_user_model()
-        .objects.filter(Q(username__iexact=identifier) | Q(email__iexact=identifier))
-        .filter(is_active=True)
-        .order_by("pk")
-        .first()
-    )
-    if user is None:
-        raise NotFound(f"No active user matches '{identifier}'.")
-    return user
+def normalize_identifier(identifier: str) -> str:
+    return identifier.strip().lower()
+
+
+def resolve_invitee(identifier: str):
+    """The account an invitation is for, or None. Never reported back to the inviter.
+
+    An identifier with ``@`` is an email address and matches email only; anything
+    else matches username only. (Sign-up refuses usernames containing ``@``, so a
+    stranger can't register someone else's address as a username.) An email that
+    more than one account uses matches nobody rather than a guess.
+    """
+    users = get_user_model().objects.filter(is_active=True)
+    if "@" in identifier:
+        matches = list(users.filter(email__iexact=identifier)[:2])
+        return matches[0] if len(matches) == 1 else None
+    return users.filter(username__iexact=identifier).first()
 
 
 @transaction.atomic
-def add_member(actor: Membership, identifier: str, role: str) -> Membership:
+def invite(actor: Membership, identifier: str, role: str) -> Invitation:
+    """Offer ``identifier`` a place in the actor's tenant.
+
+    The answer is the same whether or not an account matches, so the endpoint
+    can't be used to probe for accounts. Inviting the same identifier again
+    replaces the earlier invitation (new role, new expiry).
+    """
     _require_manager(actor)
     if role == Role.OWNER and not _is_owner(actor):
-        raise PermissionDenied("Only owners can add another owner.")
-    user = find_user(identifier)
-    membership, created = Membership.objects.get_or_create(
-        user=user, tenant=actor.tenant, defaults={"role": role}
+        raise PermissionDenied("Only owners can invite another owner.")
+    identifier = normalize_identifier(identifier)
+    if not identifier:
+        raise ValidationError({"user": ["Enter a username or email address."]})
+    invitee = resolve_invitee(identifier)
+    if (
+        invitee is not None
+        and Membership.objects.filter(user=invitee, tenant=actor.tenant).exists()
+    ):
+        # Members are visible to admins anyway, so this reveals nothing new.
+        raise ValidationError({"user": ["This person is already a member."]})
+    Invitation.objects.filter(identifier=identifier).delete()
+    invitation = Invitation.objects.create(
+        identifier=identifier, invitee=invitee, role=role, invited_by=actor.user
     )
-    if not created:
-        raise ValidationError({"user": [f"'{user.username}' is already a member."]})
     record(
         actor.tenant,
-        Action.MEMBER_ADDED,
+        Action.MEMBER_INVITED,
         actor=actor.user,
-        target=user,
-        data={"role": role},
+        data={"identifier": identifier, "role": role},
     )
+    return invitation
+
+
+def revoke(actor: Membership, invitation: Invitation) -> None:
+    _require_manager(actor)
+    if invitation.role == Role.OWNER and not _is_owner(actor):
+        raise PermissionDenied("Only owners can withdraw an owner invitation.")
+    record(
+        actor.tenant,
+        Action.INVITATION_REVOKED,
+        actor=actor.user,
+        data={"identifier": invitation.identifier, "role": invitation.role},
+    )
+    invitation.delete()
+
+
+def invitations_for(user):
+    """Pending, unexpired invitations addressed to ``user``, across every tenant.
+
+    Deliberately cross-tenant (``all_tenants``): the user isn't in those tenants
+    yet. Must run with no tenant active, or row-level security hides them.
+    """
+    return (
+        Invitation.all_tenants.filter(
+            invitee=user, expires_at__gt=timezone.now(), tenant__is_active=True
+        )
+        .select_related("tenant", "invited_by")
+        .order_by("-created_at")
+    )
+
+
+def _own_invitation(user, invitation_id: int) -> Invitation:
+    invitation = invitations_for(user).filter(pk=invitation_id).first()
+    if invitation is None:
+        raise NotFound("No such invitation, or it has expired.")
+    return invitation
+
+
+@transaction.atomic
+def accept(user, invitation_id: int) -> Membership:
+    invitation = _own_invitation(user, invitation_id)
+    membership, _ = Membership.objects.get_or_create(
+        user=user, tenant=invitation.tenant, defaults={"role": invitation.role}
+    )
+    record(
+        invitation.tenant,
+        Action.MEMBER_JOINED,
+        actor=user,
+        target=user,
+        data={"role": membership.role},
+    )
+    invitation.delete()
     return membership
+
+
+def decline(user, invitation_id: int) -> None:
+    _own_invitation(user, invitation_id).delete()
 
 
 @transaction.atomic

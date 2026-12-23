@@ -5,8 +5,12 @@ export function describeEvent(event) {
   const who = event.actor || 'System'
   const what = event.target_repr
   switch (event.action) {
-    case 'member.added':
-      return `${who} added ${what} as ${event.data.role}`
+    case 'member.invited':
+      return `${who} invited ${event.data.identifier} as ${event.data.role}`
+    case 'invitation.revoked':
+      return `${who} withdrew the invitation for ${event.data.identifier}`
+    case 'member.joined':
+      return `${who} joined as ${event.data.role}`
     case 'member.role_changed':
       return `${who} changed ${what} from ${event.data.from} to ${event.data.to}`
     case 'member.removed':

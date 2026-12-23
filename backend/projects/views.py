@@ -16,11 +16,25 @@ from audit.log import Action, record
 from tenancy import plans
 from tenancy.mixins import TenantScopedViewMixin
 
+from . import preconditions
 from .models import Project
 from .serializers import ProjectSerializer, RestoreSerializer, TrashedProjectSerializer
 
 # These see only projects in the trash; every other action sees only live ones.
 TRASH_ACTIONS = {"trash", "restore", "purge"}
+# Writes to one project: its row is locked while If-Match is checked and the write made.
+WRITE_ACTIONS = {"update", "partial_update", "destroy"}
+# Answers that carry one project, and so its ETag.
+ETAG_ACTIONS = {"retrieve", "create", "update", "partial_update", "restore"}
+
+IF_MATCH = OpenApiParameter(
+    "If-Match",
+    location=OpenApiParameter.HEADER,
+    required=False,
+    description="The project's ETag as you last saw it. If it has changed since, "
+    "nothing is written and the answer is 412 with the current project.",
+)
+STALE = OpenApiResponse(description="If-Match didn't match: the project changed since.")
 
 
 class CanDeleteProject(BasePermission):
@@ -39,7 +53,22 @@ class CanDeleteProject(BasePermission):
                 "status", enum=Project.Status.values, description="Only projects in this status."
             )
         ]
-    )
+    ),
+    retrieve=extend_schema(
+        parameters=[
+            OpenApiParameter(
+                "If-None-Match",
+                location=OpenApiParameter.HEADER,
+                required=False,
+                description="An ETag you have; 304 with no body if it is still current.",
+            )
+        ],
+        responses={200: ProjectSerializer, 304: OpenApiResponse(description="Not modified.")},
+    ),
+    update=extend_schema(parameters=[IF_MATCH], responses={200: ProjectSerializer, 412: STALE}),
+    partial_update=extend_schema(
+        parameters=[IF_MATCH], responses={200: ProjectSerializer, 412: STALE}
+    ),
 )
 class ProjectViewSet(TenantScopedViewMixin, viewsets.ModelViewSet):
     """CRUD on the current tenant's projects.
@@ -66,6 +95,41 @@ class ProjectViewSet(TenantScopedViewMixin, viewsets.ModelViewSet):
             queryset = queryset.filter(status=status)
         return queryset
 
+    def get_object(self):
+        project = super().get_object()
+        if self.action in WRITE_ACTIONS:
+            # Lock, then read again: the version checked is the one the write replaces.
+            project = self.get_queryset().select_for_update(of=("self",)).get(pk=project.pk)
+            preconditions.check_if_match(
+                self.request, project, lambda: ProjectSerializer(project).data
+            )
+        return project
+
+    def retrieve(self, request, *args, **kwargs):
+        project = self.get_object()
+        if preconditions.not_modified(request, project):
+            return Response(
+                status=status.HTTP_304_NOT_MODIFIED,
+                headers={"ETag": preconditions.etag(project)},
+            )
+        return Response(self.get_serializer(project).data)
+
+    @transaction.atomic
+    def update(self, request, *args, **kwargs):
+        return super().update(request, *args, **kwargs)
+
+    def finalize_response(self, request, response, *args, **kwargs):
+        response = super().finalize_response(request, response, *args, **kwargs)
+        data = getattr(response, "data", None)
+        if (
+            self.action in ETAG_ACTIONS
+            and 200 <= response.status_code < 300
+            and isinstance(data, dict)
+            and "version" in data
+        ):
+            response["ETag"] = f'"{data["version"]}"'
+        return response
+
     @transaction.atomic
     def create(self, request, *args, **kwargs):
         # The plan check takes the tenant lock before the serializer checks the
@@ -80,8 +144,11 @@ class ProjectViewSet(TenantScopedViewMixin, viewsets.ModelViewSet):
 
     @extend_schema(
         description=f"Move the project to the trash. It can be restored for "
-        f"{settings.PROJECT_TRASH_DAYS} days, then it is deleted for good."
+        f"{settings.PROJECT_TRASH_DAYS} days, then it is deleted for good.",
+        parameters=[IF_MATCH],
+        responses={204: None, 412: STALE},
     )
+    @transaction.atomic
     def destroy(self, request, *args, **kwargs):
         return super().destroy(request, *args, **kwargs)
 

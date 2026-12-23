@@ -93,30 +93,56 @@ async function create() {
   }
 }
 
+// Writes say which version they change, so nobody overwrites an edit they never saw.
+const ifMatch = (version) => ({ headers: { 'If-Match': `"${version}"` } })
+
 function startEdit(project) {
-  editing.value = { id: project.id, name: project.name, description: project.description }
+  editing.value = {
+    id: project.id,
+    name: project.name,
+    description: project.description,
+    version: project.version,
+    // The project as someone else saved it meanwhile, when saving found that.
+    theirs: null,
+  }
 }
 
 async function saveEdit() {
-  const { id, name, description } = editing.value
+  const { id, name, description, version } = editing.value
   error.value = ''
   try {
-    await api.patch(`/projects/${id}/`, { name, description })
+    await api.patch(`/projects/${id}/`, { name, description }, ifMatch(version))
     editing.value = null
     await load()
   } catch (e) {
-    error.value = e.message
+    if (e.status === 412 && e.data?.current) editing.value.theirs = e.data.current
+    else error.value = e.message
   }
+}
+
+function keepMine() {
+  // Save again over their version, now that it has been seen.
+  editing.value.version = editing.value.theirs.version
+  editing.value.theirs = null
+  return saveEdit()
+}
+
+function useTheirs() {
+  const { name, description, version } = editing.value.theirs
+  Object.assign(editing.value, { name, description, version, theirs: null })
 }
 
 async function setStatus(project, status) {
   error.value = ''
+  let problem = ''
   try {
-    await api.patch(`/projects/${project.id}/`, { status })
-    await load()
+    await api.patch(`/projects/${project.id}/`, { status }, ifMatch(project.version))
   } catch (e) {
-    error.value = e.message
+    problem = e.status === 412 ? `${e.message} The list now shows it as it is.` : e.message
   }
+  // Reload either way, so the menu shows what was really saved; load() clears errors.
+  await load()
+  if (problem) error.value = problem
 }
 
 // No confirmation: deleting only moves the project to the trash, and Undo is right there.
@@ -233,6 +259,20 @@ watch([filter, ordering], restart)
               Cancel
             </button>
           </form>
+          <div v-if="editing.theirs" class="notice" role="alert" data-testid="edit-conflict">
+            <p>
+              <strong>Someone changed this project while you were editing it.</strong> It is now
+              called “{{ editing.theirs.name }}”<template v-if="editing.theirs.description">
+                with the description “{{ editing.theirs.description }}”</template
+              >.
+            </p>
+            <div class="form__actions">
+              <button class="button" type="button" @click="keepMine">Save mine over it</button>
+              <button class="button button--ghost" type="button" @click="useTheirs">
+                Start from theirs
+              </button>
+            </div>
+          </div>
         </template>
         <template v-else>
           <div class="list__main">

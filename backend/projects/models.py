@@ -23,6 +23,9 @@ class Project(TenantScopedModel):
     )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+    # Goes up by one on every save; the API's ETag. A client that sends it back in
+    # If-Match can't overwrite a change it hasn't seen (projects.preconditions).
+    version = models.PositiveIntegerField(default=1, editable=False)
     # Set when the project is moved to the trash; it is deleted for good
     # PROJECT_TRASH_DAYS later (projects.tasks.purge_trashed_projects).
     deleted_at = models.DateTimeField(null=True, blank=True, db_index=True)
@@ -50,3 +53,13 @@ class Project(TenantScopedModel):
 
     def __str__(self) -> str:
         return self.name
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            # In the database, so two saves that race both count.
+            self.version = models.F("version") + 1
+            if kwargs.get("update_fields") is not None:
+                kwargs["update_fields"] = {*kwargs["update_fields"], "version"}
+        super().save(*args, **kwargs)
+        if not isinstance(self.version, int):
+            self.refresh_from_db(fields=["version"])

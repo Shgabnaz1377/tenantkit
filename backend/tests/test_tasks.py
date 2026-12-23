@@ -118,6 +118,9 @@ class TestArchiveStaleProjects:
         assert statuses[new_done.pk] == "done"
         assert statuses[old_active.pk] == "active"
         assert statuses[other.pk] == "archived"
+        # Archiving is a change like any other: the ETag moves on.
+        versions = dict(Project.all_tenants.values_list("pk", "version"))
+        assert versions[old_done.pk] == 2 and versions[new_done.pk] == 1
 
     def test_uses_setting_by_default(self, acme, settings):
         settings.PROJECT_ARCHIVE_AFTER_DAYS = 1

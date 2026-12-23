@@ -37,6 +37,7 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.mail import send_mail
 from django.db import transaction
 from django.template.loader import render_to_string
+from django.utils.crypto import constant_time_compare, salted_hmac
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from rest_framework.exceptions import ValidationError
@@ -199,22 +200,39 @@ CHANGE_SALT = "tenantkit.accounts.change-email"
 CHANGE_MAX_AGE = 24 * 3600
 
 
+def _password_stamp(user) -> str:
+    """Changes whenever the password does: a pending address change dies with it."""
+    return salted_hmac(CHANGE_SALT, user.password).hexdigest()[:20]
+
+
+def _address_taken(user, email: str) -> bool:
+    return get_user_model().objects.filter(email__iexact=email).exclude(pk=user.pk).exists()
+
+
 def request_email_change(user, new_email: str) -> None:
     """Send a confirmation link to ``new_email``; the address changes only when it is used.
 
-    The current address (if any) gets a notice, so a stolen session can't
-    quietly move the account to an attacker's address.
+    The current address (if any) is told first, so someone who learned the
+    password can't quietly move the account to their own address; resetting
+    or changing the password then kills the pending link.
     """
     new_email = new_email.strip().lower()
     if new_email == (user.email or "").lower():
         raise ValidationError({"email": ["That is already your address."]})
+    if _address_taken(user, new_email):
+        # Sign-up refuses a used address too, so this reveals nothing new.
+        raise ValidationError({"email": ["Another account uses that address."]})
     if not first_in_cooldown("change", user.pk):
         raise Cooldown
     from .tasks import send_email_change_emails
 
-    token = signing.dumps(
-        {"u": user.pk, "from": (user.email or "").lower(), "to": new_email}, salt=CHANGE_SALT
-    )
+    payload = {
+        "u": user.pk,
+        "from": (user.email or "").lower(),
+        "to": new_email,
+        "pw": _password_stamp(user),
+    }
+    token = signing.dumps(payload, salt=CHANGE_SALT)
     queue(send_email_change_emails, user.pk, new_email, token)
 
 
@@ -225,9 +243,15 @@ def confirm_email_change(token: str):
     except signing.BadSignature as exc:
         raise ValidationError({"token": [BAD_LINK]}) from exc
     user = get_user_model().objects.filter(pk=data.get("u"), is_active=True).first()
-    # Refuse if the address changed again since the link was sent.
-    if user is None or (user.email or "").lower() != data.get("from"):
+    # Refuse if the address or the password changed since the link was sent.
+    if (
+        user is None
+        or (user.email or "").lower() != data.get("from")
+        or not constant_time_compare(_password_stamp(user), data.get("pw", ""))
+    ):
         raise ValidationError({"token": [BAD_LINK]})
+    if _address_taken(user, data["to"]):
+        raise ValidationError({"token": ["Another account now uses that address."]})
     with transaction.atomic():
         user.email = data["to"]
         user.save(update_fields=["email"])

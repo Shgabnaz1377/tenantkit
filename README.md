@@ -369,8 +369,9 @@ later would need that account's address confirmed first, and is left as an exten
   device, and also confirms the address, since the link was read there.
 - **Your account page** changes the password (asks for the current one, signs out every
   other device and gives this one fresh tokens) and the email address. A new address
-  takes effect only when a link sent to it is opened, and the old address gets a note
-  about the change. Both ask for the current password, under the same failed-attempt
+  takes effect only when a link sent to it is opened, and the old address is told
+  first. Changing or resetting the password kills a pending change, and an address
+  another account uses is refused. Both ask for the current password, under the same failed-attempt
   limit as sign-in, so a stolen access token can't take the account over.
 - **Invitations** to an account with a confirmed address send it a short notice with a
   link to the Tenants page. An invitation sent to an address before anyone confirmed it

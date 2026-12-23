@@ -16,6 +16,7 @@ from . import emails
 from .serializers import (
     ChangeEmailSerializer,
     ChangePasswordSerializer,
+    ConfirmEmailChangeSerializer,
     LoginResponseSerializer,
     LoginSerializer,
     LogoutSerializer,
@@ -283,11 +284,11 @@ class ConfirmEmailChangeView(PublicAuthView):
 
     @extend_schema(
         tags=["account"],
-        request=VerifyEmailSerializer,
+        request=ConfirmEmailChangeSerializer,
         responses={204: None, 400: OpenApiResponse(description="Bad or expired link.")},
     )
     def post(self, request):
-        serializer = VerifyEmailSerializer(data=request.data)
+        serializer = ConfirmEmailChangeSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         emails.confirm_email_change(serializer.validated_data["token"])
         return Response(status=status.HTTP_204_NO_CONTENT)

@@ -22,6 +22,10 @@ def commit(django_capture_on_commit_callbacks):
     return lambda: django_capture_on_commit_callbacks(execute=True)
 
 
+def link_to(mailoutbox, address):
+    return next(m for m in mailoutbox if m.to == [address])
+
+
 def token_in(message) -> str:
     url = next(word for word in message.body.split() if word.startswith("http"))
     return parse_qs(urlsplit(url).query)["token"][0]
@@ -66,6 +70,11 @@ class TestChangePassword:
         codes = [self.change(client, current=f"guess{i}").status_code for i in range(4)]
         assert codes == [400, 400, 400, 429]
 
+    def test_spaces_in_passwords_are_kept(self, alice, client_for, login):
+        padded = "  " + NEW_PASSWORD + "  "
+        assert self.change(client_for("alice", "acme"), new=padded).status_code == 200
+        assert login("alice", password=padded)["access"]
+
     def test_works_without_a_tenant(self, db, api, login):
         get_user_model().objects.create_user("nina", "nina@example.com", PASSWORD)
         api.credentials(HTTP_AUTHORIZATION=f"Bearer {login('nina')['access']}")
@@ -84,9 +93,9 @@ class TestChangeEmail:
     ):
         with commit():
             assert self.ask(client_for("alice", "acme")).status_code == 202
-        to_new, notice = mailoutbox
-        assert to_new.to == ["alice@new.example.com"]
+        notice, to_new = mailoutbox  # The notice goes out first.
         assert notice.to == ["alice@example.com"]
+        assert to_new.to == ["alice@new.example.com"]
         assert "alice@new.example.com" in notice.body
         alice.refresh_from_db()
         assert alice.email == "alice@example.com"  # Not yet.
@@ -104,8 +113,49 @@ class TestChangeEmail:
             self.ask(client_for("alice", "acme"))
         alice.email = "elsewhere@example.com"
         alice.save()
-        response = api.post(CONFIRM_URL, {"token": token_in(mailoutbox[0])}, format="json")
+        token = token_in(link_to(mailoutbox, "alice@new.example.com"))
+        response = api.post(CONFIRM_URL, {"token": token}, format="json")
         assert response.status_code == 400
+
+    def test_changing_the_password_kills_a_pending_link(
+        self, alice, api, client_for, commit, mailoutbox
+    ):
+        # The notice tells the owner to change the password if it wasn't them;
+        # that must stop the change.
+        with commit():
+            self.ask(client_for("alice", "acme"))
+        alice.set_password(NEW_PASSWORD)
+        alice.save()
+        token = token_in(link_to(mailoutbox, "alice@new.example.com"))
+        assert api.post(CONFIRM_URL, {"token": token}, format="json").status_code == 400
+        alice.refresh_from_db()
+        assert alice.email == "alice@example.com"
+
+    def test_an_address_another_account_uses_is_refused(self, alice, bob, client_for):
+        response = self.ask(client_for("alice", "acme"), email="BOB@example.com")
+        assert response.status_code == 400
+        assert "email" in response.json()
+
+    def test_address_taken_meanwhile_is_refused_at_confirmation(
+        self, alice, api, client_for, commit, mailoutbox
+    ):
+        with commit():
+            self.ask(client_for("alice", "acme"))
+        get_user_model().objects.create_user("late", "alice@new.example.com", PASSWORD)
+        token = token_in(link_to(mailoutbox, "alice@new.example.com"))
+        assert api.post(CONFIRM_URL, {"token": token}, format="json").status_code == 400
+
+    def test_long_addresses_fit_in_the_link(self, db, globex, api, login, commit, mailoutbox):
+        old, new = "o" * 150 + "@example.com", "n" * 150 + "@example.com"
+        user = get_user_model().objects.create_user("longmail", old, PASSWORD)
+        api.credentials(HTTP_AUTHORIZATION=f"Bearer {login('longmail')['access']}")
+        with commit():
+            assert self.ask(api, email=new).status_code == 202
+        token = token_in(link_to(mailoutbox, new))
+        assert len(token) > 512
+        assert api.post(CONFIRM_URL, {"token": token}, format="json").status_code == 204
+        user.refresh_from_db()
+        assert user.email == new
 
     def test_needs_the_password(self, alice, client_for, mailoutbox):
         response = self.ask(client_for("alice", "acme"), password="wrong")
@@ -139,7 +189,8 @@ class TestChangeEmail:
         # but the row is now hers.
         with commit():
             self.ask(client_for("alice", "acme"))
-        api.post(CONFIRM_URL, {"token": token_in(mailoutbox[0])}, format="json")
+        token = token_in(link_to(mailoutbox, "alice@new.example.com"))
+        api.post(CONFIRM_URL, {"token": token}, format="json")
         from tenancy.models import Invitation
 
         invitation = Invitation.all_tenants.get(identifier="alice@new.example.com")

@@ -220,7 +220,7 @@ class PasswordResetRequestSerializer(serializers.Serializer):
 class PasswordResetConfirmSerializer(serializers.Serializer):
     uid = serializers.CharField(max_length=64)
     token = serializers.CharField(max_length=128)
-    password = serializers.CharField(max_length=128, write_only=True)
+    password = serializers.CharField(write_only=True, trim_whitespace=False)
 
 
 class VerifyEmailSerializer(serializers.Serializer):
@@ -228,13 +228,18 @@ class VerifyEmailSerializer(serializers.Serializer):
 
 
 class ChangePasswordSerializer(serializers.Serializer):
-    current_password = serializers.CharField(max_length=128, write_only=True)
-    new_password = serializers.CharField(max_length=128, write_only=True)
+    current_password = serializers.CharField(write_only=True, trim_whitespace=False)
+    new_password = serializers.CharField(write_only=True, trim_whitespace=False)
 
 
 class ChangeEmailSerializer(serializers.Serializer):
-    password = serializers.CharField(max_length=128, write_only=True)
-    email = serializers.EmailField()
+    password = serializers.CharField(write_only=True, trim_whitespace=False)
+    email = serializers.EmailField(max_length=254)
+
+
+class ConfirmEmailChangeSerializer(serializers.Serializer):
+    # Carries both addresses, so it is longer than a verification token.
+    token = serializers.CharField(max_length=2048)
 
 
 class ResendVerificationResponseSerializer(serializers.Serializer):

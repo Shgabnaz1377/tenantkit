@@ -533,6 +533,15 @@ export async function newRecoveryCodes(password, code) {
 
 // --- Sessions (devices) -------------------------------------------------------------
 
+/** Which optional mails this user gets: `{mentions}`. */
+export function getMailPreferences() {
+  return api.get('/auth/preferences/', { tenant: false })
+}
+
+export function setMailPreferences(changes) {
+  return api.patch('/auth/preferences/', changes, { tenant: false })
+}
+
 export function listSessions() {
   return api.get('/auth/sessions/')
 }

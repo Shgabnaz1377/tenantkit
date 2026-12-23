@@ -679,3 +679,8 @@ select:focus,
   display: flex;
   gap: 0.75rem;
 }
+
+.mention {
+  color: var(--tk-color-primary-text);
+  font-weight: 600;
+}

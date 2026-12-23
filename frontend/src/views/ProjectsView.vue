@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { api, canManageTenant, session } from '../auth/session.js'
+import { useRoute, useRouter } from 'vue-router'
+import { api, canManageTenant, session, switchTenant } from '../auth/session.js'
 import ProjectTrash from '../components/ProjectTrash.vue'
 import ProjectImport from '../components/ProjectImport.vue'
 import ProjectComments from '../components/ProjectComments.vue'
@@ -271,12 +272,39 @@ function onRestored(project) {
   load()
 }
 
-onMounted(load)
+// A link from a mention mail: /projects?tenant=acme&comments=7 opens that project's
+// comments (in that tenant) above the list, wherever the project is in it.
+const route = useRoute()
+const router = useRouter()
+const linked = ref(null) // { id, name }
+const linkError = ref('')
+
+async function openLinked() {
+  const { tenant, comments, ...rest } = route.query
+  if (!comments) return false
+  router.replace({ query: rest })
+  const elsewhere =
+    tenant && tenant !== session.tenant && session.tenants.some((t) => t.slug === tenant)
+  try {
+    if (elsewhere) await switchTenant(tenant) // The tenant watcher below loads the list.
+    const project = await api.get(`/projects/${Number(comments)}/`)
+    linked.value = { id: project.id, name: project.name }
+  } catch (e) {
+    linkError.value = e.status === 404 ? 'That project is gone, or in the trash.' : e.message
+  }
+  return Boolean(elsewhere) && session.tenant === tenant
+}
+
+onMounted(async () => {
+  const switched = await openLinked()
+  if (!switched) load()
+})
 // Start from page 1 whenever the tenant, the filter or the order changes.
 watch(
   () => session.tenant,
   () => {
     trashed.value = null
+    linked.value = null
     selected.value = new Set()
     restart()
   },
@@ -285,6 +313,16 @@ watch([filter, ordering], restart)
 </script>
 
 <template>
+  <p v-if="linkError" class="alert" role="alert">{{ linkError }}</p>
+  <section v-if="linked" class="card" data-testid="linked-comments">
+    <div class="card__header">
+      <h2>Comments on {{ linked.name }}</h2>
+      <button class="button button--ghost button--small" type="button" @click="linked = null">
+        Close
+      </button>
+    </div>
+    <ProjectComments :project-id="linked.id" :project-name="linked.name" />
+  </section>
   <section class="card">
     <div class="card__header">
       <h1>Projects</h1>

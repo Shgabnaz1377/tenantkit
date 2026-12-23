@@ -1,0 +1,12 @@
+{% autoescape off %}Hi {{ user.username }},
+
+{{ author }} mentioned you in a comment on {{ project }} in {{ tenant }}:
+
+{{ body }}
+
+Open the project's comments:
+{{ link }}
+
+You get these when someone writes @{{ user.username }} in a comment. To stop them,
+turn off "Mentions" on your Account page.
+{% endautoescape %}

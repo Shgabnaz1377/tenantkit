@@ -1,0 +1,162 @@
+"""@mentions in comments mail the people they name."""
+
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+from accounts.emails import mark_verified
+from projects.mentions import names_in
+from tenancy.models import Membership
+
+from .conftest import _user
+
+PROJECTS = "/api/projects/"
+PREFS = "/api/auth/preferences/"
+
+
+@pytest.mark.parametrize(
+    ("body", "names"),
+    [
+        ("@dave look", {"dave"}),
+        ("thanks @Dave.", {"dave"}),
+        ("cc @dave, @erin-x and @f.g", {"dave", "erin-x", "f.g"}),
+        ("mail me at alice@example.com", set()),
+        ("@@dave", set()),
+        ("just @", set()),
+        ("(@dave)", {"dave"}),
+    ],
+)
+def test_names_in(body, names):
+    assert names_in(body) == names
+
+
+@pytest.fixture
+def commit(django_capture_on_commit_callbacks):
+    return lambda: django_capture_on_commit_callbacks(execute=True)
+
+
+@pytest.fixture
+def dave(acme):
+    user = _user("dave", a=(acme, Membership.Role.MEMBER))
+    mark_verified(user)
+    return user
+
+
+@pytest.fixture
+def owner(alice, client_for):
+    mark_verified(alice)
+    return client_for("alice", "acme")
+
+
+@pytest.fixture
+def project(owner):
+    return owner.post(PROJECTS, {"name": "Apollo"}, format="json").json()["id"]
+
+
+def say(session, project, body, commit):
+    with commit():
+        response = session.post(f"{PROJECTS}{project}/comments/", {"body": body}, format="json")
+    assert response.status_code == 201, response.content
+    return response.json()
+
+
+@pytest.mark.django_db
+class TestMentionMail:
+    def test_mails_the_member_named(self, owner, dave, project, commit, mailoutbox):
+        say(owner, project, "Can you check this, @dave?", commit)
+        (message,) = mailoutbox
+        assert message.to == ["dave@example.com"]
+        assert message.subject == "alice mentioned you on Apollo"
+        assert "Can you check this, @dave?" in message.body
+        link = next(w for w in message.body.split() if w.startswith("http"))
+        assert urlsplit(link).path == "/projects"
+        assert parse_qs(urlsplit(link).query) == {"tenant": ["acme"], "comments": [str(project)]}
+
+    def test_not_the_author_nor_strangers(self, owner, project, commit, mailoutbox, bob):
+        mark_verified(bob)  # bob exists, but isn't in acme.
+        say(owner, project, "@alice @bob @nobody", commit)
+        assert mailoutbox == []
+
+    def test_not_to_an_unconfirmed_address(self, owner, acme, project, commit, mailoutbox):
+        _user("erin", a=(acme, Membership.Role.MEMBER))
+        say(owner, project, "@erin", commit)
+        assert mailoutbox == []
+
+    def test_not_when_turned_off(self, owner, dave, project, commit, mailoutbox, client_for):
+        session = client_for("dave", "acme")
+        assert session.get(PREFS).json() == {"mentions": True}
+        assert session.patch(PREFS, {"mentions": False}, format="json").json() == {
+            "mentions": False
+        }
+        say(owner, project, "@dave", commit)
+        assert mailoutbox == []
+
+    def test_once_per_project_every_ten_minutes(self, owner, dave, project, commit, mailoutbox):
+        say(owner, project, "@dave one", commit)
+        say(owner, project, "@dave two", commit)
+        assert len(mailoutbox) == 1
+
+    def test_an_edit_mails_only_the_newly_mentioned(
+        self, owner, dave, acme, project, commit, mailoutbox
+    ):
+        erin = _user("erin", a=(acme, Membership.Role.MEMBER))
+        mark_verified(erin)
+        comment = say(owner, project, "@dave look", commit)
+        mailoutbox.clear()
+        with commit():
+            owner.patch(
+                f"{PROJECTS}{project}/comments/{comment['id']}/",
+                {"body": "@dave and @erin look"},
+                format="json",
+            )
+        assert [m.to for m in mailoutbox] == [["erin@example.com"]]
+
+    def test_long_comments_are_cut_in_the_mail(self, owner, dave, project, commit, mailoutbox):
+        say(owner, project, "@dave " + "x" * 900, commit)
+        assert "x" * 500 not in mailoutbox[0].body
+        assert "…" in mailoutbox[0].body
+
+    def test_nothing_if_the_comment_is_gone_by_then(self, owner, dave, project, mailoutbox):
+        from projects.models import Comment
+        from projects.tasks import send_mention_emails
+
+        assert send_mention_emails(12345, [dave.pk]) == 0
+        comment = say(owner, project, "no mention", lambda: _nothing())
+        Comment.all_tenants.filter(pk=comment["id"]).delete()
+        assert send_mention_emails(comment["id"], [dave.pk]) == 0
+
+    def test_nothing_if_they_left(self, owner, dave, project, commit, mailoutbox):
+        from projects.tasks import send_mention_emails
+
+        comment = say(owner, project, "hello", commit)
+        Membership.objects.filter(user=dave).delete()
+        assert send_mention_emails(comment["id"], [dave.pk]) == 0
+
+
+def _nothing():
+    from contextlib import nullcontext
+
+    return nullcontext()
+
+
+@pytest.mark.django_db
+class TestPreferences:
+    def test_need_a_session_not_a_key(self, api):
+        assert api.get(PREFS).status_code == 401
+
+    def test_work_without_a_tenant(self, db, api, login):
+        from django.contrib.auth import get_user_model
+
+        from .conftest import PASSWORD
+
+        get_user_model().objects.create_user("zed", "zed@example.com", PASSWORD)
+        access = login("zed")["access"]
+        api.credentials(HTTP_AUTHORIZATION=f"Bearer {access}")
+        assert api.patch(PREFS, {"mentions": False}, format="json").status_code == 200
+        assert api.get(PREFS).json() == {"mentions": False}
+
+    def test_are_in_the_account_export(self, dave, client_for):
+        session = client_for("dave", "acme")
+        session.patch(PREFS, {"mentions": False}, format="json")
+        export = session.get("/api/auth/account/export/").json()
+        assert export["email_verification"]["mail_on_mentions"] is False

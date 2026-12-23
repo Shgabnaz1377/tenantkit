@@ -1,0 +1,2 @@
+{% autoescape off %}{{ author }} mentioned you on {{ project }}
+{% endautoescape %}

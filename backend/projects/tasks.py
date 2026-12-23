@@ -73,3 +73,45 @@ def purge_trashed_projects(days: int | None = None) -> dict[str, int]:
             purged[tenant.slug] = len(old)
     logger.info("Purged trashed projects: %s", purged or "none")
     return purged
+
+
+@shared_task
+def send_mention_emails(comment_id: int, user_ids: list[int]) -> int:
+    """Mail each member a comment mentions; returns how many mails went out.
+
+    Checked here, when the mail goes: the comment and the membership must still
+    exist, the address must be confirmed, and the person must not have turned
+    these mails off. At most one per person and project every ten minutes.
+    """
+    from django.contrib.auth import get_user_model
+
+    from accounts.emails import app_link, first_in_cooldown, is_verified, send_template_mail
+    from accounts.models import wants_mail
+    from tenancy.models import Membership
+
+    from .models import Comment
+
+    comment = Comment.all_tenants.select_related("project", "tenant").filter(pk=comment_id).first()
+    if comment is None or comment.project.deleted_at is not None:
+        return 0
+    tenant = comment.tenant
+    members = Membership.objects.filter(tenant=tenant, user_id__in=user_ids).values_list(
+        "user_id", flat=True
+    )
+    sent = 0
+    for user in get_user_model().objects.filter(pk__in=list(members), is_active=True):
+        if not is_verified(user) or not wants_mail(user, "mentions"):
+            continue
+        if not first_in_cooldown(f"mention_{comment.project_id}", user.pk, 600):
+            continue
+        context = {
+            "user": user,
+            "author": comment.author_username,
+            "project": comment.project.name,
+            "tenant": tenant.name,
+            "body": comment.body if len(comment.body) <= 500 else comment.body[:500] + "…",
+            "link": app_link("/projects", tenant=tenant.slug, comments=comment.project_id),
+        }
+        send_template_mail(user.email, "mention", context)
+        sent += 1
+    return sent

@@ -76,6 +76,20 @@ async function remove(comment) {
   }
 }
 
+// Split a body into text and @mentions, to show the mentions apart (as text: no HTML).
+const MENTION = /(?<![\w.+@-])@[\w.+-]*[\w+]/g
+function parts(body) {
+  const out = []
+  let last = 0
+  for (const match of body.matchAll(MENTION)) {
+    if (match.index > last) out.push({ text: body.slice(last, match.index) })
+    out.push({ text: match[0], mention: true })
+    last = match.index + match[0].length
+  }
+  if (last < body.length) out.push({ text: body.slice(last) })
+  return out
+}
+
 function when(iso) {
   return new Date(iso).toLocaleString()
 }
@@ -109,7 +123,12 @@ onMounted(() => load())
             </button>
           </div>
         </form>
-        <p v-else class="comments__body">{{ comment.body }}</p>
+        <p v-else class="comments__body">
+          <template v-for="(part, i) in parts(comment.body)" :key="i"
+            ><span v-if="part.mention" class="mention">{{ part.text }}</span
+            ><template v-else>{{ part.text }}</template></template
+          >
+        </p>
         <div v-if="!editing || editing.id !== comment.id" class="comments__actions small">
           <button
             v-if="comment.is_yours"
@@ -145,7 +164,7 @@ onMounted(() => load())
         name="comment"
         :maxlength="MAX"
         rows="2"
-        placeholder="Add a comment"
+        placeholder="Add a comment (@name tells someone)"
         aria-label="Add a comment"
         required
       />

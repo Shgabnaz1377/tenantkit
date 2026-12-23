@@ -29,6 +29,7 @@ from .serializers import (
     ConfirmEmailChangeSerializer,
     DeleteAccountResponseSerializer,
     DeleteAccountSerializer,
+    EmailPreferencesSerializer,
     EndSessionsResponseSerializer,
     LoginResponseSerializer,
     LoginSerializer,
@@ -319,6 +320,34 @@ class AccountView(APIView):
 
     def check_password(self, user, password: str, field: str) -> None:
         confirm_password(user, password, field)
+
+
+class EmailPreferencesView(AccountView):
+    """Which optional mails I get. Security notices and links I ask for always come."""
+
+    allow_api_keys = False
+
+    def _prefs(self, user):
+        from .models import EmailPreferences
+
+        return EmailPreferences.objects.filter(user=user).first() or EmailPreferences(user=user)
+
+    @extend_schema(tags=["account"], responses=EmailPreferencesSerializer)
+    def get(self, request):
+        prefs = self._prefs(request.user)
+        return Response(EmailPreferencesSerializer({"mentions": prefs.mentions}).data)
+
+    @extend_schema(
+        tags=["account"], request=EmailPreferencesSerializer, responses=EmailPreferencesSerializer
+    )
+    def patch(self, request):
+        serializer = EmailPreferencesSerializer(data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        prefs = self._prefs(request.user)
+        for field, value in serializer.validated_data.items():
+            setattr(prefs, field, value)
+        prefs.save()
+        return Response(EmailPreferencesSerializer({"mentions": prefs.mentions}).data)
 
 
 class ChangePasswordView(AccountView):

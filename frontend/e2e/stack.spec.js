@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { expect, test } from '@playwright/test'
-import { PASSWORD, cssVar, expectProjects, signIn, switchTenant } from './helpers.js'
+import { PASSWORD, cssVar, expectProjects, mailTo, signIn, switchTenant } from './helpers.js'
 
 test.describe('one sign-in, many tenants', () => {
   test('signs in, sees only its tenant, and re-themes on switch', async ({ page }) => {
@@ -382,5 +382,37 @@ test.describe('comments', () => {
     page.once('dialog', (dialog) => dialog.accept())
     await panel.getByRole('button', { name: 'Delete' }).click()
     await expect(panel).toContainText('No comments yet.')
+  })
+})
+
+test.describe('mentions', () => {
+  test('mentioning someone mails them a link straight to the comments', async ({ page }) => {
+    const started = Date.now()
+    await signIn(page, 'alice')
+    await switchTenant(page, 'globex', 'Globex Logistics')
+    const name = `Mentioned ${Date.now()}`
+    await page.fill('input[name=name]', name)
+    await page.getByRole('button', { name: 'Add', exact: true }).click()
+    const row = page.locator('.list__item', { hasText: name })
+    await row.getByRole('button', { name: `Comments on ${name}` }).click()
+    await row.locator('textarea[name=comment]').fill('Can you review this, @bob?')
+    await row.getByRole('button', { name: 'Comment', exact: true }).click()
+    await expect(row.locator('.mention')).toHaveText('@bob')
+
+    const mail = await mailTo('bob@example.com', { after: started })
+    expect(mail.subject).toBe(`alice mentioned you on ${name}`)
+    await page.getByRole('button', { name: 'Log out' }).click()
+    await signIn(page, 'bob')
+    await page.goto(mail.link)
+    const linked = page.getByTestId('linked-comments')
+    await expect(linked).toContainText(`Comments on ${name}`)
+    await expect(linked.locator('.comments__body')).toHaveText('Can you review this, @bob?')
+
+    await page.getByRole('link', { name: 'Account' }).click()
+    const prefs = page.getByTestId('mail-preferences')
+    await prefs.locator('input[name=mail_mentions]').uncheck()
+    await expect(prefs).toContainText('Saved.')
+    await page.reload()
+    await expect(prefs.locator('input[name=mail_mentions]')).not.toBeChecked()
   })
 })

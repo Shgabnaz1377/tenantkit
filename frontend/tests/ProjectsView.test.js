@@ -9,6 +9,10 @@ function project(id, name, owner, status = 'active') {
   return { id, name, owner, status, description: '', created_at: '', updated_at: '', version: 3 }
 }
 
+const route = { query: {} }
+const replace = vi.fn()
+vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ replace }) }))
+
 // PATCHes the test sees, and how it answers them (default: accept).
 let patches = []
 let answerPatch = () => jsonResponse(200, {})
@@ -64,6 +68,15 @@ async function mountAs(role, { pages = 1 } = {}) {
           ],
         })
       }
+      if (init.method === 'GET' && url === '/api/projects/1/') {
+        return jsonResponse(200, project(1, 'Mine', 'alice'))
+      }
+      if (init.method === 'GET' && url === '/api/projects/99/') {
+        return jsonResponse(404, { detail: 'Not found.' })
+      }
+      if (init.method === 'GET' && url === '/api/projects/1/comments/') {
+        return jsonResponse(200, { results: [], next: null })
+      }
       if (url.startsWith('/api/projects/?')) {
         const page = Number(new URL(url, 'http://x').searchParams.get('page'))
         return jsonResponse(200, {
@@ -86,6 +99,37 @@ async function mountAs(role, { pages = 1 } = {}) {
 const rowOf = (wrapper, name) => wrapper.findAll('li').find((li) => li.text().includes(name))
 
 describe('ProjectsView', () => {
+  it('opens the comments a mention mail links to, then tidies the address', async () => {
+    route.query = { comments: '1', status: 'x' }
+    const { wrapper, requests } = await mountAs('member')
+    route.query = {}
+    expect(replace).toHaveBeenCalledWith({ query: { status: 'x' } })
+    expect(wrapper.get('[data-testid=linked-comments]').text()).toContain('Comments on Mine')
+    expect(requests).toContain('GET /api/projects/1/comments/')
+    expect(requests.filter((r) => r.startsWith('GET /api/projects/?'))).toHaveLength(1)
+    await wrapper.get('[data-testid=linked-comments] button').trigger('click')
+    expect(wrapper.find('[data-testid=linked-comments]').exists()).toBe(false)
+  })
+
+  it('says so when the linked project is gone', async () => {
+    route.query = { comments: '99' }
+    const { wrapper } = await mountAs('member')
+    route.query = {}
+    expect(wrapper.text()).toContain('That project is gone, or in the trash.')
+  })
+
+  it('toggles a project’s comments in its row', async () => {
+    const { wrapper } = await mountAs('member')
+    const button = rowOf(wrapper, 'Mine')
+      .findAll('button')
+      .find((b) => b.text() === 'Comments')
+    await button.trigger('click')
+    await flushPromises()
+    expect(rowOf(wrapper, 'Mine').find('[data-testid=comments]').exists()).toBe(true)
+    await button.trigger('click')
+    expect(rowOf(wrapper, 'Mine').find('[data-testid=comments]').exists()).toBe(false)
+  })
+
   it('offers Delete only where the API allows it', async () => {
     const { wrapper } = await mountAs('member')
     expect(rowOf(wrapper, 'Mine').text()).toContain('Delete')

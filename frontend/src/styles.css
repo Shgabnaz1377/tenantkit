@@ -258,6 +258,17 @@ select:focus,
   border-color: var(--tk-color-border);
 }
 
+/* A button that reads as a link, for actions that stay on the page. */
+.link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--tk-color-primary-text);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 .codes {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));

@@ -1,0 +1,10 @@
+{% autoescape off %}Hi {{ user.username }},
+
+Someone asked to sign in to your account without a password. To sign in,
+open this link within {{ minutes }} minutes:
+
+{{ link }}
+
+The link works once. If two-factor sign-in is on, you'll still need a code.
+If you didn't ask for this, ignore this email; nobody can sign in without it.
+{% endautoescape %}

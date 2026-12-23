@@ -542,6 +542,20 @@ them off.
   password hash and last login, so it works once and expires after an hour
   (`PASSWORD_RESET_TIMEOUT`). Setting the new password signs the user out on every
   device, and also confirms the address, since the link was read there.
+- **Signing in with an emailed link.** On the sign-in page, "Email me a sign-in link
+  instead" asks for a username or address; `POST /api/auth/login/link/` always answers
+  202 and looks the account up in the worker. The link is signed over the user id and a
+  stamp of the password hash, the last login and the address, so it lasts 15 minutes
+  (`SIGN_IN_LINK_TIMEOUT`) and works once: the sign-in it starts changes the last login.
+  Changing the password or the address also kills it. Opening the link shows a "Sign in"
+  button rather than signing in on page load, so a mail scanner that follows links
+  spends nothing, and the token is taken out of the address bar. Two-factor still asks
+  for a code: the link proves the inbox, not the phone. A link asked for on a tenant's
+  subdomain signs in to that tenant. Links go only to a confirmed address, since an
+  address nobody confirmed (a typo at sign-up, or someone else's) must not open the
+  account, and with two-factor on, a link opened on a new device warns the owner.
+  Checking the link locks the user row until the sign-in is saved, so two requests with
+  one link can't both get in.
 - **Your account page** changes the password (asks for the current one, signs out every
   other device and gives this one fresh tokens) and the email address. A new address
   takes effect only when a link sent to it is opened, and the old address is told
@@ -556,7 +570,7 @@ them off.
   and a failure to queue or send is logged instead of failing a change that was already
   saved. A reset request always queues the same task and the account is looked up in
   the worker, so the request's timing doesn't reveal whether an account exists.
-- Nobody can use these endpoints to flood an inbox: one reset or confirmation mail per
+- Nobody can use these endpoints to flood an inbox: one reset, sign-in or confirmation mail per
   person a minute, and one invitation notice per person and tenant an hour (counted in
   the shared cache).
   Texts are plain-text templates in `accounts/templates/accounts/email/`.
@@ -862,6 +876,8 @@ All endpoints are under `/api/`. "Tenant" means the one resolved from the subdom
 | `POST` | `/auth/signup/` | none | `{username, email, password, tenant_slug, tenant_name}` → same as login, 201 |
 | `POST` | `/auth/login/` | none | `{username, password, tenant?}` → `{access, refresh, tenant, tenants}`, or `{two_factor_required, challenge}` |
 | `POST` | `/auth/login/2fa/` | none | `{challenge, code}` → same as login |
+| `POST` | `/auth/login/link/` | none | `{user, tenant?}` (username or email) → always 202; emails a one-time sign-in link |
+| `POST` | `/auth/login/link/confirm/` | none | `{token, tenant?}` from the link → same as login |
 | `POST` | `/auth/refresh/` | none | `{refresh, tenant?}` → `{access, tenant, tenants}`; also used to switch tenant |
 | `POST` | `/auth/logout/` | none | `{refresh, everywhere?}` → 204; revokes the refresh token(s) |
 | `GET` | `/auth/me/` | member | Current user, current membership, all memberships |

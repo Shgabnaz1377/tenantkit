@@ -12,7 +12,7 @@ from tenancy.serializers import MembershipTenantSerializer
 from tenancy.services import create_tenant
 from tenancy.validators import validate_tenant_slug
 
-from . import two_factor
+from . import emails, two_factor
 from .emails import send_verification, verification_status
 from .models import SessionCutoff
 from .sessions import end_all_sessions, touch_session
@@ -74,16 +74,16 @@ def new_session(user, membership) -> dict:
     return {**issue_token_pair(user, membership), **_session_payload(user, membership)}
 
 
-def _warn_if_new_device(user) -> None:
-    """The password was right but the code is still to come. From a new device that
-    means someone has the password: tell the owner now (at most once an hour)."""
+def _warn_if_new_device(user, kind: str = "password_on_new_device") -> None:
+    """The password (or an emailed link) was right but the code is still to come. From
+    a new device that means someone has it: tell the owner now (at most once an hour)."""
     from .emails import first_in_cooldown
     from .notices import notify
     from .sessions import current_agent, is_new_device
 
     agent = current_agent()
-    if is_new_device(user, agent) and first_in_cooldown("password_new_device", user.pk, 3600):
-        notify(user, "password_on_new_device", user_agent=agent)
+    if is_new_device(user, agent) and first_in_cooldown(kind, user.pk, 3600):
+        notify(user, kind, user_agent=agent)
 
 
 class LoginSerializer(serializers.Serializer):
@@ -107,6 +107,41 @@ class LoginSerializer(serializers.Serializer):
             }
         update_last_login(None, user)
         return {**issue_token_pair(user, membership), **_session_payload(user, membership)}
+
+
+class SignInLinkRequestSerializer(serializers.Serializer):
+    user = serializers.CharField(max_length=254, help_text="Username or email address.")
+    tenant = serializers.CharField(
+        max_length=63,
+        required=False,
+        allow_blank=True,
+        help_text="Tenant to sign in to when the link is used; defaults to the first.",
+    )
+
+
+class SignInLinkLoginSerializer(serializers.Serializer):
+    token = serializers.CharField(max_length=1024, help_text="From the emailed link.")
+    tenant = serializers.CharField(required=False, allow_blank=True)
+
+    def validate(self, attrs):
+        request = self.context.get("request")
+        with transaction.atomic():  # Holds the user row's lock until last_login changes.
+            user, link_tenant = emails.read_sign_in_link(attrs["token"])
+            if not attrs.get("tenant") and link_tenant:
+                attrs["tenant"] = link_tenant
+            membership = _membership_or_403(user, _requested_slug(attrs, request))
+            if two_factor.is_enabled(user):
+                # The link proves the inbox, not the second factor: a code is still
+                # needed, and the link stays usable until that sign-in finishes. From
+                # a new device that means someone has the inbox: tell the owner.
+                slug = membership.tenant.slug if membership else None
+                _warn_if_new_device(user, "sign_in_link_on_new_device")
+                return {
+                    "two_factor_required": True,
+                    "challenge": two_factor.login_challenge(user, slug),
+                }
+            update_last_login(None, user)
+            return {**issue_token_pair(user, membership), **_session_payload(user, membership)}
 
 
 class TwoFactorLoginSerializer(serializers.Serializer):

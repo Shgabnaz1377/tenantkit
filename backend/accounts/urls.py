@@ -17,6 +17,8 @@ from .views import (
     ResendVerificationView,
     SessionDetailView,
     SessionListView,
+    SignInLinkLoginView,
+    SignInLinkRequestView,
     SignupView,
     TwoFactorConfirmView,
     TwoFactorDisableView,
@@ -29,6 +31,8 @@ from .views import (
 urlpatterns = [
     path("login/", LoginView.as_view(), name="auth-login"),
     path("login/2fa/", TwoFactorLoginView.as_view(), name="auth-login-2fa"),
+    path("login/link/", SignInLinkRequestView.as_view(), name="auth-login-link"),
+    path("login/link/confirm/", SignInLinkLoginView.as_view(), name="auth-login-link-confirm"),
     path("refresh/", RefreshView.as_view(), name="auth-refresh"),
     path("signup/", SignupView.as_view(), name="auth-signup"),
     path("logout/", LogoutView.as_view(), name="auth-logout"),

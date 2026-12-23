@@ -248,7 +248,9 @@ test('picks dark mode on the Account page, and it stays after a reload', async (
   await signIn(page, 'alice')
   await page.goto('/account')
   await expect(page.locator('html')).toHaveCSS('color-scheme', 'light')
-  const light = await background()
+  // The default theme draws first; measure once the tenant's own has arrived.
+  const light = '#FFF7ED' // Acme's background in the demo seed.
+  await expect.poll(background).toBe(light)
   await page.getByLabel('Dark', { exact: true }).check()
   await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark')
   const dark = await background()
@@ -260,4 +262,27 @@ test('picks dark mode on the Account page, and it stays after a reload', async (
   await page.getByLabel('Light', { exact: true }).check()
   await expect(page.locator('html')).toHaveCSS('color-scheme', 'light')
   await expect.poll(background).toBe(light)
+})
+
+test('signs in with an emailed link, once', async ({ page }) => {
+  const started = Date.now()
+  await page.goto('/login?next=/members')
+  await page.getByTestId('ask-link').click()
+  await page.fill('input[name=user]', 'bob@example.com')
+  await page.getByRole('button', { name: 'Email me a link' }).click()
+  await expect(page.getByTestId('link-sent')).toBeVisible()
+
+  const mail = await mailTo('bob@example.com', { after: started })
+  expect(mail.subject).toBe('Your tenantkit sign-in link')
+  await page.goto(mail.link)
+  await expect(page).not.toHaveURL(/link=/) // The token leaves the address bar.
+  await page.getByTestId('use-link').click()
+  await expect(page.locator('.brand__name')).toHaveText(/globex/i)
+
+  // The same link again: spent.
+  await page.getByRole('button', { name: 'Log out' }).click()
+  await page.goto(mail.link)
+  await page.getByTestId('use-link').click()
+  await expect(page.getByRole('alert')).toContainText('used or expired')
+  await expect(page.locator('input[name=password]')).toBeVisible()
 })

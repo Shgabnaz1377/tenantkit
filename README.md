@@ -14,6 +14,13 @@ It covers the parts every B2B SaaS app has to get right from the start:
   access token is minted for exactly one tenant and carries a `tenant` claim.
 - **Per-tenant theming** (colours, logo, font) served by an API and applied at runtime
   through CSS variables.
+- **Members and roles**: owners and admins add people, change roles and remove them, with
+  a guard that a tenant can never lose its last owner. Self-service sign-up creates a user
+  and their first tenant in one step.
+- **Production-minded auth**: server-side logout (refresh-token revocation, "sign out
+  everywhere"), rate limits per IP and per username on sign-in, and hardened security
+  settings driven by environment variables.
+- **OpenAPI 3 schema and Swagger UI** at `/api/docs/`, checked in CI.
 - **Background work** with Celery and Redis: tenant onboarding and a periodic cleanup
   job.
 
@@ -171,14 +178,45 @@ be set.
 - A token for tenant A sent with `X-Tenant: B` (or to `b.example.com`) is rejected with
   401 and `code: "tenant_mismatch"`.
 
-The trade-off: stateless JWTs can't be revoked individually before they expire. Short
-access-token lifetimes plus the per-request membership check cover the important case,
-which is removing a user from a tenant. If you need logout-everywhere, add
-`rest_framework_simplejwt.token_blacklist`.
+- `POST /api/auth/logout/ {refresh}` revokes that refresh token (simplejwt's
+  `token_blacklist`). With `"everywhere": true` it revokes every refresh token the user
+  has, which signs out all devices. Revoking a token that is already invalid succeeds,
+  as RFC 7009 recommends. A daily beat task removes expired rows from the blacklist.
+
+The trade-off: access tokens are stateless and stay valid until they expire, even after
+logout. Short access-token lifetimes plus the per-request membership check cover the
+important case, which is removing a user from a tenant.
+
+**Rate limits.** Sign-in is limited per client IP (`THROTTLE_AUTH_IP`, default 30/min)
+and per username (`THROTTLE_AUTH_USER`, default 10/min). The per-username limit is the
+one that stops credential stuffing from many IPs against one account. Refresh, logout and
+sign-up are limited per IP. The counters live in Django's cache, so set `CACHE_URL` to
+Redis when more than one process serves the API. The client IP comes from `REMOTE_ADDR`
+unless `DJANGO_NUM_PROXIES` says how many proxies to trust in `X-Forwarded-For`.
 
 The SPA keeps tokens in `localStorage` to stay simple. For a production app, consider
 an httpOnly refresh cookie on the parent domain, which also lets the session follow the
 user across tenant subdomains.
+
+### Members and roles
+
+| | owner | admin | member |
+|---|---|---|---|
+| See members | yes | yes | yes |
+| Add a member or admin | yes | yes | no |
+| Add an owner, or change or remove an owner | yes | no | no |
+| Change roles of members and admins, remove them | yes | yes | no |
+| Leave the tenant | yes, if another owner remains | yes | yes |
+
+The rules live in `tenancy/members.py`, not in the views, so they can be read in one
+place. The last-owner check locks the tenant's owner rows (`SELECT ... FOR UPDATE`), so two
+owners demoting each other at the same moment can't leave the tenant without one. Role
+changes take effect on the next request, because the role is read from the database and
+not from the token.
+
+People are added by username or email and must already have an account. Sending
+invitation emails is left out on purpose: it needs an email provider, and the place to
+add it is `members.add_member`.
 
 ### Theming via CSS variables
 
@@ -209,14 +247,22 @@ All endpoints are under `/api/`. "Tenant" means the one resolved from the subdom
 | Method | Path | Auth | Description |
 |---|---|---|---|
 | `GET` | `/health/` | none | Liveness probe |
+| `GET` | `/health/ready/` | none | Readiness probe: 503 when the database is down |
+| `GET` | `/docs/` · `/schema/` | none | Swagger UI · OpenAPI 3 schema |
+| `POST` | `/auth/signup/` | none | `{username, email, password, tenant_slug, tenant_name}` → same as login, 201 |
 | `POST` | `/auth/login/` | none | `{username, password, tenant?}` → `{access, refresh, tenant, tenants}` |
 | `POST` | `/auth/refresh/` | none | `{refresh, tenant?}` → `{access, tenant, tenants}`; also used to switch tenant |
+| `POST` | `/auth/logout/` | none | `{refresh, everywhere?}` → 204; revokes the refresh token(s) |
 | `GET` | `/auth/me/` | member | Current user, current membership, all memberships |
 | `GET` | `/tenants/` | user | Tenants the user belongs to (with role) |
 | `POST` | `/tenants/` | user | `{slug, name}` creates a tenant; the caller becomes owner; onboarding is queued |
 | `GET` | `/tenant/theme/` | none | The tenant's theme |
 | `PATCH`/`PUT` | `/tenant/theme/` | owner/admin | Update colours, `logo_url`, `font_family` |
-| `GET` | `/projects/?status=` | member | Paginated list of the tenant's projects |
+| `GET` | `/members/` | member | Members of the tenant, with roles |
+| `POST` | `/members/` | owner/admin | `{user, role?}` adds an existing user (username or email) |
+| `PATCH` | `/members/{id}/` | owner/admin | `{role}` changes a role |
+| `DELETE` | `/members/{id}/` | owner/admin, or self | Removes a member, or leaves the tenant |
+| `GET` | `/projects/?status=&search=&ordering=&page=` | member | Paginated list of the tenant's projects |
 | `POST` | `/projects/` | member | Create (`name` is unique per tenant, case-insensitive) |
 | `GET`/`PATCH`/`PUT` | `/projects/{id}/` | member | Read or update; another tenant's id returns 404 |
 | `DELETE` | `/projects/{id}/` | owner of project or tenant admin | Delete |
@@ -236,9 +282,36 @@ curl -s localhost:8000/api/auth/refresh/ -H 'Content-Type: application/json' \
   -d "{\"refresh\":\"$REFRESH\",\"tenant\":\"globex\"}"
 ```
 
+The full, typed contract is in the OpenAPI schema. With the stack running, open
+<http://localhost:8080/api/docs/>, click **Authorize**, and paste an access token and a
+tenant slug.
+
 Error bodies are DRF's usual `{"detail": ...}` or `{field: [errors]}`. Authentication
 failures specific to tenancy also include a `code`: `tenant_mismatch`, `no_tenant_claim`
 or `membership_revoked`.
+
+## Production settings
+
+With `DJANGO_DEBUG=0` the settings refuse to start without `DJANGO_SECRET_KEY`, mark
+cookies `Secure`, and read the HTTPS options from the environment. A typical deployment
+behind a TLS-terminating load balancer sets:
+
+```bash
+DJANGO_DEBUG=0
+DJANGO_SECRET_KEY=<50+ random characters>
+DJANGO_ALLOWED_HOSTS=.example.com
+DJANGO_CSRF_TRUSTED_ORIGINS=https://example.com,https://*.example.com
+DJANGO_BEHIND_TLS_PROXY=1        # trust X-Forwarded-Proto from the proxy
+DJANGO_SSL_REDIRECT=1
+DJANGO_HSTS_SECONDS=31536000     # start lower (e.g. 3600) until HTTPS is proven
+DJANGO_NUM_PROXIES=1
+CACHE_URL=redis://redis:6379/2
+TENANT_BASE_DOMAIN=example.com
+```
+
+CI runs `manage.py check --deploy --fail-level WARNING` with these options, so a
+settings change that weakens them fails the build. `SIGNUP_ENABLED=0` turns off
+self-service sign-up for invite-only products.
 
 ## Project layout
 
@@ -254,7 +327,8 @@ frontend/
   src/theme/     applyTheme.js: theme → validated CSS variables
   src/api/       fetch client (bearer, X-Tenant, refresh-and-retry once)
   src/auth/      session store (tokens, tenant switching, theme loading)
-  src/views/     Login, Projects (CRUD), Tenants, Branding (live theme editor)
+  src/views/     Login, Sign-up, Projects (CRUD, search, paging), Members, Tenants,
+                 Branding (live theme editor)
   tests/         vitest
 ```
 
@@ -262,9 +336,9 @@ frontend/
 
 ```bash
 make test              # or, separately:
-cd backend && pytest   # SQLite in memory, Celery eager
+cd backend && pytest --cov   # SQLite in memory, Celery eager, coverage report
 cd frontend && npm test
-make lint              # ruff check + ruff format --check
+make lint              # ruff, plus ESLint and Prettier on the frontend
 ```
 
 The backend suite covers:
@@ -279,12 +353,18 @@ The backend suite covers:
   tokens without a claim, and tampered tokens.
 - **Theme**: public read, per-tenant values, owner/admin-only writes, and validation of
   colours, URL schemes and font stacks.
+- **Members**: who may add, re-role and remove whom; the last-owner guard; a demoted
+  admin loses rights on the next request even with an old token; a removed member is
+  locked out at once.
+- **Sign-up, logout and rate limits**: transactional sign-up, duplicate and weak-password
+  rejection, single and all-device logout, per-username limits across many IPs.
 - **Tasks**: onboarding enqueued on commit, idempotency, seeding only the target
   tenant, the periodic archive job, the beat schedule, and `seed_demo`.
 
 CI (`.github/workflows/ci.yml`) runs ruff, the backend suite against both SQLite and
-PostgreSQL 16, a migrations-are-current check, and the frontend tests and production
-build.
+PostgreSQL 16 with a 95% coverage floor, a migrations-are-current check, OpenAPI schema
+validation, Django's deploy checks, and ESLint, Prettier, the frontend tests and the
+production build. Dependabot keeps pip, npm and GitHub Actions dependencies current.
 
 ## Extending it
 

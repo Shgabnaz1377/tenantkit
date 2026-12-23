@@ -15,7 +15,7 @@ from tenancy.validators import validate_tenant_slug
 from . import two_factor
 from .emails import send_verification, verification_status
 from .models import SessionCutoff
-from .sessions import end_all_sessions
+from .sessions import end_all_sessions, touch_session
 from .tokens import access_token_for, active_memberships, find_membership, issue_token_pair
 
 
@@ -141,6 +141,7 @@ class TenantRefreshSerializer(serializers.Serializer):
             )
 
         membership = _membership_or_403(user, _requested_slug(attrs, request))
+        touch_session(refresh[api_settings.JTI_CLAIM])
         return {
             "access": str(access_token_for(refresh, membership)),
             **_session_payload(user, membership),
@@ -202,6 +203,37 @@ class SignupSerializer(serializers.Serializer):
             ) from exc
         update_last_login(None, user)
         return {**issue_token_pair(user, membership), **_session_payload(user, membership)}
+
+
+class PasswordSerializer(serializers.Serializer):
+    password = serializers.CharField(write_only=True, trim_whitespace=False)
+
+
+class SessionSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    created_at = serializers.DateTimeField()
+    expires_at = serializers.DateTimeField()
+    last_used_at = serializers.DateTimeField(allow_null=True)
+    user_agent = serializers.CharField(allow_blank=True)
+    ip_address = serializers.CharField(allow_null=True)
+    current = serializers.BooleanField(help_text="The session this request comes from.")
+
+    @staticmethod
+    def row(token, current_jti):
+        detail = getattr(token, "detail", None)
+        return {
+            "id": token.pk,
+            "created_at": token.created_at,
+            "expires_at": token.expires_at,
+            "last_used_at": detail.last_used_at if detail else None,
+            "user_agent": detail.user_agent if detail else "",
+            "ip_address": detail.ip_address if detail else None,
+            "current": token.jti == current_jti,
+        }
+
+
+class EndSessionsResponseSerializer(serializers.Serializer):
+    ended = serializers.IntegerField()
 
 
 class LogoutSerializer(serializers.Serializer):

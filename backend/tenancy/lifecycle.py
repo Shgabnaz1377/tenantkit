@@ -22,6 +22,7 @@ from django.db.models import Value
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework_simplejwt.token_blacklist.models import OutstandingToken
 
 from audit.log import Action, record
 
@@ -122,6 +123,9 @@ def delete_account(user) -> list[str]:
                 record(tenant, Action.TENANT_CLOSED, actor=user)
                 _close(tenant)
                 closed.append(tenant.slug)
+        # simplejwt keeps token rows (user set to NULL); drop them, and the device
+        # and address details that hang off them, with the account.
+        OutstandingToken.objects.filter(user=user).delete()
         user.delete()
     return closed
 

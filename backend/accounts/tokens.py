@@ -13,12 +13,14 @@ request, so removing a user from a tenant takes effect immediately.
 from __future__ import annotations
 
 from django.contrib.auth.models import AbstractBaseUser
+from rest_framework_simplejwt.settings import api_settings
 from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 
 from tenancy.models import Membership
 
 TENANT_CLAIM = "tenant"
 ROLE_CLAIM = "role"
+SESSION_CLAIM = "sid"
 
 
 def active_memberships(user: AbstractBaseUser):
@@ -46,10 +48,16 @@ def access_token_for(refresh: RefreshToken, membership: Membership | None) -> Ac
     if membership is not None:
         access[TENANT_CLAIM] = membership.tenant.slug
         access[ROLE_CLAIM] = membership.role
+    # Which session (refresh token) this access token came from, so the
+    # sessions list can mark "this device".
+    access[SESSION_CLAIM] = refresh[api_settings.JTI_CLAIM]
     return access
 
 
 def issue_token_pair(user: AbstractBaseUser, membership: Membership | None) -> dict:
+    from .sessions import describe_session
+
     refresh = RefreshToken.for_user(user)
+    describe_session(refresh)
     access = access_token_for(refresh, membership)
     return {"refresh": str(refresh), "access": str(access)}

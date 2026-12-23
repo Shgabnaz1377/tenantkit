@@ -397,3 +397,19 @@ export async function disableTwoFactor(password, code) {
 export async function newRecoveryCodes(password, code) {
   return (await api.post('/auth/2fa/recovery-codes/', { password, code })).recovery_codes
 }
+
+// --- Sessions (devices) -------------------------------------------------------------
+
+export function listSessions() {
+  return api.get('/auth/sessions/')
+}
+
+/** Signing a device out needs the password: a leaked access token alone can't. */
+export function endSession(id, password) {
+  return api.request('DELETE', `/auth/sessions/${id}/`, { password })
+}
+
+/** Signs out every other device; returns how many were ended. */
+export async function endOtherSessions(password) {
+  return (await api.post('/auth/sessions/end-others/', { password })).ended
+}

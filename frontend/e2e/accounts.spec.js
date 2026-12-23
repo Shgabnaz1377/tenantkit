@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
-import { mailTo } from './helpers.js'
+import { PASSWORD, mailTo, signIn } from './helpers.js'
 import { totp } from './totp.js'
 
 // One new person, from sign-up to a forgotten password. Serial: each step
@@ -218,4 +218,24 @@ test('turns on two-factor sign-in and signs in with a code, then a recovery code
     await zone.getByRole('button', { name: 'Delete account' }).click()
     await expect(zone.locator('.field-error')).toContainText("doesn't match")
   })
+})
+
+test('sees another device and signs it out', async ({ page, browser }) => {
+  const other = await browser.newContext()
+  const phone = await other.newPage()
+  await signIn(phone, 'carol')
+  await signIn(page, 'carol')
+
+  await page.goto('/account')
+  const list = page.getByTestId('sessions')
+  await expect(list.getByTestId('session')).toHaveCount(2)
+  await expect(list.getByTestId('session').filter({ hasText: 'this device' })).toHaveCount(1)
+  await list.locator('input[name=sessions_password]').fill(PASSWORD)
+  await list
+    .getByTestId('session')
+    .filter({ hasNotText: 'this device' })
+    .getByRole('button', { name: 'Sign out' })
+    .click()
+  await expect(list.getByTestId('session')).toHaveCount(1)
+  await other.close()
 })

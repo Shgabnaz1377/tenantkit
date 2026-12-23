@@ -4,7 +4,13 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from drf_spectacular.utils import OpenApiResponse, PolymorphicProxySerializer, extend_schema
 from rest_framework import status
-from rest_framework.exceptions import AuthenticationFailed, NotFound, Throttled, ValidationError
+from rest_framework.exceptions import (
+    APIException,
+    AuthenticationFailed,
+    NotFound,
+    Throttled,
+    ValidationError,
+)
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
@@ -15,13 +21,14 @@ from tenancy.lifecycle import delete_account
 from tenancy.permissions import IsTenantMember
 from tenancy.serializers import MembershipTenantSerializer
 
-from . import emails, two_factor
+from . import emails, sessions, two_factor
 from .serializers import (
     ChangeEmailSerializer,
     ChangePasswordSerializer,
     ConfirmEmailChangeSerializer,
     DeleteAccountResponseSerializer,
     DeleteAccountSerializer,
+    EndSessionsResponseSerializer,
     LoginResponseSerializer,
     LoginSerializer,
     LogoutSerializer,
@@ -29,9 +36,11 @@ from .serializers import (
     MeSerializer,
     PasswordResetConfirmSerializer,
     PasswordResetRequestSerializer,
+    PasswordSerializer,
     RecoveryCodesResponseSerializer,
     ResendVerificationResponseSerializer,
     SessionResponseSerializer,
+    SessionSerializer,
     SignupSerializer,
     TenantRefreshSerializer,
     TwoFactorChallengeSerializer,
@@ -47,7 +56,12 @@ from .serializers import (
 )
 from .sessions import end_all_sessions
 from .throttles import AuthIPThrottle, AuthRefreshThrottle, FailedLoginLimit, confirm_password
-from .tokens import active_memberships
+from .tokens import SESSION_CLAIM, active_memberships
+
+
+class Conflict(APIException):
+    status_code = status.HTTP_409_CONFLICT
+    default_code = "conflict"
 
 
 class PublicAuthView(APIView):
@@ -470,6 +484,67 @@ class RecoveryCodesView(AccountView):
             raise ValidationError({"detail": "Two-factor sign-in is off."})
         two_factor.check_code(user, serializer.validated_data["code"])
         return Response({"recovery_codes": two_factor.new_recovery_codes(user)})
+
+
+def _current_jti(request):
+    token = getattr(request, "auth", None)
+    return token.get(SESSION_CLAIM) if token is not None else None
+
+
+class SessionListView(AccountView):
+    """Where you are signed in: one row per session (refresh token)."""
+
+    @extend_schema(tags=["account"], responses={200: SessionSerializer(many=True)})
+    def get(self, request):
+        current = _current_jti(request)
+        rows = [SessionSerializer.row(t, current) for t in sessions.live_sessions(request.user)]
+        return Response(SessionSerializer(rows, many=True).data)
+
+
+class SessionDetailView(AccountView):
+    @extend_schema(
+        tags=["account"],
+        request=PasswordSerializer,
+        responses={
+            204: None,
+            400: OpenApiResponse(description="Wrong password."),
+            404: OpenApiResponse(description="No such session of yours."),
+        },
+    )
+    def delete(self, request, session_id: int):
+        """Sign that session out (needs the password). Its access tokens expire within
+        minutes."""
+        self._confirm(request)
+        if not sessions.end_session(request.user, session_id):
+            raise NotFound("No such session.")
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    def _confirm(self, request):
+        # A leaked access token alone must not be able to sign the owner out.
+        serializer = PasswordSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        self.check_password(request.user, serializer.validated_data["password"], "password")
+
+
+class EndOtherSessionsView(SessionDetailView):
+    @extend_schema(
+        tags=["account"],
+        request=PasswordSerializer,
+        responses={
+            200: EndSessionsResponseSerializer,
+            400: OpenApiResponse(description="Wrong password."),
+            409: OpenApiResponse(description="This token names no session; refresh first."),
+        },
+    )
+    def post(self, request):
+        """Sign out every session except this one (needs the password)."""
+        self._confirm(request)
+        current = _current_jti(request)
+        if not current:
+            # An access token from before sessions were tracked: we can't tell which
+            # session to keep, and ending all of them would sign this device out too.
+            raise Conflict("Reload the page and try again.")
+        return Response({"ended": sessions.end_other_sessions(request.user, current)})
 
 
 class MeView(APIView):

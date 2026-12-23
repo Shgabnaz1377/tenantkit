@@ -357,6 +357,24 @@ Invited people with a confirmed address also get an email (see Email below). An
 address with no account yet gets nothing: binding an invitation to an account created
 later would need that account's address confirmed first, and is left as an extension.
 
+### Sessions and devices
+
+- A session is one refresh token (they don't rotate). Each new one records the browser's
+  user agent and the client address (by the same `DJANGO_NUM_PROXIES` rule as the rate
+  limits) in `SessionDetail`, and refreshing updates its "last active" time at most
+  every five minutes.
+- Access tokens carry a `sid` claim naming their session, so `GET /api/auth/sessions/`
+  can mark "this device". The Account page lists the sessions, with a **Sign out**
+  button on each other device and **Sign out all other devices**. Both need the
+  password, so a leaked access token alone can't sign the owner out.
+- Deleting the account deletes its token rows too, and with them the addresses and
+  user agents.
+- Ending a session blacklists its refresh token. Access tokens already issued from it
+  keep working until they expire (`JWT_ACCESS_MINUTES`, 15 by default), which is the
+  usual trade-off of stateless access tokens.
+- `python manage.py flushexpiredtokens` (from simplejwt) clears expired tokens and their
+  details; run it from cron or add it to Celery beat.
+
 ### Two-factor sign-in
 
 - Any user can add an authenticator app (TOTP, RFC 6238: 6 digits, 30 seconds, SHA-1,
@@ -548,6 +566,9 @@ All endpoints are under `/api/`. "Tenant" means the one resolved from the subdom
 | `POST` | `/auth/email/confirm/` | none | `{token}` from that link → 204; the address changes |
 | `POST` | `/auth/account/delete/` | user | `{password}` → `{closed_tenants}`; the account is gone |
 | `GET` | `/auth/account/export/` | user | Your data in every tenant, as a JSON download |
+| `GET` | `/auth/sessions/` | user | Your signed-in devices, with `current` marking this one |
+| `DELETE` | `/auth/sessions/{id}/` | user | `{password}` → 204; signs that device out |
+| `POST` | `/auth/sessions/end-others/` | user | `{password}` → `{ended}`; signs out every other device |
 | `GET` | `/auth/2fa/` | user | `{enabled, recovery_codes_left}` |
 | `POST` | `/auth/2fa/setup/` | user | `{password}` → `{secret, otpauth_uri}` |
 | `POST` | `/auth/2fa/confirm/` | user | `{code}` → `{recovery_codes}` plus a new session; other devices signed out |

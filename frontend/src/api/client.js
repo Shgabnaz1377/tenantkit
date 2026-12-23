@@ -30,9 +30,9 @@ export function createApiClient({
     method,
     path,
     body,
-    { retry = true, auth = true, tenant: withTenant = true } = {},
+    { retry = true, auth = true, tenant: withTenant = true, blob = false } = {},
   ) {
-    const headers = { Accept: 'application/json' }
+    const headers = { Accept: blob ? '*/*' : 'application/json' }
     if (body !== undefined) headers['Content-Type'] = 'application/json'
     const token = auth ? getAccessToken() : null
     if (token) headers.Authorization = `Bearer ${token}`
@@ -47,10 +47,12 @@ export function createApiClient({
 
     if (response.status === 401 && token && retry && onUnauthorized) {
       if (await onUnauthorized()) {
-        return request(method, path, body, { retry: false, auth, tenant: withTenant })
+        return request(method, path, body, { retry: false, auth, tenant: withTenant, blob })
       }
     }
 
+    // `blob: true` returns the body as a Blob (downloads); errors are still JSON.
+    if (blob && response.ok) return response.blob()
     const data = response.status === 204 ? null : await response.json().catch(() => null)
     if (!response.ok) throw new ApiError(response.status, data)
     return data

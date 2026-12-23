@@ -630,6 +630,17 @@ deleted. Owners and admins read it at `GET /api/audit/` (and on the Activity pag
 - Nothing in the app edits or deletes events. `prune_audit_log` (daily, Celery beat)
   removes those older than `AUDIT_RETENTION_DAYS` (default 365). The Django admin shows
   them read-only; a superuser deleting a tenant deletes its history with it.
+- Filters: `action`, `actor` (a username, any case), `since` (at or after) and
+  `before` (strictly before), ISO 8601 times. A bad value answers 400 rather than
+  being ignored. The Activity page turns its local From and To dates into those
+  times, so both days are included in the viewer's time zone.
+- `GET /api/audit/export/` takes the same filters and streams the matching events as
+  CSV (UTF-8 with a byte-order mark, so Excel reads it), newest first, up to
+  `AUDIT_EXPORT_MAX_ROWS` (100,000). Cells that would start a spreadsheet formula
+  (`= + - @`, tab, carriage return) get a leading `'`, since project names and
+  emails are typed by users. Downloads share the `export` rate limit and are logged
+  as `audit.exported`. The rows are read inside the tenant, so row-level security
+  still applies while the response streams.
 
 ### Request ids and logs
 
@@ -715,7 +726,9 @@ All endpoints are under `/api/`. "Tenant" means the one resolved from the subdom
 | `POST` | `/me/invitations/{id}/accept/` · `decline/` | user | Join the tenant, or say no |
 | `PATCH` | `/members/{id}/` | owner/admin | `{role}` changes a role |
 | `DELETE` | `/members/{id}/` | owner/admin, or self | Removes a member, or leaves the tenant |
-| `GET` | `/audit/?action=&page=` | owner/admin | The tenant's audit log, newest first |
+| `GET` | `/audit/?action=&actor=&since=&before=&page=` | owner/admin | The tenant's audit log, newest first |
+| `GET` | `/audit/export/?action=&actor=&since=&before=` | owner/admin | The same events as a CSV download |
+| `GET` | `/audit/actions/` | owner/admin | Every action the log records, `[{value, label}]` |
 | `GET` | `/api-keys/` | member | Your keys here (owners and admins: everyone's) |
 | `POST` | `/api-keys/` | member | `{name, read_only?, expires_in_days?}` → the key, shown once |
 | `DELETE` | `/api-keys/{id}/` | member | Revoke your key (owners and admins: any key) |

@@ -225,6 +225,8 @@ INVITATION_EXPIRY_DAYS = env_int("INVITATION_EXPIRY_DAYS", 14)
 SIGNUP_ENABLED = env_bool("SIGNUP_ENABLED", default=True)
 
 AUDIT_RETENTION_DAYS = env_int("AUDIT_RETENTION_DAYS", 365)
+# Rows in one CSV download of the audit log (newest first).
+AUDIT_EXPORT_MAX_ROWS = env_int("AUDIT_EXPORT_MAX_ROWS", 100_000)
 
 # API keys a user may hold in one tenant.
 API_KEYS_PER_USER = env_int("API_KEYS_PER_USER", 10)

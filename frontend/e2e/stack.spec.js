@@ -1,4 +1,5 @@
 import { createHmac } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { expect, test } from '@playwright/test'
 import { cssVar, expectProjects, signIn, switchTenant } from './helpers.js'
@@ -157,5 +158,33 @@ test.describe('plans', () => {
     await switchTenant(page, 'globex', 'Globex Logistics') // on the default Free plan
     await page.goto('/plan')
     await expect(page.getByText('Globex Logistics is on the Free plan')).toBeVisible()
+  })
+})
+
+test.describe('activity log', () => {
+  test('filters by person and downloads the result as CSV', async ({ page }) => {
+    await signIn(page, 'alice') // owner of acme
+    const name = `Audited ${Date.now()}`
+    await page.fill('input[name=name]', name)
+    await page.getByRole('button', { name: 'Add', exact: true }).click()
+    await expect(page.getByText(name)).toBeVisible()
+
+    await page.getByRole('link', { name: 'Activity' }).click()
+    await page.fill('input[name=actor]', 'nobody-here')
+    await page.locator('input[name=actor]').press('Enter')
+    await expect(page.getByText('Nothing matches these filters.')).toBeVisible()
+    await page.fill('input[name=actor]', 'alice')
+    await page.locator('input[name=actor]').press('Enter')
+    await page.selectOption('select[name=action]', 'project.created')
+    await expect(page.getByTestId('activity')).toContainText(`alice created project “${name}”`)
+
+    const file = page.waitForEvent('download')
+    await page.getByRole('button', { name: 'Download these as CSV' }).click()
+    const download = await file
+    expect(download.suggestedFilename()).toMatch(/^acme-activity-.*\.csv$/)
+    const text = readFileSync(await download.path(), 'utf8')
+    expect(text.split('\n')[0]).toContain('time,actor,action,description')
+    expect(text).toContain(name)
+    expect(text).not.toContain('theme.updated')
   })
 })

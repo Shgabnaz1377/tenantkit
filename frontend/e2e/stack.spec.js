@@ -327,3 +327,29 @@ test.describe('bulk changes', () => {
     for (const name of names) await expect(page.getByText(name)).toBeVisible()
   })
 })
+
+test.describe('CSV import', () => {
+  test('previews a file, refuses one with a bad line, then imports a good one', async ({
+    page,
+  }) => {
+    await signIn(page, 'alice')
+    const stamp = Date.now()
+    await page.getByRole('button', { name: 'Import CSV' }).click()
+    const upload = (text) =>
+      page.setInputFiles('input[name=import_file]', {
+        name: 'projects.csv',
+        mimeType: 'text/csv',
+        buffer: Buffer.from(text),
+      })
+
+    await upload(`name,status\nImported ${stamp},done\nBroken ${stamp},lost\n`)
+    await expect(page.getByTestId('import-preview')).toContainText('Status must be one of')
+    await expect(page.getByRole('button', { name: 'Import 2 projects' })).toBeDisabled()
+
+    await upload(`name,status\nImported ${stamp},done\nSecond ${stamp},\n`)
+    await page.getByRole('button', { name: 'Import 2 projects' }).click()
+    await expect(page.getByTestId('import-done')).toHaveText('Imported 2 projects.')
+    await expect(page.getByLabel(`Status of Imported ${stamp}`)).toHaveValue('done')
+    await expect(page.getByText(`Second ${stamp}`)).toBeVisible()
+  })
+})

@@ -571,3 +571,33 @@ select:focus,
   padding-top: 1rem;
   border-top: 1px solid var(--tk-color-border);
 }
+
+.project-import {
+  margin-top: 0.75rem;
+}
+
+.project-import .panel {
+  margin-top: 0.75rem;
+  padding: 1rem;
+  border: 1px solid var(--tk-color-border);
+  border-radius: var(--tk-radius);
+  overflow-x: auto;
+}
+
+.project-import table {
+  width: 100%;
+  margin: 0.5rem 0 1rem;
+  border-collapse: collapse;
+}
+
+.project-import th,
+.project-import td {
+  text-align: left;
+  padding: 0.35rem 0.5rem;
+  border-bottom: 1px solid var(--tk-color-border);
+  vertical-align: baseline;
+}
+
+.project-import .row--error td {
+  color: #b91c1c;
+}

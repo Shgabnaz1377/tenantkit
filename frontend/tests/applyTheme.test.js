@@ -2,9 +2,12 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   CSS_VARS,
   DEFAULT_THEME,
+  MIN_TEXT_CONTRAST,
   applyTheme,
   contrastRatio,
   contrastTextColor,
+  darkVariant,
+  isDarkColor,
   mixColors,
   normalizeHex,
   resetTheme,
@@ -178,5 +181,69 @@ describe('readable derived colours', () => {
   it('falls back to black or white when even the text colour is too faint', async () => {
     const { readableOn } = await import('../src/theme/applyTheme.js')
     expect(readableOn('#EEEEEE', ['#FFFFFF'], '#DDDDDD')).toBe('#000000')
+  })
+})
+
+describe('dark mode', () => {
+  const THEMES = [
+    {},
+    { primary_color: '#FACC15', secondary_color: '#22C55E' }, // Light, low-contrast brand.
+    { primary_color: '#1E3A8A', secondary_color: '#9333EA' }, // Dark brand.
+    { primary_color: '#EF4444', background_color: '#FFF7ED', text_color: '#431407' },
+    { primary_color: '#22D3EE', background_color: '#0B1020', text_color: '#E2E8F0' }, // Dark tenant.
+    { background_color: '#707070', text_color: '#FFFFFF' }, // Mid-grey: barely dark.
+    { background_color: '#9CA3AF', text_color: '#000000' }, // Mid-grey: barely light.
+  ]
+
+  it.each(THEMES.map((t) => [JSON.stringify(t), t]))(
+    'keeps every text readable in both modes: %s',
+    (_, theme) => {
+      for (const dark of [false, true]) {
+        const v = themeToCssVars(theme, { dark })
+        const backgrounds = [v['--tk-color-bg'], v['--tk-color-surface']]
+        for (const bg of backgrounds) {
+          for (const name of [
+            '--tk-color-text',
+            '--tk-color-muted',
+            '--tk-color-primary-text',
+            '--tk-color-danger',
+          ]) {
+            expect(contrastRatio(v[name], bg), `${name} on ${bg}, dark=${dark}`).toBeGreaterThan(
+              MIN_TEXT_CONTRAST - 0.01,
+            )
+          }
+        }
+        expect(
+          contrastRatio(v['--tk-color-danger-text'], v['--tk-color-danger-soft']),
+        ).toBeGreaterThan(MIN_TEXT_CONTRAST)
+        expect(
+          contrastRatio(v['--tk-color-primary-contrast'], v['--tk-color-primary']),
+        ).toBeGreaterThan(3)
+      }
+    },
+  )
+
+  it('turns a light theme dark and keeps its brand colours', () => {
+    const light = themeToCssVars({ primary_color: '#4F46E5' })
+    const dark = themeToCssVars({ primary_color: '#4F46E5' }, { dark: true })
+    expect(isDarkColor(light['--tk-color-bg'])).toBe(false)
+    expect(isDarkColor(dark['--tk-color-bg'])).toBe(true)
+    expect(dark['--tk-color-primary']).toBe('#4F46E5')
+  })
+
+  it('leaves a tenant theme that is already dark as it is', () => {
+    const own = { background_color: '#0B1020', text_color: '#E2E8F0' }
+    expect(darkVariant(own)).toEqual(resolveTheme(own))
+    expect(themeToCssVars(own, { dark: true })).toEqual(themeToCssVars(own))
+  })
+
+  it('tells native controls which scheme the page is in', () => {
+    const root = document.createElement('div')
+    applyTheme({}, root, { dark: true })
+    expect(root.style.colorScheme).toBe('dark')
+    applyTheme({}, root)
+    expect(root.style.colorScheme).toBe('light')
+    resetTheme(root)
+    expect(root.style.colorScheme).toBe('')
   })
 })

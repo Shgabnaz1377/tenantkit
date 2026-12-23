@@ -6,6 +6,8 @@ vi.mock('../src/auth/session.js', () => ({
   canManageTenant: () => true,
   loadTheme: vi.fn(async () => {}),
   setTheme: vi.fn(),
+  setEditingTheme: vi.fn(),
+  isDarkNow: vi.fn(() => false),
   session: {
     tenant: 'acme',
     theme: {
@@ -19,6 +21,7 @@ vi.mock('../src/auth/session.js', () => ({
   },
 }))
 
+const session = await import('../src/auth/session.js')
 const { default: BrandingView } = await import('../src/views/BrandingView.vue')
 
 const checks = (wrapper) =>
@@ -36,5 +39,16 @@ describe('BrandingView contrast check', () => {
     const first = wrapper.findAll('[data-testid=contrast-check]')[0]
     expect(first.classes()).toContain('contrast--low')
     expect(first.text()).toContain('needs 4.5:1')
+  })
+
+  it('edits the theme as saved, not darkened, and says so in dark mode', async () => {
+    session.isDarkNow.mockReturnValue(true)
+    const wrapper = mount(BrandingView)
+    await flushPromises()
+    expect(session.setEditingTheme).toHaveBeenLastCalledWith(true)
+    expect(wrapper.find('[data-testid=branding-light-note]').exists()).toBe(true)
+    wrapper.unmount()
+    expect(session.setEditingTheme).toHaveBeenLastCalledWith(false)
+    session.isDarkNow.mockReturnValue(false)
   })
 })

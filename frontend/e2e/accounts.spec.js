@@ -239,3 +239,25 @@ test('sees another device and signs it out', async ({ page, browser }) => {
   await expect(list.getByTestId('session')).toHaveCount(1)
   await other.close()
 })
+
+test('picks dark mode on the Account page, and it stays after a reload', async ({ page }) => {
+  const background = () =>
+    page.evaluate(() =>
+      getComputedStyle(document.documentElement).getPropertyValue('--tk-color-bg').trim(),
+    )
+  await signIn(page, 'alice')
+  await page.goto('/account')
+  await expect(page.locator('html')).toHaveCSS('color-scheme', 'light')
+  const light = await background()
+  await page.getByLabel('Dark', { exact: true }).check()
+  await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark')
+  const dark = await background()
+  expect(dark).not.toBe(light)
+  await page.reload()
+  // Dark at once (the default theme), then the tenant's own dark colours arrive.
+  await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark')
+  await expect.poll(background).toBe(dark)
+  await page.getByLabel('Light', { exact: true }).check()
+  await expect(page.locator('html')).toHaveCSS('color-scheme', 'light')
+  await expect.poll(background).toBe(light)
+})

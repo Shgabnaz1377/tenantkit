@@ -341,3 +341,88 @@ describe('changePassword', () => {
     expect(s.session.access).toBe('acc-new')
   })
 })
+
+describe('appearance', () => {
+  function stubSystem(dark) {
+    const listeners = []
+    const query = {
+      matches: dark,
+      addEventListener: (_, fn) => listeners.push(fn),
+    }
+    vi.stubGlobal('matchMedia', () => query)
+    return {
+      flip(value) {
+        query.matches = value
+        listeners.forEach((fn) => fn())
+      },
+    }
+  }
+
+  it('follows the system until someone picks, then remembers the pick', async () => {
+    const system = stubSystem(true)
+    let s = await freshSession({})
+    expect(s.session.appearance).toBe('system')
+    expect(s.isDarkNow()).toBe(true)
+    await s.loadTheme()
+    expect(document.documentElement.style.colorScheme).toBe('dark')
+    system.flip(false)
+    expect(document.documentElement.style.colorScheme).toBe('light')
+
+    s.setAppearance('dark')
+    expect(document.documentElement.style.colorScheme).toBe('dark')
+    system.flip(false) // A chosen appearance ignores the system.
+    expect(document.documentElement.style.colorScheme).toBe('dark')
+    expect(localStorage.getItem('tenantkit.appearance')).toBe('dark')
+
+    // A new page load reads it back (freshSession clears storage, so restore it).
+    vi.resetModules()
+    localStorage.setItem('tenantkit.appearance', 'light')
+    s = await import('../src/auth/session.js')
+    expect(s.session.appearance).toBe('light')
+    expect(s.isDarkNow()).toBe(false)
+    expect(() => s.setAppearance('purple')).toThrow('Unknown appearance')
+  })
+
+  it('survives signing out', async () => {
+    stubSystem(false)
+    const s = await freshSession({
+      'POST /api/auth/signup/': jsonResponse(201, SESSION),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/logout/': jsonResponse(204, null),
+    })
+    s.setAppearance('dark')
+    await s.signup({
+      username: 'e',
+      email: 'e@x.io',
+      password: 'pw',
+      tenantSlug: 'a',
+      tenantName: 'A',
+    })
+    await s.logout()
+    expect(s.session.appearance).toBe('dark')
+    expect(document.documentElement.style.colorScheme).toBe('dark')
+  })
+
+  it('draws a saved pick on load, before any request', async () => {
+    stubSystem(false)
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    vi.resetModules()
+    localStorage.clear()
+    localStorage.setItem('tenantkit.appearance', 'dark')
+    document.documentElement.style.colorScheme = ''
+    await import('../src/auth/session.js')
+    expect(document.documentElement.style.colorScheme).toBe('dark')
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('draws the theme as saved while the Branding editor is open', async () => {
+    stubSystem(true)
+    const s = await freshSession({})
+    expect(document.documentElement.style.colorScheme).toBe('dark')
+    s.setEditingTheme(true)
+    expect(document.documentElement.style.colorScheme).toBe('light')
+    s.setEditingTheme(false)
+    expect(document.documentElement.style.colorScheme).toBe('dark')
+  })
+})

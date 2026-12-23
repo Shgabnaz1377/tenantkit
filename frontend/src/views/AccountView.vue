@@ -7,6 +7,7 @@ import {
   exportAccount,
   requestEmailChange,
   session,
+  setAppearance,
 } from '../auth/session.js'
 import ExportData from '../components/ExportData.vue'
 import SessionList from '../components/SessionList.vue'
@@ -14,6 +15,12 @@ import TwoFactorSettings from '../components/TwoFactorSettings.vue'
 import { fieldErrors } from '../api/client.js'
 
 const router = useRouter()
+
+const APPEARANCE_LABELS = [
+  ['system', 'Same as this device'],
+  ['light', 'Light'],
+  ['dark', 'Dark'],
+]
 
 const pw = reactive({ current: '', next: '', confirm: '' })
 const pwState = reactive({ busy: false, done: false, errors: {}, error: '' })
@@ -88,6 +95,21 @@ async function submitEmail() {
         <span v-else-if="session.user?.email" class="badge badge--archived">not confirmed</span>
       </dd>
     </dl>
+
+    <h2>Appearance</h2>
+    <fieldset class="choices" data-testid="appearance">
+      <legend class="muted small">On this device. Your tenant's colours stay.</legend>
+      <label v-for="[value, label] in APPEARANCE_LABELS" :key="value" class="inline">
+        <input
+          type="radio"
+          name="appearance"
+          :value="value"
+          :checked="session.appearance === value"
+          @change="setAppearance(value)"
+        />
+        {{ label }}
+      </label>
+    </fieldset>
 
     <h2>Change your password</h2>
     <p class="muted small">This signs you out on every other device.</p>

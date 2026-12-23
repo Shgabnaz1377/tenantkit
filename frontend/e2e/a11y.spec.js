@@ -46,7 +46,35 @@ for (const tenant of ['acme', 'globex']) {
       }
       await page.goto(path)
       await page.waitForLoadState('networkidle')
+      await expect(page.locator('#app main')).toBeVisible() // The app, not a server page.
       expect(await violations(page)).toEqual([])
     })
   }
 }
+
+// The same pages with the system in dark mode, which the app follows by default.
+test.describe('in dark mode', () => {
+  test.use({ colorScheme: 'dark' })
+
+  for (const path of PUBLIC_PAGES) {
+    test(`${path} has no accessibility violations`, async ({ page }) => {
+      await page.goto(path)
+      await page.waitForLoadState('networkidle')
+      await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark')
+      expect(await violations(page)).toEqual([])
+    })
+  }
+
+  for (const path of SIGNED_IN_PAGES) {
+    test(`${path} in acme's theme has no accessibility violations`, async ({ page }) => {
+      await signIn(page, 'alice')
+      await page.goto(path)
+      await page.waitForLoadState('networkidle')
+      await expect(page.locator('#app main')).toBeVisible()
+      // The Branding editor shows the theme as saved, so it stays light.
+      const scheme = path === '/branding' ? 'light' : 'dark'
+      await expect(page.locator('html')).toHaveCSS('color-scheme', scheme)
+      expect(await violations(page)).toEqual([])
+    })
+  }
+})

@@ -38,10 +38,12 @@ export default defineConfig({
       timeout: 60_000,
     },
     {
-      command: 'npx vite --port 5173 --strictPort',
+      // The production build, not the dev server: the dev server can reload the
+      // page mid-test when it discovers a dependency to optimize.
+      command: 'npm run build && npx vite preview --port 5173 --strictPort',
       url: 'http://localhost:5173',
       reuseExistingServer: !process.env.CI,
-      timeout: 60_000,
+      timeout: 120_000,
     },
   ],
 })

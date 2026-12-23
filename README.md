@@ -558,7 +558,7 @@ cd frontend && npm test
 make lint              # ruff, plus ESLint and Prettier on the frontend
 ```
 
-End-to-end tests drive the real app in Chromium through Vite's proxy, against a real
+End-to-end tests drive the production build in Chromium through Vite's proxy, against a real
 Django server with the demo data. They start both servers themselves and reset their
 own database each run (a throwaway SQLite file unless `E2E_DATABASE_URL` is set):
 

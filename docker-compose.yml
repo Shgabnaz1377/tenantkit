@@ -11,13 +11,18 @@ services:
   postgres:
     image: postgres:16-alpine
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-tenantkit}
-      POSTGRES_USER: ${POSTGRES_USER:-tenantkit}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tenantkit}
+      # Superuser, only used by the init script below. The app never connects as it.
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:-postgres}
+      # The app's own ordinary role (row-level security applies to it).
+      APP_DB_NAME: ${POSTGRES_DB:-tenantkit}
+      APP_DB_USER: ${POSTGRES_USER:-tenantkit}
+      APP_DB_PASSWORD: ${POSTGRES_PASSWORD:-tenantkit}
     volumes:
       - postgres-data:/var/lib/postgresql/data
+      - ./docker/postgres:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      test: ["CMD-SHELL", "pg_isready -U $${APP_DB_USER} -d $${APP_DB_NAME}"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -32,7 +37,7 @@ services:
 
   backend:
     <<: *backend
-    command: sh -c "python manage.py migrate --noinput && gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 3 --access-logfile -"
+    command: sh -c "python manage.py migrate --noinput && python manage.py check --database default && gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 3 --access-logfile -"
     ports:
       - "8000:8000"
     healthcheck:

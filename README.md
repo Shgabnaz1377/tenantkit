@@ -30,6 +30,7 @@ It covers the parts every B2B SaaS app has to get right from the start:
 - [Quickstart](#quickstart)
 - [Design decisions](#design-decisions)
 - [API overview](#api-overview)
+- [Production settings](#production-settings)
 - [Project layout](#project-layout)
 - [Testing](#testing)
 - [Extending it](#extending-it)
@@ -53,7 +54,7 @@ flowchart LR
         MW --> AUTH --> VIEWS --> ORM
     end
 
-    ORM --> PG[("PostgreSQL<br/>shared schema, tenant_id FK")]
+    ORM -- "set_config('app.tenant_id')" --> PG[("PostgreSQL<br/>shared schema, tenant_id FK<br/>row-level security")]
     VIEWS -- "on_commit: onboard_tenant.delay()" --> REDIS[("Redis<br/>broker")]
     REDIS --> WORKER["Celery worker<br/>onboard_tenant<br/>archive_stale_projects"]
     BEAT["Celery beat"] -- "daily 03:00" --> REDIS
@@ -74,6 +75,8 @@ What happens on a request to `GET /api/projects/`:
    including errors.
 4. **`Project.objects`** adds `WHERE tenant_id = <current>` to every query. Writes take
    their tenant from the same context, and the request body cannot set it.
+5. **PostgreSQL** applies its row-level security policy with the same tenant id, so even
+   a query that skipped step 4 only sees and writes this tenant's rows.
 
 ## Quickstart
 
@@ -92,6 +95,9 @@ change, and you are never asked for the password again.
 
 Subdomain mode: <http://acme.localhost:8080> shows the Acme-branded login page before
 anyone signs in. Most browsers resolve `*.localhost` to 127.0.0.1 without any setup.
+
+If you started the stack before row-level security was added, recreate the database
+volume once (`docker compose down -v`), so the init script can create the app role.
 
 Services: `postgres`, `redis`, `backend` (gunicorn, :8000), `worker` (Celery), `beat`
 (Celery beat), and `frontend` (nginx serving the built SPA and proxying `/api`, :8080).
@@ -134,7 +140,7 @@ The alternative is a PostgreSQL schema (or a whole database) per tenant.
 | Cross-tenant queries (analytics, admin, billing) | A plain `GROUP BY tenant_id` | Loop over schemas or `UNION` across them |
 | Connection pooling | Normal | `search_path` per request; harder behind PgBouncer in transaction mode |
 | Scale to many small tenants | Thousands of tenants are fine | Catalog bloat and slow migrations after a few hundred schemas |
-| Isolation strength | Enforced by application code | Enforced by the database (`search_path`) |
+| Isolation strength | Application code, plus row-level security in PostgreSQL | Enforced by the database (`search_path`) |
 | Per-tenant backup or restore | Needs filtered dumps | `pg_dump -n tenant_x` |
 | Noisy-neighbour control | Shared indexes and tables | Somewhat better, but the server is still shared |
 | Data residency | Needs separate deployments | Needs separate deployments |
@@ -160,9 +166,42 @@ If one large customer later needs hard isolation, it can get its own deployment 
 database. The application code does not change, because it only ever sees "the current
 tenant".
 
-A next step for defence in depth would be PostgreSQL row-level security keyed on
-`SET app.tenant_id`. The ContextVar is already the single place where that value would
-be set.
+### Row-level security in PostgreSQL (defence in depth)
+
+The ORM rules above live in application code. On PostgreSQL, the database enforces
+the same boundary a second time, so a mistake the ORM can't see still can't leak data:
+
+- **What it catches.** Raw SQL, `.extra()`, `Model.all_tenants` used by mistake inside a
+  request, and any insert or update that would put a row into another tenant. With
+  tenant A active, `SELECT * FROM projects_project` returns only A's rows, and writing a
+  row for B fails with `new row violates row-level security policy`.
+- **How the database knows the tenant.** `tenancy.db.postgresql` is a thin subclass of
+  Django's PostgreSQL backend. Before each query it makes sure the session setting
+  `app.tenant_id` matches the active tenant (the ContextVar), sending `set_config()` only
+  when the value changes. A rollback can silently undo a `set_config()` made inside the
+  rolled-back transaction or savepoint, so the backend forgets its cached value on every
+  rollback. A regression test reproduces that leak without the fix.
+- **The policy.** `tenancy/rls.py` turns on `ENABLE` and `FORCE ROW LEVEL SECURITY` with
+  one policy: while a tenant is active, only its rows are visible or writable. With no
+  tenant active (admin, migrations, maintenance between tenants) the policy steps aside,
+  because that code has already opted in to cross-tenant access with `all_tenants`.
+- **The role matters.** PostgreSQL skips RLS for superusers and `BYPASSRLS` roles. Docker
+  Compose therefore creates an ordinary `tenantkit` role that owns the app database
+  (`docker/postgres/10-app-role.sh`), and the superuser is only used for that. The system
+  check `tenancy.W001` warns when the app connects as a role that would bypass RLS, and
+  `tenancy.W002` warns about any tenant-scoped table that has no policy. The backend runs
+  `manage.py check --database default` on start-up.
+
+New tenant-scoped tables get the policy with one migration operation:
+
+```python
+from tenancy.rls import EnableRowLevelSecurity
+
+operations = [EnableRowLevelSecurity("billing_invoice")]
+```
+
+On SQLite (local development, the fast test run) the operation does nothing and the
+ORM rules still apply. `TENANT_RLS=0` turns the PostgreSQL backend off.
 
 ### Auth: one sign-in, tenant-scoped access tokens
 
@@ -319,7 +358,8 @@ self-service sign-up for invite-only products.
 backend/
   config/        settings (env-driven), test settings, urls, Celery app
   tenancy/       Tenant, Membership, TenantTheme, scoped manager, context,
-                 resolution middleware, permissions, onboarding task, seed_demo
+                 resolution middleware, permissions, members rules, onboarding task,
+                 seed_demo, row-level security (rls.py, db/postgresql/, checks.py)
   accounts/      JWT issuing (tenant claim), tenant-aware authentication, login/refresh/me
   projects/      example tenant-scoped resource: model, API, periodic task
   tests/         pytest suite
@@ -358,11 +398,15 @@ The backend suite covers:
   locked out at once.
 - **Sign-up, logout and rate limits**: transactional sign-up, duplicate and weak-password
   rejection, single and all-device logout, per-username limits across many IPs.
+- **Row-level security** (PostgreSQL only): raw SQL and `all_tenants` see only the
+  active tenant, cross-tenant inserts and updates fail, the setting follows tenant
+  switches and survives savepoint rollbacks, and the system checks report a superuser
+  connection or a table without a policy.
 - **Tasks**: onboarding enqueued on commit, idempotency, seeding only the target
   tenant, the periodic archive job, the beat schedule, and `seed_demo`.
 
 CI (`.github/workflows/ci.yml`) runs ruff, the backend suite against both SQLite and
-PostgreSQL 16 with a 95% coverage floor, a migrations-are-current check, OpenAPI schema
+PostgreSQL 16 (with a 95% coverage floor on the PostgreSQL run), a migrations-are-current check, OpenAPI schema
 validation, Django's deploy checks, and ESLint, Prettier, the frontend tests and the
 production build. Dependabot keeps pip, npm and GitHub Actions dependencies current.
 

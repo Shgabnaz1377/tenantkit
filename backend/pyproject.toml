@@ -28,6 +28,7 @@ omit = ["*/migrations/*", "config/asgi.py", "config/wsgi.py", "manage.py"]
 branch = true
 
 [tool.coverage.report]
-fail_under = 95
+# The 95% floor is enforced in CI's PostgreSQL job (--cov-fail-under), where
+# the PostgreSQL-only row-level security code also runs.
 show_missing = true
 skip_covered = true

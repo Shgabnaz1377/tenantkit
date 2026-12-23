@@ -1,0 +1,163 @@
+"""PostgreSQL row-level security: the database itself keeps tenants apart.
+
+Skipped on SQLite. CI runs this file against PostgreSQL 16.
+
+The test database user is usually a superuser, and superusers skip RLS, so
+these tests switch to an ordinary role with ``SET ROLE`` first, exactly the
+kind of role the app should use in production.
+"""
+
+import pytest
+from django.core.management import call_command
+from django.db import DatabaseError, connection, transaction
+
+from projects.models import Project
+from tenancy.checks import check_row_level_security, tenant_scoped_tables
+from tenancy.context import activate, deactivate, tenant_context
+
+pytestmark = [
+    pytest.mark.django_db,
+    pytest.mark.skipif(connection.vendor != "postgresql", reason="PostgreSQL only"),
+]
+
+PROBE_ROLE = "tenantkit_rls_probe"
+
+
+@pytest.fixture
+def app_role(db):
+    """Run the rest of the test as a non-superuser (rolled back with the test)."""
+    with connection.cursor() as cursor:
+        cursor.execute(f"CREATE ROLE {PROBE_ROLE} NOLOGIN")
+        cursor.execute(f"GRANT USAGE ON SCHEMA public TO {PROBE_ROLE}")
+        cursor.execute(
+            f"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {PROBE_ROLE}"
+        )
+        cursor.execute(f"GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO {PROBE_ROLE}")
+        cursor.execute(f"SET ROLE {PROBE_ROLE}")
+    yield
+    with connection.cursor() as cursor:
+        cursor.execute("RESET ROLE")
+
+
+@pytest.fixture
+def rows(acme, globex):
+    with tenant_context(acme):
+        Project.objects.create(name="acme-1")
+        Project.objects.create(name="acme-2")
+    with tenant_context(globex):
+        Project.objects.create(name="globex-1")
+
+
+def raw_names() -> list[str]:
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT name FROM projects_project ORDER BY name")
+        return [row[0] for row in cursor.fetchall()]
+
+
+@pytest.mark.usefixtures("app_role", "rows")
+class TestPolicy:
+    def test_raw_sql_only_sees_active_tenant(self, acme, globex):
+        with tenant_context(acme):
+            assert raw_names() == ["acme-1", "acme-2"]
+        with tenant_context(globex):
+            assert raw_names() == ["globex-1"]
+
+    def test_all_tenants_manager_is_still_limited_inside_a_tenant(self, acme):
+        # The ORM opt-out can't leak data while a request's tenant is active.
+        with tenant_context(acme):
+            assert Project.all_tenants.count() == 2
+
+    def test_no_active_tenant_means_cross_tenant_code_works(self):
+        assert raw_names() == ["acme-1", "acme-2", "globex-1"]
+        assert Project.all_tenants.count() == 3
+
+    def test_cannot_insert_a_row_for_another_tenant(self, acme, globex):
+        with (
+            tenant_context(acme),
+            pytest.raises(DatabaseError, match="row-level security"),
+            transaction.atomic(),
+            connection.cursor() as cursor,
+        ):
+            cursor.execute(
+                "INSERT INTO projects_project "
+                "(tenant_id, name, description, status, created_at, updated_at) "
+                "VALUES (%s, 'smuggled', '', 'active', now(), now())",
+                [globex.pk],
+            )
+
+    def test_cannot_move_a_row_to_another_tenant(self, acme, globex):
+        with tenant_context(acme), pytest.raises(DatabaseError), transaction.atomic():
+            Project.all_tenants.filter(name="acme-1").update(tenant=globex)
+        assert Project.all_tenants.filter(tenant=acme).count() == 2
+
+    def test_updates_cannot_reach_other_tenants(self, acme):
+        with tenant_context(acme):
+            assert Project.all_tenants.update(description="touched") == 2
+        assert Project.all_tenants.filter(description="touched").count() == 2
+
+    def test_setting_follows_tenant_switches(self, acme, globex):
+        with tenant_context(acme):
+            assert len(raw_names()) == 2
+            with tenant_context(globex):
+                assert raw_names() == ["globex-1"]
+            assert len(raw_names()) == 2
+        assert len(raw_names()) == 3
+
+    def test_rollback_cannot_leave_a_stale_setting(self, acme):
+        # The setting is first sent inside a savepoint that then rolls back, so the
+        # database is back to "no tenant" while acme is still active. The next query
+        # must re-send it, or it would see every tenant's rows.
+        assert len(raw_names()) == 3
+        token = None
+        try:
+            with transaction.atomic():  # SAVEPOINT is sent while no tenant is active
+                token = activate(acme)
+                assert len(raw_names()) == 2  # set_config() now runs inside the savepoint
+                raise RuntimeError("roll back")
+        except RuntimeError:
+            pass
+        try:
+            # Same tenant still active, so a naive cache would skip set_config().
+            assert raw_names() == ["acme-1", "acme-2"]
+        finally:
+            deactivate(token)
+
+    def test_setting_survives_a_rolled_back_savepoint(self, acme, globex):
+        # set_config() inside a savepoint is undone by its rollback; the backend
+        # must notice and send the setting again.
+        with tenant_context(acme):
+            assert len(raw_names()) == 2
+            try:
+                with transaction.atomic(), tenant_context(globex):
+                    assert raw_names() == ["globex-1"]
+                    raise RuntimeError("roll back")
+            except RuntimeError:
+                pass
+            assert raw_names() == ["acme-1", "acme-2"]
+        assert len(raw_names()) == 3
+
+
+class TestChecks:
+    def test_every_tenant_scoped_table_has_rls(self):
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT relname FROM pg_class WHERE relname = ANY(%s) AND relrowsecurity",
+                [tenant_scoped_tables()],
+            )
+            protected = {row[0] for row in cursor.fetchall()}
+        assert protected == set(tenant_scoped_tables())
+
+    def test_superuser_connection_is_flagged(self):
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT rolsuper FROM pg_roles WHERE rolname = current_user")
+            (is_super,) = cursor.fetchone()
+        ids = [w.id for w in check_row_level_security(databases=["default"])]
+        assert ("tenancy.W001" in ids) == is_super
+        assert "tenancy.W002" not in ids
+
+    @pytest.mark.usefixtures("app_role")
+    def test_ordinary_role_passes(self):
+        assert check_row_level_security(databases=["default"]) == []
+
+    def test_check_command_runs(self):
+        call_command("check", "--database", "default")

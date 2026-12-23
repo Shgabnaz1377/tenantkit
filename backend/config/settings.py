@@ -94,6 +94,12 @@ DATABASES = {
     )
 }
 
+# On PostgreSQL, use the tenant-aware backend: it sets app.tenant_id for the
+# row-level security policies (see tenancy/rls.py). TENANT_RLS=0 opts out.
+TENANT_RLS = env_bool("TENANT_RLS", default=True)
+if TENANT_RLS and DATABASES["default"]["ENGINE"] == "django.db.backends.postgresql":
+    DATABASES["default"]["ENGINE"] = "tenancy.db.postgresql"
+
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 AUTH_PASSWORD_VALIDATORS = [

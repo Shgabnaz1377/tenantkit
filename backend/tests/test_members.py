@@ -45,6 +45,13 @@ class TestList:
         assert {m["username"]: m["role"] for m in data} == {"alice": "owner", "carol": "admin"}
         assert {m["username"]: m["is_you"] for m in data} == {"alice": True, "carol": False}
 
+    def test_list_says_who_is_deactivated(self, alice, carol, client_for):
+        client = client_for("alice", "acme")
+        carol.is_active = False
+        carol.save(update_fields=["is_active"])
+        data = client.get(URL).json()
+        assert {m["username"]: m["is_active"] for m in data} == {"alice": True, "carol": False}
+
     def test_anonymous_is_401(self, api, acme):
         assert api.get(URL, HTTP_X_TENANT="acme").status_code == 401
 

@@ -66,6 +66,11 @@ class MemberSerializer(serializers.ModelSerializer):
     username = serializers.CharField(source="user.username", read_only=True)
     email = serializers.EmailField(source="user.email", read_only=True)
     joined_at = serializers.DateTimeField(source="created_at", read_only=True)
+    is_active = serializers.BooleanField(
+        source="user.is_active",
+        read_only=True,
+        help_text="The account is active. A deactivated one can't sign in or be mentioned.",
+    )
     is_you = serializers.SerializerMethodField(help_text="This is the caller's own membership.")
     two_factor = serializers.SerializerMethodField(
         help_text="Two-factor sign-in is on. Shown to owners and admins only; null otherwise."
@@ -73,7 +78,17 @@ class MemberSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Membership
-        fields = ["id", "user_id", "username", "email", "role", "joined_at", "is_you", "two_factor"]
+        fields = [
+            "id",
+            "user_id",
+            "username",
+            "email",
+            "role",
+            "joined_at",
+            "is_active",
+            "is_you",
+            "two_factor",
+        ]
 
     def get_two_factor(self, obj) -> bool | None:
         request = self.context.get("request")

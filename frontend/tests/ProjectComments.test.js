@@ -3,7 +3,7 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { ApiError } from '../src/api/client.js'
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() }))
-vi.mock('../src/auth/session.js', () => ({ api }))
+vi.mock('../src/auth/session.js', () => ({ api, session: { tenant: 'acme' } }))
 
 const { default: ProjectComments } = await import('../src/components/ProjectComments.vue')
 
@@ -131,5 +131,73 @@ describe('ProjectComments', () => {
     expect(wrapper.findAll('.mention').map((m) => m.text())).toEqual(['@dave', '@erin'])
     expect(wrapper.get('.comments__body').text()).toBe(body)
     expect(wrapper.find('.comments__body b').exists()).toBe(false)
+  })
+})
+
+describe('ProjectComments mention suggestions', () => {
+  const members = [
+    { username: 'alice', is_you: true },
+    { username: 'dave', is_you: false },
+    { username: 'daria', is_you: false },
+    { username: 'dan', is_you: false, is_active: false },
+    { username: 'dan@globex', is_you: false },
+  ]
+
+  async function typeAt(wrapper, text) {
+    const box = wrapper.get('textarea[name="comment"]')
+    box.element.value = text
+    box.element.setSelectionRange(text.length, text.length)
+    await box.trigger('input')
+    await flushPromises()
+    return box
+  }
+
+  it('offers members (not you) after an @ and fills in the one picked', async () => {
+    const wrapper = await open()
+    api.get.mockResolvedValueOnce(members)
+    const box = await typeAt(wrapper, 'ping @da')
+    expect(api.get).toHaveBeenLastCalledWith('/members/')
+    const options = wrapper.findAll('[role="option"]')
+    // Not you, not a deactivated account, not a name that can't be mentioned.
+    expect(options.map((o) => o.text())).toEqual(['@daria', '@dave'])
+    expect(box.attributes('aria-expanded')).toBe('true')
+
+    await box.trigger('keydown', { key: 'ArrowDown' })
+    await box.trigger('keydown', { key: 'Enter' })
+    expect(box.element.value).toBe('ping @dave ')
+    expect(box.attributes('aria-expanded')).toBe('false')
+    expect(api.post).not.toHaveBeenCalled() // Enter picked; it didn't post.
+  })
+
+  it('a click picks; Escape closes; members are asked for once', async () => {
+    const wrapper = await open()
+    api.get.mockResolvedValueOnce(members)
+    let box = await typeAt(wrapper, '@')
+    await wrapper.findAll('[role="option"]')[1].trigger('mousedown')
+    expect(box.element.value).toBe('@dave ')
+
+    box = await typeAt(wrapper, '@dave @d')
+    expect(wrapper.findAll('[role="option"]')).toHaveLength(2)
+    await box.trigger('keydown', { key: 'Escape' })
+    expect(wrapper.get('[data-testid="mention-suggestions"]').isVisible()).toBe(false)
+    expect(api.get).toHaveBeenCalledTimes(2) // The comments, then the members.
+  })
+
+  it('Enter that confirms an input method, or with a modifier, is not a pick', async () => {
+    const wrapper = await open()
+    api.get.mockResolvedValueOnce(members)
+    const box = await typeAt(wrapper, '@da')
+    await box.trigger('keydown', { key: 'Enter', isComposing: true })
+    await box.trigger('keydown', { key: 'Enter', shiftKey: true })
+    expect(box.element.value).toBe('@da')
+    expect(box.attributes('aria-expanded')).toBe('true')
+  })
+
+  it('typing still works if members cannot be loaded', async () => {
+    const wrapper = await open()
+    api.get.mockRejectedValueOnce(new Error('offline'))
+    await typeAt(wrapper, '@d')
+    expect(wrapper.findAll('[role="option"]')).toHaveLength(0)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
   })
 })

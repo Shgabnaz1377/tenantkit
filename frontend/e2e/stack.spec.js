@@ -395,7 +395,14 @@ test.describe('mentions', () => {
     await page.getByRole('button', { name: 'Add', exact: true }).click()
     const row = page.locator('.list__item', { hasText: name })
     await row.getByRole('button', { name: `Comments on ${name}` }).click()
-    await row.locator('textarea[name=comment]').fill('Can you review this, @bob?')
+    const box = row.locator('textarea[name=comment]')
+    await box.pressSequentially('Can you review this, @b')
+    // Members are offered while the name is typed; Enter picks the one shown.
+    await expect(row.getByRole('option', { name: '@bob' })).toBeVisible()
+    await box.press('Enter')
+    await box.press('Backspace') // The space put after the name.
+    await box.press('?')
+    await expect(box).toHaveValue('Can you review this, @bob?')
     await row.getByRole('button', { name: 'Comment', exact: true }).click()
     await expect(row.locator('.mention')).toHaveText('@bob')
 

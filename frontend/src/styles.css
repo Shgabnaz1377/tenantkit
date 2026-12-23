@@ -701,3 +701,37 @@ select:focus,
   text-decoration: none;
   color: var(--tk-color-text);
 }
+
+.mention-box {
+  position: relative;
+}
+
+.mention-box textarea {
+  width: 100%;
+}
+
+.mention-box__list {
+  position: absolute;
+  z-index: 10;
+  left: 0;
+  top: 100%;
+  min-width: 12rem;
+  max-width: 100%;
+  margin: 0.25rem 0 0;
+  padding: 0.25rem 0;
+  list-style: none;
+  background: var(--tk-color-surface);
+  border: 1px solid var(--tk-color-border);
+  border-radius: var(--tk-radius, 6px);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 15%);
+}
+
+.mention-box__option {
+  padding: 0.3rem 0.75rem;
+  cursor: pointer;
+}
+
+.mention-box__option--active {
+  background: var(--tk-color-primary);
+  color: var(--tk-color-primary-contrast);
+}

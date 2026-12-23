@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { api } from '../auth/session.js'
 import { cursorOf } from '../util/cursor.js'
+import MentionTextarea from './MentionTextarea.vue'
 
 const props = defineProps({
   projectId: { type: Number, required: true },
@@ -77,7 +78,7 @@ async function remove(comment) {
 }
 
 // Split a body into text and @mentions, to show the mentions apart (as text: no HTML).
-const MENTION = /(?<![\w.+@-])@[\w.+-]*[\w+]/g
+const MENTION = /(?<![\p{L}\p{N}_.+@-])@[\p{L}\p{N}_.+-]*[\p{L}\p{N}_+]/gu
 function parts(body) {
   const out = []
   let last = 0
@@ -109,7 +110,7 @@ onMounted(() => load())
           <span v-if="comment.edited_at" class="muted"> · edited</span>
         </p>
         <form v-if="editing && editing.id === comment.id" class="form" @submit.prevent="saveEdit">
-          <textarea
+          <MentionTextarea
             v-model="editing.body"
             :maxlength="MAX"
             rows="3"
@@ -159,7 +160,7 @@ onMounted(() => load())
       Show more
     </button>
     <form class="form" @submit.prevent="post">
-      <textarea
+      <MentionTextarea
         v-model="draft"
         name="comment"
         :maxlength="MAX"

@@ -5,11 +5,13 @@ import { ApiError } from '../src/api/client.js'
 const changePassword = vi.fn()
 const requestEmailChange = vi.fn()
 const deleteAccount = vi.fn()
+const exportAccount = vi.fn()
 const push = vi.fn()
 vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }))
 vi.mock('../src/auth/session.js', () => ({
   changePassword,
   deleteAccount,
+  exportAccount,
   requestEmailChange,
   session: { user: { username: 'alice', email: 'alice@example.com', email_verified: true } },
 }))

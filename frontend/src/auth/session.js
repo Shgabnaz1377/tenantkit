@@ -343,3 +343,15 @@ export async function deleteAccount(password) {
   clearSession()
   return closed
 }
+
+// --- Data export --------------------------------------------------------------------
+
+/** Everything the current tenant holds (owners). */
+export function exportTenant() {
+  return api.get('/tenant/export/')
+}
+
+/** Everything the app holds about the signed-in user. */
+export function exportAccount() {
+  return api.get('/auth/account/export/')
+}

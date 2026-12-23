@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
 import { mailTo } from './helpers.js'
 
@@ -101,6 +102,24 @@ test('closes a tenant, then deletes the account', async ({ page }) => {
   await page.fill('input[name=tenant_name]', 'Finn Labs')
   await page.getByRole('button', { name: /create/i }).click()
   await expect(page).toHaveURL(/\/projects$/)
+
+  await test.step('download the tenant and account data', async () => {
+    await page.goto('/tenants')
+    const tenantFile = page.waitForEvent('download')
+    await page.getByRole('button', { name: 'Download tenant data' }).click()
+    const tenantDoc = JSON.parse(readFileSync(await (await tenantFile).path(), 'utf8'))
+    expect(tenantDoc.format).toBe('tenantkit.tenant-export')
+    expect(tenantDoc.members.map((m) => m.username)).toEqual(['finn'])
+
+    await page.getByRole('link', { name: 'Account' }).click()
+    const accountFile = page.waitForEvent('download')
+    await page.getByRole('button', { name: 'Download my data' }).click()
+    const download = await accountFile
+    expect(download.suggestedFilename()).toMatch(/^finn-data-.*\.json$/)
+    const accountDoc = JSON.parse(readFileSync(await download.path(), 'utf8'))
+    expect(accountDoc.user.username).toBe('finn')
+    expect(accountDoc.memberships).toHaveLength(1)
+  })
 
   await test.step('close the only tenant', async () => {
     await page.goto('/tenants')

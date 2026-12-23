@@ -25,6 +25,7 @@ describe('describeEvent', () => {
     ['member.left', {}, 'alice left the tenant'],
     ['member.left', { account_deleted: true }, 'alice deleted their account and left the tenant'],
     ['tenant.closed', {}, 'alice closed the tenant'],
+    ['tenant.exported', {}, "alice downloaded the tenant's data"],
     [
       'theme.updated',
       { primary_color: {}, logo_url: {} },

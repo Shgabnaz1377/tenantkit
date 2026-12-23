@@ -257,3 +257,13 @@ def confirm_email_change(token: str):
         user.save(update_fields=["email"])
         mark_verified(user)  # The link was opened from the new inbox.
     return user
+
+
+def export_section(sender, user, **kwargs):
+    """``account_export`` receiver: which address is confirmed, and since when."""
+    record = VerifiedEmail.objects.filter(user=user).first()
+    return "email_verification", {
+        "verified_email": record.email if record else None,
+        "verified_at": record.verified_at.isoformat() if record else None,
+        "current_email_verified": verification_status(user),
+    }

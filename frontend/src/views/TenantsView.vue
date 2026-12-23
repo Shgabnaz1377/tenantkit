@@ -6,11 +6,13 @@ import {
   api,
   createTenant,
   currentMembership,
+  exportTenant,
   loadTenants,
   logout,
   session,
 } from '../auth/session.js'
 import CloseTenant from '../components/CloseTenant.vue'
+import ExportData from '../components/ExportData.vue'
 
 const router = useRouter()
 const form = reactive({ slug: '', name: '' })
@@ -134,6 +136,18 @@ onMounted(() => Promise.all([loadTenants(), loadOffers()]).catch((e) => (error.v
     <button class="button button--danger" type="button" @click="signOutEverywhere">
       Sign out everywhere
     </button>
-    <CloseTenant v-if="ownsCurrent" :tenant="currentMembership()" />
+    <template v-if="ownsCurrent">
+      <h2>Export {{ currentMembership().name }}</h2>
+      <p class="muted small">
+        Download the tenant's members, invitations, projects, theme and activity log as JSON.
+      </p>
+      <ExportData
+        :load="exportTenant"
+        :filename="`${currentMembership().slug}-export`"
+        label="Download tenant data"
+        data-testid="export-tenant"
+      />
+      <CloseTenant :tenant="currentMembership()" />
+    </template>
   </section>
 </template>

@@ -25,6 +25,8 @@ export function describeEvent(event) {
       return `${who} created project “${what}”`
     case 'project.deleted':
       return `${who} deleted project “${event.data.name ?? what}”`
+    case 'tenant.exported':
+      return `${who} downloaded the tenant's data`
     case 'tenant.closed':
       return `${who} closed the tenant`
     default:

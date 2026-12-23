@@ -9,3 +9,15 @@ tenant_onboarding = Signal()
 # so other apps can add example data. Receivers must be safe to run again.
 # Receivers get: sender=Tenant, tenant=<Tenant>, users={username: User}.
 demo_seeding = Signal()
+
+# Sent when an owner exports the tenant's data, with the tenant active. Each
+# receiver returns ``(section_name, json_ready_data)``; the export puts every
+# section under its name. Receivers get: sender=Tenant, tenant=<Tenant>.
+tenant_export = Signal()
+
+# Sent when a user downloads their own data, with no tenant active (the
+# receiver reaches every tenant through ``all_tenants``). Each receiver returns
+# ``(section_name, json_ready_data)``. Receivers get: sender=User, user=<User>,
+# tenant_ids=<ids of the tenants the user still belongs to>; rows in any other
+# tenant must stay out.
+account_export = Signal()

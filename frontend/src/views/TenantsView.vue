@@ -1,13 +1,32 @@
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { createTenant, loadTenants, logout, session } from '../auth/session.js'
+import { api, createTenant, loadTenants, logout, session } from '../auth/session.js'
 
 const router = useRouter()
-
 const form = reactive({ slug: '', name: '' })
 const error = ref('')
 const notice = ref('')
+const offers = ref([])
+
+async function loadOffers() {
+  offers.value = await api.get('/me/invitations/')
+}
+
+async function respond(offer, answer) {
+  error.value = ''
+  notice.value = ''
+  try {
+    await api.post(`/me/invitations/${offer.id}/${answer}/`)
+    if (answer === 'accept') {
+      await loadTenants()
+      notice.value = `You joined ${offer.tenant_name}. Switch to it from the menu.`
+    }
+    await loadOffers()
+  } catch (e) {
+    error.value = e.message
+  }
+}
 
 async function submit() {
   error.value = ''
@@ -28,7 +47,7 @@ async function signOutEverywhere() {
   router.push({ name: 'login' })
 }
 
-onMounted(() => loadTenants().catch((e) => (error.value = e.message)))
+onMounted(() => Promise.all([loadTenants(), loadOffers()]).catch((e) => (error.value = e.message)))
 </script>
 
 <template>
@@ -45,6 +64,25 @@ onMounted(() => loadTenants().catch((e) => (error.value = e.message)))
         </div>
       </li>
     </ul>
+
+    <template v-if="offers.length">
+      <h2>Invitations for you</h2>
+      <ul class="list" data-testid="offers">
+        <li v-for="offer in offers" :key="offer.id" class="list__item">
+          <div class="list__main">
+            <strong>{{ offer.tenant_name }}</strong>
+            <span class="badge">{{ offer.role }}</span>
+            <span v-if="offer.invited_by" class="muted small">from {{ offer.invited_by }}</span>
+          </div>
+          <div class="list__actions">
+            <button class="button" type="button" @click="respond(offer, 'accept')">Accept</button>
+            <button class="button button--ghost" type="button" @click="respond(offer, 'decline')">
+              Decline
+            </button>
+          </div>
+        </li>
+      </ul>
+    </template>
 
     <h2>Create a tenant</h2>
     <form class="form form--row" @submit.prevent="submit">

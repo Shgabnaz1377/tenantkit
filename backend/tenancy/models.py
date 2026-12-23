@@ -147,3 +147,56 @@ class TenantScopedModel(models.Model):
                 f"but tenant {current.pk} is active."
             )
         super().save(*args, **kwargs)
+
+
+def _default_invitation_expiry():
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    return timezone.now() + timedelta(days=settings.INVITATION_EXPIRY_DAYS)
+
+
+class Invitation(TenantScopedModel):
+    """An offer to join a tenant. Nobody becomes a member without accepting one.
+
+    ``identifier`` is what the inviter typed (username or email) and is all
+    the tenant's admins ever see. ``invitee`` is the account it resolved to,
+    if any; it is never shown to the inviting side, so inviting can't be used
+    to find out which accounts exist.
+    """
+
+    identifier = models.CharField(max_length=254)
+    invitee = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="tenant_invitations",
+    )
+    role = models.CharField(
+        max_length=10, choices=Membership.Role.choices, default=Membership.Role.MEMBER
+    )
+    invited_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField(default=_default_invitation_expiry)
+
+    class Meta(TenantScopedModel.Meta):
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant", "identifier"], name="unique_pending_invitation_per_identifier"
+            ),
+        ]
+        indexes = [models.Index(fields=["invitee", "expires_at"])]
+
+    def __str__(self) -> str:
+        return f"Invitation of {self.identifier} to {self.tenant_id} as {self.role}"
+
+    @property
+    def is_expired(self) -> bool:
+        from django.utils import timezone
+
+        return self.expires_at <= timezone.now()

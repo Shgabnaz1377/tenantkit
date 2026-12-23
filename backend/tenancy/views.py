@@ -1,19 +1,23 @@
 from django.db import transaction
+from django.utils import timezone
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework import generics, mixins, status, viewsets
+from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from . import members
 from .mixins import TenantScopedViewMixin
-from .models import Membership, TenantTheme
-from .permissions import ReadOnlyOrTenantAdmin
+from .models import Invitation, Membership, TenantTheme
+from .permissions import IsTenantAdmin, ReadOnlyOrTenantAdmin
 from .serializers import (
-    MemberAddSerializer,
+    InvitationCreateSerializer,
+    InvitationSerializer,
     MemberRoleSerializer,
     MemberSerializer,
     MembershipTenantSerializer,
+    MyInvitationSerializer,
     TenantCreateSerializer,
     TenantThemeSerializer,
 )
@@ -67,7 +71,6 @@ class TenantThemeView(generics.RetrieveUpdateAPIView):
 
 
 @extend_schema_view(
-    create=extend_schema(request=MemberAddSerializer, responses={201: MemberSerializer}),
     partial_update=extend_schema(request=MemberRoleSerializer, responses=MemberSerializer),
 )
 class MemberViewSet(
@@ -78,9 +81,9 @@ class MemberViewSet(
 ):
     """Members of the current tenant.
 
-    Every member can list them. Owners and admins add, re-role and remove
-    members; anyone can remove themselves (leave). The rules are in
-    ``tenancy.members``.
+    Every member can list them. Owners and admins re-role and remove members;
+    anyone can remove themselves (leave). New members arrive through
+    invitations. The rules are in ``tenancy.members``.
     """
 
     serializer_class = MemberSerializer
@@ -96,15 +99,6 @@ class MemberViewSet(
             .order_by("created_at", "id")
         )
 
-    def create(self, request, *args, **kwargs):
-        payload = MemberAddSerializer(data=request.data)
-        payload.is_valid(raise_exception=True)
-        membership = members.add_member(
-            request.membership, payload.validated_data["user"], payload.validated_data["role"]
-        )
-        data = self.get_serializer(membership).data
-        return Response(data, status=status.HTTP_201_CREATED)
-
     def partial_update(self, request, *args, **kwargs):
         payload = MemberRoleSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
@@ -115,4 +109,67 @@ class MemberViewSet(
 
     def destroy(self, request, *args, **kwargs):
         members.remove_member(request.membership, self.get_object())
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+@extend_schema_view(
+    create=extend_schema(request=InvitationCreateSerializer, responses={201: InvitationSerializer})
+)
+class InvitationViewSet(
+    TenantScopedViewMixin,
+    mixins.ListModelMixin,
+    mixins.DestroyModelMixin,
+    viewsets.GenericViewSet,
+):
+    """Pending invitations to the current tenant. Owners and admins only."""
+
+    serializer_class = InvitationSerializer
+    permission_classes = [*TenantScopedViewMixin.permission_classes, IsTenantAdmin]
+    pagination_class = None
+    lookup_value_converter = "int"
+
+    def get_queryset(self):
+        return Invitation.objects.filter(expires_at__gt=timezone.now()).select_related("invited_by")
+
+    def create(self, request, *args, **kwargs):
+        payload = InvitationCreateSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        invitation = members.invite(
+            request.membership, payload.validated_data["user"], payload.validated_data["role"]
+        )
+        return Response(self.get_serializer(invitation).data, status=status.HTTP_201_CREATED)
+
+    def perform_destroy(self, instance):
+        members.revoke(self.request.membership, instance)
+
+
+class MyInvitationViewSet(viewsets.GenericViewSet):
+    """Invitations addressed to the signed-in user, from any tenant.
+
+    Not a TenantScopedViewMixin view on purpose: these invitations belong to
+    tenants the user is not in yet, so no tenant may be active (row-level
+    security would hide them).
+    """
+
+    serializer_class = MyInvitationSerializer
+    permission_classes = [IsAuthenticated]
+    pagination_class = None
+    lookup_value_converter = "int"
+
+    def get_queryset(self):
+        return members.invitations_for(self.request.user)
+
+    def list(self, request):
+        return Response(self.get_serializer(self.get_queryset(), many=True).data)
+
+    @extend_schema(request=None, responses={200: MembershipTenantSerializer})
+    @action(detail=True, methods=["post"])
+    def accept(self, request, pk=None):
+        membership = members.accept(request.user, int(pk))
+        return Response(MembershipTenantSerializer(membership).data)
+
+    @extend_schema(request=None, responses={204: None})
+    @action(detail=True, methods=["post"])
+    def decline(self, request, pk=None):
+        members.decline(request.user, int(pk))
         return Response(status=status.HTTP_204_NO_CONTENT)

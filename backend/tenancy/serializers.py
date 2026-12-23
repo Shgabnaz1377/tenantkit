@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from .models import Membership, Tenant, TenantTheme
+from .models import Invitation, Membership, Tenant, TenantTheme
 from .validators import http_url_validator
 
 
@@ -72,9 +72,33 @@ class MemberSerializer(serializers.ModelSerializer):
         return bool(request and obj.user_id == request.user.pk)
 
 
-class MemberAddSerializer(serializers.Serializer):
-    user = serializers.CharField(max_length=254, help_text="Username or email of an existing user.")
+class InvitationCreateSerializer(serializers.Serializer):
+    user = serializers.CharField(max_length=254, help_text="Username or email address.")
     role = serializers.ChoiceField(choices=Membership.Role.choices, default=Membership.Role.MEMBER)
+
+
+class InvitationSerializer(serializers.ModelSerializer):
+    """An invitation as the inviting tenant sees it: never says if an account matched."""
+
+    invited_by = serializers.CharField(source="invited_by.username", default=None)
+
+    class Meta:
+        model = Invitation
+        fields = ["id", "identifier", "role", "invited_by", "created_at", "expires_at"]
+        read_only_fields = fields
+
+
+class MyInvitationSerializer(serializers.ModelSerializer):
+    """An invitation as the invited person sees it."""
+
+    tenant = serializers.CharField(source="tenant.slug")
+    tenant_name = serializers.CharField(source="tenant.name")
+    invited_by = serializers.CharField(source="invited_by.username", default=None)
+
+    class Meta:
+        model = Invitation
+        fields = ["id", "tenant", "tenant_name", "role", "invited_by", "created_at", "expires_at"]
+        read_only_fields = fields
 
 
 class MemberRoleSerializer(serializers.Serializer):

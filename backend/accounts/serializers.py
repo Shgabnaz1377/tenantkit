@@ -92,6 +92,10 @@ class SignupSerializer(serializers.Serializer):
     def validate_username(self, value: str) -> str:
         user_model = get_user_model()
         user_model.username_validator(value)
+        if "@" in value:
+            # Invitations treat "@" as "this is an email address"; a username that
+            # looks like someone else's address could otherwise catch their invites.
+            raise serializers.ValidationError("Usernames can't contain '@'.")
         if user_model.objects.filter(username__iexact=value).exists():
             raise serializers.ValidationError("This username is taken.")
         return value

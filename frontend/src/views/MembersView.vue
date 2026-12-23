@@ -7,6 +7,7 @@ const ROLES = ['member', 'admin', 'owner']
 
 const router = useRouter()
 const members = ref([])
+const invitations = ref([])
 const loading = ref(false)
 const error = ref('')
 const notice = ref('')
@@ -28,6 +29,7 @@ async function load() {
   error.value = ''
   try {
     members.value = await api.get('/members/')
+    invitations.value = canManage.value ? await api.get('/invitations/') : []
   } catch (e) {
     error.value = e.message
   } finally {
@@ -47,13 +49,20 @@ async function run(action, success) {
   }
 }
 
-function add() {
+function sendInvite() {
   const { user, role } = invite
   return run(async () => {
-    await api.post('/members/', { user: user.trim(), role })
+    await api.post('/invitations/', { user: user.trim(), role })
     invite.user = ''
     invite.role = 'member'
-  }, `Added ${user.trim()}.`)
+  }, `Invited ${user.trim()}. If they have an account, they'll see the invitation on their Tenants page.`)
+}
+
+function revoke(invitation) {
+  return run(
+    () => api.delete(`/invitations/${invitation.id}/`),
+    `Withdrew the invitation for ${invitation.identifier}.`,
+  )
 }
 
 function setRole(member, role) {
@@ -125,15 +134,37 @@ watch(() => session.tenant, load)
     </ul>
 
     <template v-if="canManage">
-      <h2>Add a member</h2>
-      <p class="muted small">They need an account already. They keep their one sign-in.</p>
-      <form class="form form--row" @submit.prevent="add">
+      <h2>Invite someone</h2>
+      <p class="muted small">
+        They join after accepting. They keep their one sign-in for every tenant.
+      </p>
+      <form class="form form--row" @submit.prevent="sendInvite">
         <input v-model="invite.user" name="user" placeholder="Username or email" required />
         <select v-model="invite.role" name="role" aria-label="Role">
           <option v-for="role in grantableRoles" :key="role" :value="role">{{ role }}</option>
         </select>
-        <button class="button" type="submit">Add</button>
+        <button class="button" type="submit">Invite</button>
       </form>
+
+      <template v-if="invitations.length">
+        <h2>Pending invitations</h2>
+        <ul class="list" data-testid="invitations">
+          <li v-for="invitation in invitations" :key="invitation.id" class="list__item">
+            <div class="list__main">
+              <strong>{{ invitation.identifier }}</strong>
+              <span class="badge">{{ invitation.role }}</span>
+              <span class="muted small">
+                expires {{ new Date(invitation.expires_at).toLocaleDateString() }}
+              </span>
+            </div>
+            <div class="list__actions">
+              <button class="button button--ghost" type="button" @click="revoke(invitation)">
+                Withdraw
+              </button>
+            </div>
+          </li>
+        </ul>
+      </template>
     </template>
   </section>
 </template>

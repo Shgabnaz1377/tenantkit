@@ -296,6 +296,21 @@ select:focus,
   opacity: 0.6;
 }
 
+.facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.4rem 1rem;
+  margin: 0 0 1.5rem;
+}
+
+.facts dt {
+  color: var(--tk-color-muted);
+}
+
+.facts dd {
+  margin: 0;
+}
+
 .preview {
   display: flex;
   flex-wrap: wrap;

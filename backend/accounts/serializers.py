@@ -59,11 +59,17 @@ def _session_payload(user, membership) -> dict:
         "user": {
             "id": user.pk,
             "username": user.username,
+            "email": user.email,
             "email_verified": verification_status(user),
         },
         "tenant": MembershipTenantSerializer(membership).data if membership else None,
         "tenants": MembershipTenantSerializer(active_memberships(user), many=True).data,
     }
+
+
+def new_session(user, membership) -> dict:
+    """Fresh tokens plus the session payload, as login returns them."""
+    return {**issue_token_pair(user, membership), **_session_payload(user, membership)}
 
 
 class LoginSerializer(serializers.Serializer):
@@ -214,11 +220,26 @@ class PasswordResetRequestSerializer(serializers.Serializer):
 class PasswordResetConfirmSerializer(serializers.Serializer):
     uid = serializers.CharField(max_length=64)
     token = serializers.CharField(max_length=128)
-    password = serializers.CharField(max_length=128, write_only=True)
+    password = serializers.CharField(write_only=True, trim_whitespace=False)
 
 
 class VerifyEmailSerializer(serializers.Serializer):
     token = serializers.CharField(max_length=512)
+
+
+class ChangePasswordSerializer(serializers.Serializer):
+    current_password = serializers.CharField(write_only=True, trim_whitespace=False)
+    new_password = serializers.CharField(write_only=True, trim_whitespace=False)
+
+
+class ChangeEmailSerializer(serializers.Serializer):
+    password = serializers.CharField(write_only=True, trim_whitespace=False)
+    email = serializers.EmailField(max_length=254)
+
+
+class ConfirmEmailChangeSerializer(serializers.Serializer):
+    # Carries both addresses, so it is longer than a verification token.
+    token = serializers.CharField(max_length=2048)
 
 
 class ResendVerificationResponseSerializer(serializers.Serializer):
@@ -232,6 +253,7 @@ class ResendVerificationResponseSerializer(serializers.Serializer):
 class SessionUserSerializer(serializers.Serializer):
     id = serializers.IntegerField()
     username = serializers.CharField()
+    email = serializers.CharField(allow_blank=True)
     email_verified = serializers.BooleanField(
         allow_null=True, help_text="null when the account has no email address."
     )

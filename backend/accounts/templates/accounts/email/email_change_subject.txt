@@ -1,0 +1,2 @@
+{% autoescape off %}Confirm your new email address for tenantkit
+{% endautoescape %}

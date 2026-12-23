@@ -163,6 +163,11 @@ class TestAccessTokenChecks:
 @pytest.mark.django_db
 def test_session_payload_names_the_user(alice, login, api):
     data = login("alice")
-    assert data["user"] == {"id": alice.pk, "username": "alice", "email_verified": False}
+    assert data["user"] == {
+        "id": alice.pk,
+        "username": "alice",
+        "email": "alice@example.com",
+        "email_verified": False,
+    }
     refreshed = api.post("/api/auth/refresh/", {"refresh": data["refresh"]}, format="json")
     assert refreshed.json()["user"]["username"] == "alice"

@@ -1,0 +1,66 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { ApiError } from '../src/api/client.js'
+
+const changePassword = vi.fn()
+const requestEmailChange = vi.fn()
+vi.mock('../src/auth/session.js', () => ({
+  changePassword,
+  requestEmailChange,
+  session: { user: { username: 'alice', email: 'alice@example.com', email_verified: true } },
+}))
+
+const { default: AccountView } = await import('../src/views/AccountView.vue')
+
+async function fillPassword(wrapper, { current = 'old', next = 'new-pass', confirm = next } = {}) {
+  await wrapper.find('input[name=current_password]').setValue(current)
+  await wrapper.find('input[name=new_password]').setValue(next)
+  await wrapper.find('input[name=confirm_password]').setValue(confirm)
+  await wrapper.findAll('form')[0].trigger('submit')
+  await flushPromises()
+}
+
+beforeEach(() => vi.clearAllMocks())
+
+describe('AccountView', () => {
+  it('shows the address and whether it is confirmed', () => {
+    const text = mount(AccountView).find('[data-testid=account-email]').text()
+    expect(text).toContain('alice@example.com')
+    expect(text).toContain('confirmed')
+  })
+
+  it('changes the password', async () => {
+    changePassword.mockResolvedValueOnce(undefined)
+    const wrapper = mount(AccountView)
+    await fillPassword(wrapper)
+    expect(changePassword).toHaveBeenCalledWith('old', 'new-pass')
+    expect(wrapper.find('[data-testid=password-changed]').exists()).toBe(true)
+  })
+
+  it('catches a mistyped repeat before asking the server', async () => {
+    const wrapper = mount(AccountView)
+    await fillPassword(wrapper, { confirm: 'typo' })
+    expect(changePassword).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('The two new passwords are different.')
+  })
+
+  it('shows the server field errors next to the fields', async () => {
+    changePassword.mockRejectedValueOnce(
+      new ApiError(400, { current_password: ['That is not your current password.'] }),
+    )
+    const wrapper = mount(AccountView)
+    await fillPassword(wrapper)
+    expect(wrapper.find('.field-error').text()).toBe('That is not your current password.')
+  })
+
+  it('asks for the email change and says where the link went', async () => {
+    requestEmailChange.mockResolvedValueOnce(undefined)
+    const wrapper = mount(AccountView)
+    await wrapper.find('input[name=new_email]').setValue(' new@example.com ')
+    await wrapper.find('input[name=email_password]').setValue('pw')
+    await wrapper.findAll('form')[1].trigger('submit')
+    await flushPromises()
+    expect(requestEmailChange).toHaveBeenCalledWith('new@example.com', 'pw')
+    expect(wrapper.find('[data-testid=email-change-sent]').text()).toContain('new@example.com')
+  })
+})

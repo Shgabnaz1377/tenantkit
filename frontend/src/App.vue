@@ -55,6 +55,7 @@ async function onLogout() {
         <RouterLink :to="{ name: 'members' }">Members</RouterLink>
       </template>
       <RouterLink :to="{ name: 'tenants' }">Tenants</RouterLink>
+      <RouterLink :to="{ name: 'account' }">Account</RouterLink>
       <RouterLink v-if="hasTenant()" :to="{ name: 'branding' }">Branding</RouterLink>
       <RouterLink v-if="canManageTenant()" :to="{ name: 'activity' }">Activity</RouterLink>
     </nav>

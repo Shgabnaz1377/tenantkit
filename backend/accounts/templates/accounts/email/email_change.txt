@@ -1,0 +1,9 @@
+{% autoescape off %}Hi {{ user.username }},
+
+To use {{ new_email }} as the address of your tenantkit account, open this
+link within 24 hours:
+
+{{ link }}
+
+If you didn't ask for this, ignore this email; nothing changes.
+{% endautoescape %}

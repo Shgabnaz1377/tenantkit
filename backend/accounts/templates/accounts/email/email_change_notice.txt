@@ -1,0 +1,7 @@
+{% autoescape off %}Hi {{ user.username }},
+
+Someone signed in to your account asked to change its email address to
+{{ new_email }}. The change happens only if that address confirms it.
+
+If this wasn't you, reset your password now: that signs out every device.
+{% endautoescape %}

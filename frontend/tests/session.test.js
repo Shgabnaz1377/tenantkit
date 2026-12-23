@@ -304,3 +304,21 @@ describe('resendVerification', () => {
     expect(s.session.user.email_verified).toBe(true)
   })
 })
+
+describe('changePassword', () => {
+  it('keeps this browser signed in with the new tokens', async () => {
+    const s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, SESSION),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/password/': (body, init) => {
+        expect(body).toEqual({ current_password: 'pw', new_password: 'new-pw-123' })
+        expect(init.headers.Authorization).toBe('Bearer acc-acme')
+        return jsonResponse(200, { ...SESSION, access: 'acc-new', refresh: 'ref-new' })
+      },
+    })
+    await s.login('alice', 'pw')
+    await s.changePassword('pw', 'new-pw-123')
+    expect(s.session.refresh).toBe('ref-new')
+    expect(s.session.access).toBe('acc-new')
+  })
+})

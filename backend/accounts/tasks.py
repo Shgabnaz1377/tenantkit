@@ -45,3 +45,19 @@ def send_password_reset_email(identifier: str) -> bool:
     }
     send_template_mail(user.email, "password_reset", context)
     return True
+
+
+@shared_task
+def send_email_change_emails(user_id: int, new_email: str, token: str) -> bool:
+    """Confirmation link to the new address, and a notice to the old one."""
+    from .emails import app_link, send_template_mail
+
+    user = _active_user(user_id)
+    if user is None:
+        return False
+    context = {"user": user, "new_email": new_email}
+    link = app_link("/confirm-email-change", token=token)
+    send_template_mail(new_email, "email_change", {**context, "link": link})
+    if user.email:
+        send_template_mail(user.email, "email_change_notice", context)
+    return True

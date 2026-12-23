@@ -10,6 +10,8 @@ import SignupView from '../views/SignupView.vue'
 import ForgotPasswordView from '../views/ForgotPasswordView.vue'
 import ResetPasswordView from '../views/ResetPasswordView.vue'
 import VerifyEmailView from '../views/VerifyEmailView.vue'
+import AccountView from '../views/AccountView.vue'
+import ConfirmEmailChangeView from '../views/ConfirmEmailChangeView.vue'
 
 const routes = [
   { path: '/', redirect: { name: 'projects' } },
@@ -29,6 +31,13 @@ const routes = [
     meta: { open: true },
   },
   { path: '/verify-email', name: 'verify-email', component: VerifyEmailView, meta: { open: true } },
+  {
+    path: '/confirm-email-change',
+    name: 'confirm-email-change',
+    component: ConfirmEmailChangeView,
+    meta: { open: true },
+  },
+  { path: '/account', name: 'account', component: AccountView },
   { path: '/projects', name: 'projects', component: ProjectsView, meta: { tenant: true } },
   { path: '/members', name: 'members', component: MembersView, meta: { tenant: true } },
   { path: '/activity', name: 'activity', component: ActivityView, meta: { tenant: true } },

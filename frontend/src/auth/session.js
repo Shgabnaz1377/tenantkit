@@ -299,3 +299,26 @@ export async function resendVerification() {
   }
   return sent
 }
+
+// --- My account ------------------------------------------------------------------
+
+/** Change the password. Other devices are signed out; this one gets new tokens. */
+export async function changePassword(currentPassword, newPassword) {
+  applySession(
+    await api.post('/auth/password/', {
+      current_password: currentPassword,
+      new_password: newPassword,
+    }),
+  )
+}
+
+/** Ask to move the account to `email`; it changes once that address confirms. */
+export async function requestEmailChange(email, password) {
+  await api.post('/auth/email/', { email, password })
+}
+
+/** Confirm the new address from its link; refreshes the session if signed in here. */
+export async function confirmEmailChange(token) {
+  await api.post('/auth/email/confirm/', { token }, { auth: false, tenant: false })
+  if (state.refresh) await refreshAccess()
+}

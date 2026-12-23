@@ -367,6 +367,11 @@ later would need that account's address confirmed first, and is left as an exten
   password hash and last login, so it works once and expires after an hour
   (`PASSWORD_RESET_TIMEOUT`). Setting the new password signs the user out on every
   device, and also confirms the address, since the link was read there.
+- **Your account page** changes the password (asks for the current one, signs out every
+  other device and gives this one fresh tokens) and the email address. A new address
+  takes effect only when a link sent to it is opened, and the old address gets a note
+  about the change. Both ask for the current password, under the same failed-attempt
+  limit as sign-in, so a stolen access token can't take the account over.
 - **Invitations** to an account with a confirmed address send it a short notice with a
   link to the Tenants page. An invitation sent to an address before anyone confirmed it
   is handed to the account that confirms it later. An invitation by email is only
@@ -452,6 +457,9 @@ All endpoints are under `/api/`. "Tenant" means the one resolved from the subdom
 | `POST` | `/auth/verify-email/resend/` | user | Sends the link again (once a minute) → 202 |
 | `POST` | `/auth/password-reset/` | none | `{user}` (username or email) → always 202 |
 | `POST` | `/auth/password-reset/confirm/` | none | `{uid, token, password}` → 204; signs out everywhere |
+| `POST` | `/auth/password/` | user | `{current_password, new_password}` → new session; other devices signed out |
+| `POST` | `/auth/email/` | user | `{email, password}` → 202; sends a confirmation link to the new address |
+| `POST` | `/auth/email/confirm/` | none | `{token}` from that link → 204; the address changes |
 | `GET` | `/tenants/` | user | Tenants the user belongs to (with role) |
 | `POST` | `/tenants/` | user | `{slug, name}` creates a tenant; the caller becomes owner; onboarding is queued |
 | `GET` | `/tenant/current/` | none | `{tenant, name}` for this host or `X-Tenant`; `null` on the main site |
@@ -545,7 +553,8 @@ frontend/
   src/api/       fetch client (bearer, X-Tenant, refresh-and-retry once)
   src/auth/      session store (tokens, tenant switching, theme loading)
   src/views/     Login, Sign-up, Projects (CRUD, search, paging), Members, Tenants,
-                 Branding (live theme editor), Activity (audit log)
+                 Branding (live theme editor), Activity (audit log), Account,
+                 password reset and email confirmation pages
   tests/         vitest
 ```
 
@@ -569,7 +578,8 @@ E2E_PYTHON=../backend/.venv/bin/python npm run test:e2e
 ```
 
 They check that a new person can sign up, confirm their address from the email and
-reset a forgotten password (the backend writes mail to files the test reads), that one
+reset a forgotten password, move the account to a new address and change the password
+(the backend writes mail to files the test reads), that one
 sign-in reaches two tenants and the app re-themes on a switch, that
 a project made in one tenant never shows in the other, that a token for one tenant is
 refused for another, and that an invited person can accept and join, with the join

@@ -1,7 +1,10 @@
 from django.conf import settings
+from django.contrib.auth import password_validation
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import transaction
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import status
-from rest_framework.exceptions import AuthenticationFailed, NotFound, Throttled
+from rest_framework.exceptions import AuthenticationFailed, NotFound, Throttled, ValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -11,6 +14,8 @@ from tenancy.serializers import MembershipTenantSerializer
 
 from . import emails
 from .serializers import (
+    ChangeEmailSerializer,
+    ChangePasswordSerializer,
     LoginResponseSerializer,
     LoginSerializer,
     LogoutSerializer,
@@ -23,7 +28,9 @@ from .serializers import (
     SignupSerializer,
     TenantRefreshSerializer,
     VerifyEmailSerializer,
+    new_session,
 )
+from .sessions import end_all_sessions
 from .throttles import AuthIPThrottle, AuthRefreshThrottle, FailedLoginLimit
 from .tokens import active_memberships
 
@@ -198,6 +205,92 @@ class ResendVerificationView(APIView):
         except emails.Cooldown as exc:
             raise Throttled(wait=emails.MAIL_COOLDOWN) from exc
         return Response({"sent": True, "email_verified": False})
+
+
+class AccountView(APIView):
+    """Base for "my account" endpoints: any signed-in user, with or without a tenant."""
+
+    permission_classes = [IsAuthenticated]
+    allow_without_tenant = True
+
+    def check_password(self, user, password: str, field: str) -> None:
+        """Confirm it is really the account holder, under the failed-sign-in limit:
+        a stolen access token must not become a way to guess the password."""
+        limit = FailedLoginLimit(user.get_username())
+        if not limit.reserve():
+            raise Throttled(wait=limit.wait())
+        if not user.check_password(password):
+            raise ValidationError({field: ["That is not your current password."]})
+        limit.release()
+
+
+class ChangePasswordView(AccountView):
+    """Change the password. Every other device is signed out; this one gets new tokens."""
+
+    @extend_schema(
+        tags=["account"],
+        request=ChangePasswordSerializer,
+        responses={
+            200: LoginResponseSerializer,
+            400: OpenApiResponse(description="Wrong current password, or a weak new one."),
+            429: OpenApiResponse(description="Too many wrong passwords; see Retry-After."),
+        },
+    )
+    def post(self, request):
+        serializer = ChangePasswordSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user = request.user
+        self.check_password(user, serializer.validated_data["current_password"], "current_password")
+        new_password = serializer.validated_data["new_password"]
+        try:
+            password_validation.validate_password(new_password, user)
+        except DjangoValidationError as exc:
+            raise ValidationError({"new_password": list(exc.messages)}) from exc
+        with transaction.atomic():
+            user.set_password(new_password)
+            user.save(update_fields=["password"])
+            end_all_sessions(user.pk)
+        return Response(new_session(user, getattr(request, "membership", None)))
+
+
+class ChangeEmailView(AccountView):
+    """Ask to change the email address. It changes when the new address confirms."""
+
+    @extend_schema(
+        tags=["account"],
+        request=ChangeEmailSerializer,
+        responses={
+            202: None,
+            400: OpenApiResponse(description="Wrong password, or the same address."),
+            429: OpenApiResponse(description="Asked less than a minute ago."),
+        },
+    )
+    def post(self, request):
+        serializer = ChangeEmailSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        self.check_password(request.user, serializer.validated_data["password"], "password")
+        try:
+            emails.request_email_change(request.user, serializer.validated_data["email"])
+        except emails.Cooldown as exc:
+            raise Throttled(wait=emails.MAIL_COOLDOWN) from exc
+        return Response(status=status.HTTP_202_ACCEPTED)
+
+
+class ConfirmEmailChangeView(PublicAuthView):
+    """Switch to the new address, from the link sent to it."""
+
+    throttle_classes = [AuthIPThrottle]
+
+    @extend_schema(
+        tags=["account"],
+        request=VerifyEmailSerializer,
+        responses={204: None, 400: OpenApiResponse(description="Bad or expired link.")},
+    )
+    def post(self, request):
+        serializer = VerifyEmailSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        emails.confirm_email_change(serializer.validated_data["token"])
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class MeView(APIView):

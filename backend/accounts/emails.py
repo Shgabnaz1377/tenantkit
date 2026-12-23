@@ -191,3 +191,45 @@ def reset_password(uid: str, token: str, password: str):
             mark_verified(user)  # The link was read at this address.
         end_all_sessions(user.pk)
     return user
+
+
+# --- Changing the address ---------------------------------------------------------
+
+CHANGE_SALT = "tenantkit.accounts.change-email"
+CHANGE_MAX_AGE = 24 * 3600
+
+
+def request_email_change(user, new_email: str) -> None:
+    """Send a confirmation link to ``new_email``; the address changes only when it is used.
+
+    The current address (if any) gets a notice, so a stolen session can't
+    quietly move the account to an attacker's address.
+    """
+    new_email = new_email.strip().lower()
+    if new_email == (user.email or "").lower():
+        raise ValidationError({"email": ["That is already your address."]})
+    if not first_in_cooldown("change", user.pk):
+        raise Cooldown
+    from .tasks import send_email_change_emails
+
+    token = signing.dumps(
+        {"u": user.pk, "from": (user.email or "").lower(), "to": new_email}, salt=CHANGE_SALT
+    )
+    queue(send_email_change_emails, user.pk, new_email, token)
+
+
+def confirm_email_change(token: str):
+    """Switch the account to the confirmed new address; returns the user."""
+    try:
+        data = signing.loads(token, salt=CHANGE_SALT, max_age=CHANGE_MAX_AGE)
+    except signing.BadSignature as exc:
+        raise ValidationError({"token": [BAD_LINK]}) from exc
+    user = get_user_model().objects.filter(pk=data.get("u"), is_active=True).first()
+    # Refuse if the address changed again since the link was sent.
+    if user is None or (user.email or "").lower() != data.get("from"):
+        raise ValidationError({"token": [BAD_LINK]})
+    with transaction.atomic():
+        user.email = data["to"]
+        user.save(update_fields=["email"])
+        mark_verified(user)  # The link was opened from the new inbox.
+    return user

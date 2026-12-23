@@ -1,6 +1,12 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { api, canManageTenant, loadTheme, session, setTheme } from '../auth/session.js'
+import {
+  MIN_TEXT_CONTRAST,
+  contrastRatio,
+  contrastTextColor,
+  resolveTheme,
+} from '../theme/applyTheme.js'
 
 const COLOR_FIELDS = [
   ['primary_color', 'Primary'],
@@ -14,6 +20,20 @@ const saving = ref(false)
 const error = ref('')
 const saved = ref(false)
 const editable = computed(() => canManageTenant())
+
+// WCAG contrast of the pairs the tenant picks directly. (Muted text and links
+// are derived from these and adjusted automatically to stay readable.)
+const contrastChecks = computed(() => {
+  const t = resolveTheme(form)
+  return [
+    ['Text on the background', t.text_color, t.background_color],
+    ['Primary button label', contrastTextColor(t.primary_color), t.primary_color],
+    ['Secondary button label', contrastTextColor(t.secondary_color), t.secondary_color],
+  ].map(([label, fg, bg]) => {
+    const ratio = contrastRatio(fg, bg)
+    return { label, ratio: ratio.toFixed(1), ok: ratio >= MIN_TEXT_CONTRAST }
+  })
+})
 
 function resetForm() {
   Object.assign(form, session.theme)
@@ -93,6 +113,17 @@ onBeforeUnmount(() => {
         <span class="badge badge--active">badge</span>
         <span class="muted">Muted text</span>
       </div>
+      <ul class="contrast" aria-label="Contrast check (WCAG AA needs 4.5:1)">
+        <li
+          v-for="check in contrastChecks"
+          :key="check.label"
+          :class="check.ok ? 'contrast--ok' : 'contrast--low'"
+          data-testid="contrast-check"
+        >
+          {{ check.label }}: {{ check.ratio }}:1
+          {{ check.ok ? 'readable' : 'too low for small text (needs 4.5:1)' }}
+        </li>
+      </ul>
 
       <p v-if="error" class="alert" role="alert">{{ error }}</p>
       <p v-if="saved" class="notice">Saved. Everyone in this tenant now sees the new theme.</p>

@@ -4,12 +4,13 @@
   --tk-color-primary: #4f46e5;
   --tk-color-primary-contrast: #ffffff;
   --tk-color-primary-soft: #e4e3fb;
+  --tk-color-primary-text: #4f46e5;
   --tk-color-secondary: #0ea5e9;
   --tk-color-secondary-contrast: #000000;
   --tk-color-bg: #ffffff;
   --tk-color-surface: #f6f6f7;
   --tk-color-text: #111827;
-  --tk-color-muted: #707782;
+  --tk-color-muted: #626670;
   --tk-color-border: #dbdcdf;
   --tk-font-family: Inter, system-ui, sans-serif;
   --tk-radius: 10px;
@@ -50,7 +51,7 @@ code {
 }
 
 a {
-  color: var(--tk-color-primary);
+  color: var(--tk-color-primary-text);
 }
 
 .topbar {
@@ -87,7 +88,7 @@ a {
 }
 
 .nav a.router-link-active {
-  color: var(--tk-color-primary);
+  color: var(--tk-color-primary-text);
 }
 
 .topbar__right {
@@ -293,7 +294,28 @@ select:focus,
 }
 
 .badge--archived {
-  opacity: 0.6;
+  color: var(--tk-color-muted);
+  border-style: dashed;
+}
+
+.contrast {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.contrast--ok::before {
+  content: '✓ ';
+}
+
+.contrast--low {
+  color: #b91c1c;
+  font-weight: 600;
+}
+
+.contrast--low::before {
+  content: '! ';
 }
 
 .facts {

@@ -18,6 +18,7 @@ export const CSS_VARS = Object.freeze([
   '--tk-color-primary',
   '--tk-color-primary-contrast',
   '--tk-color-primary-soft',
+  '--tk-color-primary-text',
   '--tk-color-secondary',
   '--tk-color-secondary-contrast',
   '--tk-color-bg',
@@ -89,6 +90,25 @@ export function mixColors(a, b, weight) {
   })
 }
 
+/** WCAG 2.1 AA for normal-size text. */
+export const MIN_TEXT_CONTRAST = 4.5
+
+/**
+ * `color`, moved toward `toward` just far enough to reach `ratio` against
+ * every one of `backgrounds`. Tenants pick brand colours for their look, not
+ * their contrast; this keeps text drawn in them readable without changing
+ * colours that already pass.
+ */
+export function readableOn(color, backgrounds, toward, ratio = MIN_TEXT_CONTRAST) {
+  const passes = (c) => backgrounds.every((bg) => contrastRatio(c, bg) >= ratio)
+  for (let step = 0; step <= 20; step += 1) {
+    const candidate = mixColors(color, toward, step / 20)
+    if (passes(candidate)) return candidate
+  }
+  // Even `toward` itself fails (a low-contrast text colour): use black or white.
+  return contrastTextColor(backgrounds[0])
+}
+
 export function sanitizeFont(value) {
   return typeof value === 'string' && FONT_RE.test(value.trim())
     ? value.trim()
@@ -123,16 +143,26 @@ export function resolveTheme(theme = {}) {
 
 export function themeToCssVars(theme) {
   const t = resolveTheme(theme)
+  const surface = mixColors(t.background_color, t.text_color, 0.04)
+  const primarySoft = mixColors(t.primary_color, t.background_color, 0.85)
+  // Every background that muted or primary-coloured text is drawn on.
+  const backgrounds = [t.background_color, surface, primarySoft]
   return {
     '--tk-color-primary': t.primary_color,
     '--tk-color-primary-contrast': contrastTextColor(t.primary_color),
-    '--tk-color-primary-soft': mixColors(t.primary_color, t.background_color, 0.85),
+    '--tk-color-primary-soft': primarySoft,
+    // The brand colour as text (links, the current page in the menu).
+    '--tk-color-primary-text': readableOn(t.primary_color, backgrounds, t.text_color),
     '--tk-color-secondary': t.secondary_color,
     '--tk-color-secondary-contrast': contrastTextColor(t.secondary_color),
     '--tk-color-bg': t.background_color,
-    '--tk-color-surface': mixColors(t.background_color, t.text_color, 0.04),
+    '--tk-color-surface': surface,
     '--tk-color-text': t.text_color,
-    '--tk-color-muted': mixColors(t.text_color, t.background_color, 0.4),
+    '--tk-color-muted': readableOn(
+      mixColors(t.text_color, t.background_color, 0.4),
+      backgrounds,
+      t.text_color,
+    ),
     '--tk-color-border': mixColors(t.background_color, t.text_color, 0.15),
     '--tk-font-family': t.font_family,
   }

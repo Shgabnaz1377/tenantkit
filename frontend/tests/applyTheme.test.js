@@ -154,3 +154,29 @@ describe('applyTheme / resetTheme', () => {
     expect(root.dataset.tenantTheme).toBeUndefined()
   })
 })
+
+describe('readable derived colours', () => {
+  it('darkens a light brand colour used as link text until it passes AA', async () => {
+    const { themeToCssVars, contrastRatio } = await import('../src/theme/applyTheme.js')
+    const vars = themeToCssVars({
+      primary_color: '#34D399', // light green: 1.9:1 on white
+      background_color: '#FFFFFF',
+      text_color: '#111827',
+    })
+    expect(contrastRatio('#34D399', '#FFFFFF')).toBeLessThan(4.5)
+    for (const bg of ['--tk-color-bg', '--tk-color-surface', '--tk-color-primary-soft']) {
+      expect(contrastRatio(vars['--tk-color-primary-text'], vars[bg])).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(vars['--tk-color-muted'], vars[bg])).toBeGreaterThanOrEqual(4.5)
+    }
+  })
+
+  it('leaves a brand colour that already passes alone', async () => {
+    const { themeToCssVars } = await import('../src/theme/applyTheme.js')
+    expect(themeToCssVars({ primary_color: '#1D4ED8' })['--tk-color-primary-text']).toBe('#1D4ED8')
+  })
+
+  it('falls back to black or white when even the text colour is too faint', async () => {
+    const { readableOn } = await import('../src/theme/applyTheme.js')
+    expect(readableOn('#EEEEEE', ['#FFFFFF'], '#DDDDDD')).toBe('#000000')
+  })
+})

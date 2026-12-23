@@ -2,7 +2,10 @@ from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
-from tenancy.models import Membership, Tenant, TenantTheme
+from tenancy import members
+from tenancy.context import tenant_context
+from tenancy.models import Invitation, Membership, Tenant, TenantTheme
+from tenancy.signals import demo_seeding
 from tenancy.tasks import onboard_tenant
 
 DEMO_TENANTS = [
@@ -15,6 +18,17 @@ DEMO_TENANTS = [
             "background_color": "#FFF7ED",
             "text_color": "#1C1917",
             "font_family": "Georgia, 'Times New Roman', serif",
+        },
+    },
+    {
+        "slug": "initech",
+        "name": "Initech",
+        "theme": {
+            "primary_color": "#7C3AED",
+            "secondary_color": "#DB2777",
+            "background_color": "#FAF5FF",
+            "text_color": "#1E1B4B",
+            "font_family": "'Trebuchet MS', Helvetica, sans-serif",
         },
     },
     {
@@ -34,11 +48,15 @@ DEMO_TENANTS = [
 DEMO_USERS = {
     "alice": {"acme": Membership.Role.OWNER, "globex": Membership.Role.MEMBER},
     "bob": {"globex": Membership.Role.OWNER},
+    "carol": {"initech": Membership.Role.OWNER},
 }
 
 
 class Command(BaseCommand):
-    help = "Create demo tenants (acme, globex) and users (alice, bob). Safe to re-run."
+    help = (
+        "Create demo tenants (acme, globex, initech), users (alice, bob, carol), example "
+        "projects and a pending invitation. Safe to re-run."
+    )
 
     def add_arguments(self, parser):
         parser.add_argument("--password", default="tenantkit-demo")
@@ -69,10 +87,24 @@ class Command(BaseCommand):
         for tenant in tenants.values():
             # Run inline: the demo should work without a worker running.
             onboard_tenant.apply(args=[tenant.pk])
+        users = {u.username: u for u in user_model.objects.filter(username__in=DEMO_USERS)}
+        for tenant in tenants.values():
+            with tenant_context(tenant):
+                demo_seeding.send(sender=Tenant, tenant=tenant, users=users)
+
+        # A pending invitation, so the invitation flow can be tried at once:
+        # sign in as carol and accept it on the Tenants page.
+        alice_in_acme = Membership.objects.get(user=users["alice"], tenant=tenants["acme"])
+        with tenant_context(tenants["acme"]):
+            if not Invitation.objects.filter(identifier="carol").exists() and not (
+                Membership.objects.filter(user=users["carol"], tenant=tenants["acme"]).exists()
+            ):
+                members.invite(alice_in_acme, "carol", Membership.Role.ADMIN)
 
         self.stdout.write(
             self.style.SUCCESS(
-                f"Demo ready. Log in as alice or bob with password '{password}'. "
-                "alice belongs to acme and globex, bob only to globex."
+                f"Demo ready. Password for everyone: '{password}'. alice: owner of acme, "
+                "member of globex. bob: owner of globex. carol: owner of initech, with a "
+                "pending invitation to acme."
             )
         )

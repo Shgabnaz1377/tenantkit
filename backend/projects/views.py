@@ -1,7 +1,9 @@
+from django.db import transaction
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
 from rest_framework import filters, viewsets
 from rest_framework.permissions import BasePermission
 
+from audit.log import Action, record
 from tenancy.mixins import TenantScopedViewMixin
 
 from .models import Project
@@ -47,6 +49,19 @@ class ProjectViewSet(TenantScopedViewMixin, viewsets.ModelViewSet):
             queryset = queryset.filter(status=status)
         return queryset
 
+    @transaction.atomic
     def perform_create(self, serializer):
         # The tenant comes from the active context, never from the request body.
-        serializer.save(owner=self.request.user)
+        project = serializer.save(owner=self.request.user)
+        record(project.tenant, Action.PROJECT_CREATED, actor=self.request.user, target=project)
+
+    @transaction.atomic
+    def perform_destroy(self, instance):
+        record(
+            instance.tenant,
+            Action.PROJECT_DELETED,
+            actor=self.request.user,
+            target=instance,
+            data={"name": instance.name, "status": instance.status},
+        )
+        instance.delete()

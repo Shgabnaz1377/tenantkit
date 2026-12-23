@@ -2,7 +2,14 @@
 import { ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import TenantSwitcher from './components/TenantSwitcher.vue'
-import { hasTenant, isAuthenticated, logout, session, switchTenant } from './auth/session.js'
+import {
+  canManageTenant,
+  hasTenant,
+  isAuthenticated,
+  logout,
+  session,
+  switchTenant,
+} from './auth/session.js'
 
 const router = useRouter()
 const route = useRoute()
@@ -48,6 +55,7 @@ async function onLogout() {
       </template>
       <RouterLink :to="{ name: 'tenants' }">Tenants</RouterLink>
       <RouterLink v-if="hasTenant()" :to="{ name: 'branding' }">Branding</RouterLink>
+      <RouterLink v-if="canManageTenant()" :to="{ name: 'activity' }">Activity</RouterLink>
     </nav>
     <div v-if="isAuthenticated()" class="topbar__right">
       <TenantSwitcher

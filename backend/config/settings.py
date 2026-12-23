@@ -53,9 +53,11 @@ INSTALLED_APPS = [
     "tenancy",
     "accounts",
     "projects",
+    "audit",
 ]
 
 MIDDLEWARE = [
+    "config.observability.RequestIdMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
@@ -212,6 +214,8 @@ INVITATION_EXPIRY_DAYS = env_int("INVITATION_EXPIRY_DAYS", 14)
 # Self-service sign-up (POST /api/auth/signup/). Turn off for invite-only products.
 SIGNUP_ENABLED = env_bool("SIGNUP_ENABLED", default=True)
 
+AUDIT_RETENTION_DAYS = env_int("AUDIT_RETENTION_DAYS", 365)
+
 PROJECT_ARCHIVE_AFTER_DAYS = env_int("PROJECT_ARCHIVE_AFTER_DAYS", 30)
 
 # --- Celery ----------------------------------------------------------------
@@ -229,6 +233,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "projects.tasks.archive_stale_projects",
         "schedule": crontab(hour=3, minute=0),
     },
+    "prune-audit-log": {
+        "task": "audit.tasks.prune_audit_log",
+        "schedule": crontab(hour=4, minute=0),
+    },
     "flush-expired-tokens": {
         "task": "accounts.tasks.flush_expired_tokens",
         "schedule": crontab(hour=3, minute=30),
@@ -238,6 +246,19 @@ CELERY_BEAT_SCHEDULE = {
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
-    "handlers": {"console": {"class": "logging.StreamHandler"}},
+    "filters": {"request_context": {"()": "config.observability.RequestContextFilter"}},
+    "formatters": {
+        "default": {
+            "format": "%(asctime)s %(levelname)s %(name)s [req=%(request_id)s tenant=%(tenant)s] "
+            "%(message)s",
+        },
+    },
+    "handlers": {
+        "console": {
+            "class": "logging.StreamHandler",
+            "filters": ["request_context"],
+            "formatter": "default",
+        }
+    },
     "root": {"handlers": ["console"], "level": os.environ.get("LOG_LEVEL", "INFO")},
 }

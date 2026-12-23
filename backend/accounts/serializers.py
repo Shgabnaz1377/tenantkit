@@ -56,6 +56,7 @@ def _membership_or_403(user, slug):
 
 def _session_payload(user, membership) -> dict:
     return {
+        "user": {"id": user.pk, "username": user.username},
         "tenant": MembershipTenantSerializer(membership).data if membership else None,
         "tenants": MembershipTenantSerializer(active_memberships(user), many=True).data,
     }
@@ -211,8 +212,14 @@ class MeSerializer(serializers.Serializer):
 # --- Response shapes (used for the OpenAPI schema) ---------------------------
 
 
+class SessionUserSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    username = serializers.CharField()
+
+
 class SessionResponseSerializer(serializers.Serializer):
     access = serializers.CharField(help_text="Access token for `tenant` (short-lived).")
+    user = SessionUserSerializer()
     tenant = MembershipTenantSerializer(
         allow_null=True,
         help_text="The tenant this access token is for; null if the user is in none yet.",

@@ -21,6 +21,8 @@ from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 
+from audit.log import Action, record
+
 from .models import Invitation, Membership, Tenant
 
 Role = Membership.Role
@@ -90,15 +92,28 @@ def invite(actor: Membership, identifier: str, role: str) -> Invitation:
         raise PermissionDenied("Only owners can replace an owner invitation.")
     if previous is not None:
         previous.delete()
-    return Invitation.objects.create(
+    invitation = Invitation.objects.create(
         identifier=identifier, invitee=invitee, role=role, invited_by=actor.user
     )
+    record(
+        actor.tenant,
+        Action.MEMBER_INVITED,
+        actor=actor.user,
+        data={"identifier": identifier, "role": role},
+    )
+    return invitation
 
 
 def revoke(actor: Membership, invitation: Invitation) -> None:
     _require_manager(actor)
     if invitation.role == Role.OWNER and not _is_owner(actor):
         raise PermissionDenied("Only owners can withdraw an owner invitation.")
+    record(
+        actor.tenant,
+        Action.INVITATION_REVOKED,
+        actor=actor.user,
+        data={"identifier": invitation.identifier, "role": invitation.role},
+    )
     invitation.delete()
 
 
@@ -148,6 +163,13 @@ def accept(user, invitation_id: int) -> Membership:
     membership, _ = Membership.objects.get_or_create(
         user=user, tenant=invitation.tenant, defaults={"role": invitation.role}
     )
+    record(
+        invitation.tenant,
+        Action.MEMBER_JOINED,
+        actor=user,
+        target=user,
+        data={"role": membership.role},
+    )
     invitation.delete()
     return membership
 
@@ -168,8 +190,16 @@ def change_role(actor: Membership, target: Membership, role: str) -> Membership:
         raise PermissionDenied("Only owners can grant or take away the owner role.")
     if _is_owner(target):
         _ensure_another_owner(actor.tenant, target)
+    previous = target.role
     target.role = role
     target.save(update_fields=["role"])
+    record(
+        actor.tenant,
+        Action.MEMBER_ROLE_CHANGED,
+        actor=actor.user,
+        target=target.user,
+        data={"from": previous, "to": role},
+    )
     return target
 
 
@@ -182,4 +212,6 @@ def remove_member(actor: Membership, target: Membership) -> None:
             raise PermissionDenied("Only owners can remove an owner.")
     if _is_owner(target):
         _ensure_another_owner(actor.tenant, target)
+    action = Action.MEMBER_LEFT if leaving_self else Action.MEMBER_REMOVED
+    record(actor.tenant, action, actor=actor.user, target=target.user, data={"role": target.role})
     target.delete()

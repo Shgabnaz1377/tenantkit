@@ -103,3 +103,8 @@ class MyInvitationSerializer(serializers.ModelSerializer):
 
 class MemberRoleSerializer(serializers.Serializer):
     role = serializers.ChoiceField(choices=Membership.Role.choices)
+
+
+class CurrentTenantSerializer(serializers.Serializer):
+    tenant = serializers.CharField(allow_null=True, help_text="Slug, or null on the main site.")
+    name = serializers.CharField(allow_null=True)

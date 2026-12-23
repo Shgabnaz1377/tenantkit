@@ -1,0 +1,42 @@
+from django.conf import settings
+from django.db import models
+
+from tenancy.models import TenantScopedModel
+
+
+class AuditEvent(TenantScopedModel):
+    """Who did what in a tenant, and when. Append-only from the app's point of view."""
+
+    class Action(models.TextChoices):
+        MEMBER_INVITED = "member.invited", "Member invited"
+        INVITATION_REVOKED = "invitation.revoked", "Invitation withdrawn"
+        MEMBER_JOINED = "member.joined", "Member joined"
+        MEMBER_ROLE_CHANGED = "member.role_changed", "Member role changed"
+        MEMBER_REMOVED = "member.removed", "Member removed"
+        MEMBER_LEFT = "member.left", "Member left"
+        THEME_UPDATED = "theme.updated", "Theme updated"
+        PROJECT_CREATED = "project.created", "Project created"
+        PROJECT_DELETED = "project.deleted", "Project deleted"
+
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    # Kept as text so the log still reads correctly after the user is deleted.
+    actor_username = models.CharField(max_length=150, blank=True)
+    action = models.CharField(max_length=40, choices=Action.choices)
+    target_type = models.CharField(max_length=40, blank=True)
+    target_id = models.CharField(max_length=64, blank=True)
+    target_repr = models.CharField(max_length=200, blank=True)
+    data = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta(TenantScopedModel.Meta):
+        ordering = ["-created_at", "-id"]
+        indexes = [models.Index(fields=["tenant", "-created_at"], name="audit_tenant_recent_idx")]
+
+    def __str__(self) -> str:
+        return f"{self.actor_username or 'system'} {self.action} {self.target_repr}".strip()

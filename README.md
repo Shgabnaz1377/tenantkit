@@ -23,9 +23,23 @@ It covers the parts every B2B SaaS app has to get right from the start:
 - **Production-minded auth**: server-side logout (refresh-token revocation, "sign out
   everywhere"), rate limits per IP and per username on sign-in, and hardened security
   settings driven by environment variables.
+- **Audit log per tenant** ("alice changed dave from member to admin") with an
+  Activity page, plus request ids and tenant-aware log lines.
 - **OpenAPI 3 schema and Swagger UI** at `/api/docs/`, checked in CI.
 - **Background work** with Celery and Redis: tenant onboarding and a periodic cleanup
   job.
+
+One sign-in, two tenants, two looks: the same Projects page for Acme and for Globex,
+themed at runtime from each tenant's settings.
+
+<p>
+  <img src="docs/screenshots/projects-acme.png" alt="Projects page in Acme's theme: crimson buttons on a cream background, serif font" width="49%">
+  <img src="docs/screenshots/projects-globex.png" alt="Projects page in Globex's theme: green buttons on a pale mint background, sans-serif font" width="49%">
+</p>
+<p>
+  <img src="docs/screenshots/members.png" alt="Members page: current members, an invite form and a pending invitation" width="49%">
+  <img src="docs/screenshots/branding.png" alt="Branding page: colour pickers, logo URL, font and a live preview" width="49%">
+</p>
 
 ## Contents
 
@@ -93,6 +107,9 @@ docker compose exec backend python manage.py seed_demo   # or: make seed
 
 Open <http://localhost:8080> and sign in as `alice` / `tenantkit-demo`. Alice belongs to
 two tenants (owner of **acme**, member of **globex**). `bob` belongs only to **globex**.
+`carol` owns **initech** and has a pending invitation to **acme**: sign in as her and
+accept it on the Tenants page. Each tenant has example projects in every status, and
+acme's Activity page already has history.
 Use the tenant switcher in the top bar: the projects list and the whole colour scheme
 change, and you are never asked for the password again.
 
@@ -330,6 +347,33 @@ page and accepts or declines it. Invitations expire after `INVITATION_EXPIRY_DAY
 Sending invitation emails is left out on purpose: it needs an email provider and email
 verification. The place to add it is `members.invite`.
 
+### Audit log
+
+`audit.AuditEvent` records who did what in a tenant: invitations sent, withdrawn and
+accepted, role changes, removals and departures, theme changes, and projects created or
+deleted. Owners and admins read it at `GET /api/audit/` (and on the Activity page).
+
+- Events are written by `audit.log.record()` inside the same transaction as the change,
+  so a change that fails or is refused leaves no event, and an event never describes a
+  change that didn't happen.
+- It is a tenant-scoped model like any other, so the fail-closed manager and
+  row-level security keep one tenant's history away from another.
+- The actor's username is stored as text next to the foreign key, so the log still
+  reads correctly after an account is deleted.
+- Declining an invitation is deliberately not recorded: the tenant would learn that the
+  address belongs to a real account (see Invitations above).
+- Nothing in the app edits or deletes events. `prune_audit_log` (daily, Celery beat)
+  removes those older than `AUDIT_RETENTION_DAYS` (default 365). The Django admin shows
+  them read-only; a superuser deleting a tenant deletes its history with it.
+
+### Request ids and logs
+
+`config.observability.RequestIdMiddleware` gives each request an id and returns it in
+`X-Request-ID`. An incoming `X-Request-ID` from a load balancer is kept if it looks safe
+(8 to 64 characters of letters, digits, `.`, `_` or `-`), otherwise a fresh one is
+made. A logging filter adds `request_id` and `tenant` to every log line, so a single
+search finds everything one request did, and in which tenant.
+
 ### Theming via CSS variables
 
 The theme endpoint is public, because the login page must be branded before anyone signs
@@ -368,6 +412,7 @@ All endpoints are under `/api/`. "Tenant" means the one resolved from the subdom
 | `GET` | `/auth/me/` | member | Current user, current membership, all memberships |
 | `GET` | `/tenants/` | user | Tenants the user belongs to (with role) |
 | `POST` | `/tenants/` | user | `{slug, name}` creates a tenant; the caller becomes owner; onboarding is queued |
+| `GET` | `/tenant/current/` | none | `{tenant, name}` for this host or `X-Tenant`; `null` on the main site |
 | `GET` | `/tenant/theme/` | none | The tenant's theme |
 | `PATCH`/`PUT` | `/tenant/theme/` | owner/admin | Update colours, `logo_url`, `font_family` |
 | `GET` | `/members/` | member | Members of the tenant, with roles |
@@ -378,6 +423,7 @@ All endpoints are under `/api/`. "Tenant" means the one resolved from the subdom
 | `POST` | `/me/invitations/{id}/accept/` · `decline/` | user | Join the tenant, or say no |
 | `PATCH` | `/members/{id}/` | owner/admin | `{role}` changes a role |
 | `DELETE` | `/members/{id}/` | owner/admin, or self | Removes a member, or leaves the tenant |
+| `GET` | `/audit/?action=&page=` | owner/admin | The tenant's audit log, newest first |
 | `GET` | `/projects/?status=&search=&ordering=&page=` | member | Paginated list of the tenant's projects |
 | `POST` | `/projects/` | member | Create (`name` is unique per tenant, case-insensitive) |
 | `GET`/`PATCH`/`PUT` | `/projects/{id}/` | member | Read or update; another tenant's id returns 404 |
@@ -433,11 +479,13 @@ self-service sign-up for invite-only products.
 
 ```
 backend/
-  config/        settings (env-driven), test settings, urls, Celery app
+  config/        settings (env-driven), test settings, urls, Celery app,
+                 request ids and log context (observability.py)
   tenancy/       Tenant, Membership, TenantTheme, scoped manager, context,
                  resolution middleware, permissions, members rules, onboarding task,
                  seed_demo, row-level security (rls.py, db/postgresql/, checks.py)
   accounts/      JWT issuing (tenant claim), tenant-aware authentication, login/refresh/me
+  audit/         audit log: model, record(), admin-only API, retention task
   projects/      example tenant-scoped resource: model, API, periodic task
   tests/         pytest suite
 frontend/
@@ -445,7 +493,7 @@ frontend/
   src/api/       fetch client (bearer, X-Tenant, refresh-and-retry once)
   src/auth/      session store (tokens, tenant switching, theme loading)
   src/views/     Login, Sign-up, Projects (CRUD, search, paging), Members, Tenants,
-                 Branding (live theme editor)
+                 Branding (live theme editor), Activity (audit log)
   tests/         vitest
 ```
 
@@ -484,6 +532,10 @@ The backend suite covers:
   switches, survives savepoint rollbacks and reaches server-side cursors, connection
   errors are wrapped, and the system checks report a superuser connection or a table
   without a policy.
+- **Audit log**: each action is recorded once, refused changes leave nothing, only
+  changed theme fields are logged, admins-only reads, retention.
+- **Query counts**: every list endpoint runs the same number of queries for 2 rows as for
+  30, which catches N+1 regressions without hard-coding totals.
 - **Tasks**: onboarding enqueued on commit, idempotency, seeding only the target
   tenant, the periodic archive job, the beat schedule, and `seed_demo`.
 

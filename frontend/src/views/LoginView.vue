@@ -59,8 +59,8 @@ async function submit() {
       New here? <RouterLink :to="{ name: 'signup' }">Create an account and a tenant</RouterLink>
     </p>
     <p class="muted small">
-      Demo (after <code>make seed</code>): <code>alice</code> or <code>bob</code>, password
-      <code>tenantkit-demo</code>.
+      Demo (after <code>make seed</code>): <code>alice</code>, <code>bob</code> or
+      <code>carol</code>, password <code>tenantkit-demo</code>.
     </p>
   </section>
 </template>

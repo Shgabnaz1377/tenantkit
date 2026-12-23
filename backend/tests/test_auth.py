@@ -158,3 +158,11 @@ class TestAccessTokenChecks:
         header, payload, signature = access.split(".")
         forged = f"{header}.{payload[:-2]}xx.{signature}"
         assert bearer(forged).get("/api/auth/me/").status_code == 401
+
+
+@pytest.mark.django_db
+def test_session_payload_names_the_user(alice, login, api):
+    data = login("alice")
+    assert data["user"] == {"id": alice.pk, "username": "alice"}
+    refreshed = api.post("/api/auth/refresh/", {"refresh": data["refresh"]}, format="json")
+    assert refreshed.json()["user"]["username"] == "alice"

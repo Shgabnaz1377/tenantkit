@@ -61,3 +61,25 @@ class TestMiddleware:
 
     def test_no_tenant_is_allowed_through(self, api, db):
         assert api.get("/api/health/").json() == {"status": "ok"}
+
+
+@pytest.mark.django_db
+class TestCurrentTenantEndpoint:
+    URL = "/api/tenant/current/"
+
+    def test_main_site_has_no_tenant(self, api):
+        assert api.get(self.URL).json() == {"tenant": None, "name": None}
+
+    def test_subdomain_names_the_tenant(self, api, acme):
+        response = api.get(self.URL, HTTP_HOST="acme.localhost")
+        assert response.json() == {"tenant": "acme", "name": "Acme"}
+
+    def test_header_names_the_tenant(self, api, acme):
+        assert api.get(self.URL, HTTP_X_TENANT="acme").json()["tenant"] == "acme"
+
+    def test_unknown_subdomain_is_404(self, api, db):
+        assert api.get(self.URL, HTTP_HOST="nope.localhost").status_code == 404
+
+    def test_a_stale_token_does_not_break_it(self, api, acme):
+        api.credentials(HTTP_AUTHORIZATION="Bearer not-a-token")
+        assert api.get(self.URL, HTTP_HOST="acme.localhost").status_code == 200

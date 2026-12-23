@@ -19,6 +19,14 @@ const canManage = computed(() => ['owner', 'admin'].includes(me.value?.role))
 // Admins can hand out member/admin; only owners can create owners.
 const grantableRoles = computed(() => (isOwner.value ? ROLES : ROLES.filter((r) => r !== 'owner')))
 
+// The API refuses to leave a tenant without an owner; say so before the click.
+const ownerCount = computed(() => members.value.filter((m) => m.role === 'owner').length)
+const LAST_OWNER_HINT = 'A tenant needs an owner. Make someone else owner first.'
+
+function isLastOwner(member) {
+  return member.role === 'owner' && ownerCount.value === 1
+}
+
 function canEdit(member) {
   if (!canManage.value) return false
   return isOwner.value || member.role !== 'owner'
@@ -117,6 +125,8 @@ watch(() => session.tenant, load)
             v-if="canEdit(member)"
             :value="member.role"
             :aria-label="`Role of ${member.username}`"
+            :disabled="isLastOwner(member)"
+            :title="isLastOwner(member) ? LAST_OWNER_HINT : undefined"
             @change="setRole(member, $event.target.value)"
           >
             <option v-for="role in grantableRoles" :key="role" :value="role">{{ role }}</option>
@@ -126,6 +136,8 @@ watch(() => session.tenant, load)
             v-if="member.is_you || canEdit(member)"
             class="button button--danger"
             type="button"
+            :disabled="isLastOwner(member)"
+            :title="isLastOwner(member) ? LAST_OWNER_HINT : undefined"
             @click="remove(member)"
           >
             {{ member.is_you ? 'Leave' : 'Remove' }}
@@ -140,7 +152,14 @@ watch(() => session.tenant, load)
         They join after accepting. They keep their one sign-in for every tenant.
       </p>
       <form class="form form--row" @submit.prevent="sendInvite">
-        <input v-model="invite.user" name="user" placeholder="Username or email" required />
+        <input
+          v-model="invite.user"
+          name="user"
+          placeholder="Username or email"
+          aria-label="Username or email to invite"
+          autocomplete="off"
+          required
+        />
         <select v-model="invite.role" name="role" aria-label="Role">
           <option v-for="role in grantableRoles" :key="role" :value="role">{{ role }}</option>
         </select>

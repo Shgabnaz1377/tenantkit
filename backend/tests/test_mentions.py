@@ -133,6 +133,40 @@ class TestMentionMail:
         assert send_mention_emails(comment["id"], [dave.pk]) == 0
 
 
+@pytest.mark.django_db
+class TestAtSendTime:
+    def test_someone_edited_out_since_gets_nothing(self, owner, dave, acme, project, mailoutbox):
+        from projects.models import Comment
+        from projects.tasks import send_mention_emails
+
+        comment = say(owner, project, "@dave look", lambda: _nothing())  # Not sent yet.
+        Comment.all_tenants.filter(pk=comment["id"]).update(body="never mind")
+        assert send_mention_emails(comment["id"], [dave.pk]) == 0
+        assert mailoutbox == []
+
+    def test_one_failure_spares_the_others_and_gives_back_the_cooldown(
+        self, owner, dave, acme, project, mailoutbox, monkeypatch
+    ):
+        from accounts import emails
+        from projects.tasks import send_mention_emails
+
+        erin = _user("erin", a=(acme, Membership.Role.MEMBER))
+        mark_verified(erin)
+        comment = say(owner, project, "@dave @erin", lambda: _nothing())
+        real = emails.send_template_mail
+
+        def flaky(to, template, context):
+            if to == "dave@example.com":
+                raise OSError("mail server said no")
+            return real(to, template, context)
+
+        monkeypatch.setattr(emails, "send_template_mail", flaky)
+        assert send_mention_emails(comment["id"], [dave.pk, erin.pk]) == 1
+        assert [m.to for m in mailoutbox] == [["erin@example.com"]]
+        monkeypatch.setattr(emails, "send_template_mail", real)
+        assert send_mention_emails(comment["id"], [dave.pk]) == 1  # Not held back.
+
+
 def _nothing():
     from contextlib import nullcontext
 

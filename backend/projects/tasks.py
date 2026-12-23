@@ -94,15 +94,23 @@ def send_mention_emails(comment_id: int, user_ids: list[int]) -> int:
     comment = Comment.all_tenants.select_related("project", "tenant").filter(pk=comment_id).first()
     if comment is None or comment.project.deleted_at is not None:
         return 0
+    from django.core.cache import cache
+
+    from .mentions import names_in
+
     tenant = comment.tenant
     members = Membership.objects.filter(tenant=tenant, user_id__in=user_ids).values_list(
         "user_id", flat=True
     )
+    named = names_in(comment.body)  # An edit since may have taken someone out.
     sent = 0
     for user in get_user_model().objects.filter(pk__in=list(members), is_active=True):
+        if user.pk == comment.author_id or user.get_username().lower() not in named:
+            continue
         if not is_verified(user) or not wants_mail(user, "mentions"):
             continue
-        if not first_in_cooldown(f"mention_{comment.project_id}", user.pk, 600):
+        cooldown = f"mention_{comment.project_id}"
+        if not first_in_cooldown(cooldown, user.pk, 600):
             continue
         context = {
             "user": user,
@@ -112,6 +120,13 @@ def send_mention_emails(comment_id: int, user_ids: list[int]) -> int:
             "body": comment.body if len(comment.body) <= 500 else comment.body[:500] + "…",
             "link": app_link("/projects", tenant=tenant.slug, comments=comment.project_id),
         }
-        send_template_mail(user.email, "mention", context)
+        try:
+            send_template_mail(user.email, "mention", context)
+        except Exception:
+            # One bad address or a mail server hiccup mustn't cost the others theirs;
+            # and the cooldown is given back, so the next mention can reach this one.
+            logger.exception("Could not send a mention mail to user %s", user.pk)
+            cache.delete(f"mail_cooldown_{cooldown}_{user.pk}")
+            continue
         sent += 1
     return sent

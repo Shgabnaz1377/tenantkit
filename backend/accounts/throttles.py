@@ -19,8 +19,10 @@ see ``CACHE_URL``).
 """
 
 import contextlib
+import time
 
-from rest_framework.throttling import BaseThrottle, SimpleRateThrottle
+from django.core.exceptions import ImproperlyConfigured
+from rest_framework.throttling import SimpleRateThrottle
 
 
 class _PerIPThrottle(SimpleRateThrottle):
@@ -36,48 +38,54 @@ class AuthRefreshThrottle(_PerIPThrottle):
     scope = "auth_refresh"
 
 
-class LoginFailureThrottle(BaseThrottle):
+class FailedLoginLimit:
     """Per-username budget of failed sign-ins, in fixed windows.
 
-    ``allow_request`` reserves one attempt with an atomic ``incr``; the view
-    calls ``release()`` when the credentials were right. Rates come from the
-    same ``DEFAULT_THROTTLE_RATES`` setting as DRF's throttles.
+    Not a DRF throttle on purpose: DRF runs every throttle before the view, so
+    a slot reserved there would stay used when another throttle refuses the
+    request (429) or the method isn't allowed (405). ``LoginView.post`` calls
+    ``reserve()`` once it is really about to check a password, and
+    ``release()`` unless the password was wrong.
+
+    Fixed windows are cheap and atomic (one ``incr``), at the cost that up to
+    twice the rate can get through around a window boundary. At the default
+    10/min that is still far too slow to guess a password.
     """
 
     scope = "auth_user_failures"
 
-    def __init__(self):
+    def __init__(self, username):
         from django.core.cache import cache
 
         self.cache = cache
-        rate = SimpleRateThrottle.THROTTLE_RATES.get(self.scope)
+        try:
+            rate = SimpleRateThrottle.THROTTLE_RATES[self.scope]
+        except KeyError as exc:
+            # Failing open here would silently remove brute-force protection.
+            raise ImproperlyConfigured(f"No rate set for the '{self.scope}' throttle.") from exc
         self.num_requests, self.duration = SimpleRateThrottle.parse_rate(None, rate)
         self.key = None
         self.window_end = 0.0
+        if isinstance(username, str) and username.strip():
+            now = time.time()
+            window = int(now // self.duration) if self.duration else 0
+            self.window_end = (window + 1) * (self.duration or 0)
+            self.username_key = f"throttle_{self.scope}_{username.strip().lower()}_{window}"
+        else:
+            self.username_key = None  # Nothing to key on; the IP limit still applies.
 
-    def _key(self, request) -> str | None:
-        username = request.data.get("username") if hasattr(request.data, "get") else None
-        if not isinstance(username, str) or not username.strip():
-            return None  # Nothing to key on; the IP limit still applies.
-        import time
-
-        now = time.time()
-        window = int(now // self.duration)
-        self.window_end = (window + 1) * self.duration
-        return f"throttle_{self.scope}_{username.strip().lower()}_{window}"
-
-    def allow_request(self, request, view) -> bool:
-        if self.num_requests is None:
+    def reserve(self) -> bool:
+        """Count this attempt now; False if the budget for this window is spent."""
+        if self.num_requests is None or self.username_key is None:
             return True
-        self.key = self._key(request)
-        if self.key is None:
-            return True
-        self.cache.add(self.key, 0, self.duration)
+        key = self.username_key
+        self.cache.add(key, 0, self.duration)
         try:
-            attempts = self.cache.incr(self.key)
+            attempts = self.cache.incr(key)
         except ValueError:  # Expired between add() and incr(): start a new count.
-            self.cache.add(self.key, 1, self.duration)
+            self.cache.add(key, 1, self.duration)
             attempts = 1
+        self.key = key
         if attempts > self.num_requests:
             self.release()  # A refused attempt never ran, so it isn't a failure.
             return False
@@ -92,6 +100,4 @@ class LoginFailureThrottle(BaseThrottle):
         self.key = None
 
     def wait(self) -> float:
-        import time
-
         return max(1.0, self.window_end - time.time())

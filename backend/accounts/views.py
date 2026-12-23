@@ -1,7 +1,7 @@
 from django.conf import settings
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import status
-from rest_framework.exceptions import AuthenticationFailed, NotFound
+from rest_framework.exceptions import AuthenticationFailed, NotFound, Throttled
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -19,7 +19,7 @@ from .serializers import (
     SignupSerializer,
     TenantRefreshSerializer,
 )
-from .throttles import AuthIPThrottle, AuthRefreshThrottle, LoginFailureThrottle
+from .throttles import AuthIPThrottle, AuthRefreshThrottle, FailedLoginLimit
 from .tokens import active_memberships
 
 
@@ -37,14 +37,7 @@ class PublicAuthView(APIView):
 class LoginView(PublicAuthView):
     """Username/password -> SSO refresh token + access token for one tenant."""
 
-    throttle_classes = [AuthIPThrottle, LoginFailureThrottle]
-
-    def get_throttles(self):
-        # DRF builds new instances on every call; keep the ones that checked this
-        # request, so the failure is recorded on the same key.
-        if not hasattr(self, "_throttles"):
-            self._throttles = super().get_throttles()
-        return self._throttles
+    throttle_classes = [AuthIPThrottle]
 
     @extend_schema(
         tags=["auth"],
@@ -57,21 +50,20 @@ class LoginView(PublicAuthView):
         },
     )
     def post(self, request):
+        username = request.data.get("username") if hasattr(request.data, "get") else None
+        limit = FailedLoginLimit(username)
+        if not limit.reserve():
+            raise Throttled(wait=limit.wait())
         serializer = LoginSerializer(data=request.data, context={"request": request})
         try:
             serializer.is_valid(raise_exception=True)
         except AuthenticationFailed:
-            raise  # Wrong credentials: the attempt reserved by the throttle stays counted.
-        except Exception:
-            self._release_attempt()  # Anything else (403, 400) isn't a password guess.
+            raise  # Wrong credentials: the reserved attempt stays counted.
+        except BaseException:
+            limit.release()  # Anything else (403, 400, a crash) isn't a password guess.
             raise
-        self._release_attempt()
+        limit.release()
         return Response(serializer.validated_data)
-
-    def _release_attempt(self) -> None:
-        for throttle in self.get_throttles():
-            if isinstance(throttle, LoginFailureThrottle):
-                throttle.release()
 
 
 class SignupView(PublicAuthView):

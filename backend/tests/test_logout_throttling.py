@@ -135,22 +135,30 @@ class TestThrottling:
     def test_attempts_in_flight_are_counted_before_they_finish(self, alice):
         # Review finding: counting only after a failure let parallel guesses all
         # pass the check. Each attempt now reserves its slot up front.
-        from rest_framework.test import APIRequestFactory
+        from accounts.throttles import FailedLoginLimit
 
-        from accounts.throttles import LoginFailureThrottle
+        in_flight = [FailedLoginLimit("alice") for _ in range(4)]
+        assert [limit.reserve() for limit in in_flight] == [True, True, True, False]
 
-        factory = APIRequestFactory()
+    def test_requests_refused_before_the_password_check_cost_nothing(self, alice, api):
+        # Refused by the per-IP limit (429) or the wrong method (405): no password
+        # was checked, so alice's per-username budget must be untouched.
+        for _ in range(8):
+            _attempt(api, "alice", ip="10.0.8.1")  # 5 x 401, then 429s from the IP limit
+        api.put(LOGIN, {"username": "bob"}, format="json", REMOTE_ADDR="10.0.8.2")
+        for _ in range(5):
+            api.put(LOGIN, {"username": "bob"}, format="json", REMOTE_ADDR="10.0.8.3")
+        codes = [_attempt(api, "bob", ip=f"10.0.9.{i}").status_code for i in range(4)]
+        assert codes == [401, 401, 401, 429]
 
-        def request():
-            from rest_framework.parsers import JSONParser
-            from rest_framework.request import Request
+    def test_missing_rate_is_a_configuration_error(self, monkeypatch):
+        from django.core.exceptions import ImproperlyConfigured
 
-            raw = factory.post(LOGIN, {"username": "alice", "password": "x"}, format="json")
-            return Request(raw, parsers=[JSONParser()])
+        from accounts.throttles import FailedLoginLimit
 
-        in_flight = [LoginFailureThrottle() for _ in range(4)]
-        allowed = [t.allow_request(request(), None) for t in in_flight]
-        assert allowed == [True, True, True, False]
+        monkeypatch.setattr(SimpleRateThrottle, "THROTTLE_RATES", {"auth_ip": "5/min"})
+        with pytest.raises(ImproperlyConfigured):
+            FailedLoginLimit("alice")
 
     def test_successful_attempts_hand_their_slot_back(self, alice, api):
         for i in range(5):  # Right password; not a guess, so never counted.

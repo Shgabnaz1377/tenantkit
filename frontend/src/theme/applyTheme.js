@@ -180,6 +180,9 @@ export function themeToCssVars(theme, { dark = false } = {}) {
   const primarySoft = mixColors(t.primary_color, t.background_color, 0.85)
   // Every background that muted or primary-coloured text is drawn on.
   const backgrounds = [t.background_color, surface, primarySoft]
+  const dangerSoft = onDark
+    ? mixColors(t.background_color, '#DC2626', 0.25)
+    : mixColors(t.background_color, '#FEE2E2', 0.9)
   return {
     '--tk-color-primary': t.primary_color,
     '--tk-color-primary-contrast': contrastTextColor(t.primary_color),
@@ -199,10 +202,12 @@ export function themeToCssVars(theme, { dark = false } = {}) {
     '--tk-color-border': mixColors(t.background_color, t.text_color, 0.15),
     // Errors: a red that reads on this background, and a soft red box for alerts.
     '--tk-color-danger': readableOn(onDark ? '#F87171' : '#B91C1C', backgrounds, t.text_color),
-    '--tk-color-danger-soft': onDark
-      ? mixColors(t.background_color, '#DC2626', 0.25)
-      : mixColors(t.background_color, '#FEE2E2', 0.9),
-    '--tk-color-danger-text': onDark ? '#FECACA' : '#7F1D1D',
+    '--tk-color-danger-soft': dangerSoft,
+    '--tk-color-danger-text': readableOn(
+      onDark ? '#FECACA' : '#7F1D1D',
+      [dangerSoft],
+      onDark ? '#FFFFFF' : '#000000',
+    ),
     '--tk-font-family': t.font_family,
   }
 }

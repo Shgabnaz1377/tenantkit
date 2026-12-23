@@ -48,6 +48,9 @@ const state = reactive({
   // Tenant named by the page's own subdomain (acme.example.com), if any.
   hostTenant: null,
   appearance: loadAppearance(),
+  // The Branding editor shows the theme exactly as saved (light), whatever the
+  // appearance: it edits the colours that dark mode would replace.
+  editingTheme: false,
 })
 
 /** Whether the page is drawn dark now: the person's choice, or else the system's. */
@@ -58,7 +61,15 @@ export function isDarkNow() {
 
 /** Draw the current tenant theme in the current appearance. */
 function repaint() {
-  applyTheme(state.theme, document.documentElement, { dark: isDarkNow() })
+  applyTheme(state.theme, document.documentElement, {
+    dark: isDarkNow() && !state.editingTheme,
+  })
+}
+
+/** On while the Branding editor is open: draw the theme as saved, not darkened. */
+export function setEditingTheme(on) {
+  state.editingTheme = Boolean(on)
+  repaint()
 }
 
 /** 'system', 'light' or 'dark', remembered on this device. */
@@ -77,6 +88,10 @@ export function setAppearance(value) {
 darkQuery?.addEventListener?.('change', () => {
   if (state.appearance === 'system') repaint()
 })
+
+// Draw the chosen appearance at once, before any request: the tenant's colours
+// arrive with its theme, but a dark pick on a light system must not flash white.
+if (typeof document !== 'undefined') repaint()
 
 function persist() {
   try {

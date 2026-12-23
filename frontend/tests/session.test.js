@@ -402,4 +402,27 @@ describe('appearance', () => {
     expect(s.session.appearance).toBe('dark')
     expect(document.documentElement.style.colorScheme).toBe('dark')
   })
+
+  it('draws a saved pick on load, before any request', async () => {
+    stubSystem(false)
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    vi.resetModules()
+    localStorage.clear()
+    localStorage.setItem('tenantkit.appearance', 'dark')
+    document.documentElement.style.colorScheme = ''
+    await import('../src/auth/session.js')
+    expect(document.documentElement.style.colorScheme).toBe('dark')
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('draws the theme as saved while the Branding editor is open', async () => {
+    stubSystem(true)
+    const s = await freshSession({})
+    expect(document.documentElement.style.colorScheme).toBe('dark')
+    s.setEditingTheme(true)
+    expect(document.documentElement.style.colorScheme).toBe('light')
+    s.setEditingTheme(false)
+    expect(document.documentElement.style.colorScheme).toBe('dark')
+  })
 })

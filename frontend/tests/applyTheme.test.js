@@ -191,6 +191,8 @@ describe('dark mode', () => {
     { primary_color: '#1E3A8A', secondary_color: '#9333EA' }, // Dark brand.
     { primary_color: '#EF4444', background_color: '#FFF7ED', text_color: '#431407' },
     { primary_color: '#22D3EE', background_color: '#0B1020', text_color: '#E2E8F0' }, // Dark tenant.
+    { background_color: '#707070', text_color: '#FFFFFF' }, // Mid-grey: barely dark.
+    { background_color: '#9CA3AF', text_color: '#000000' }, // Mid-grey: barely light.
   ]
 
   it.each(THEMES.map((t) => [JSON.stringify(t), t]))(

@@ -720,8 +720,10 @@ out), and "same as this device" follows the system's setting live.
 - Error colours are theme variables too (`--tk-color-danger*`), so alerts stay
   readable in both modes. `color-scheme` is set on the page, so scrollbars, date
   pickers and checkboxes follow.
-- Before the theme script runs, `styles.css` follows `prefers-color-scheme`, so a
-  dark-mode visitor gets no white flash.
+- The chosen appearance is drawn as the script loads, before any request, and before
+  that `styles.css` follows `prefers-color-scheme`, so nobody gets a white flash.
+- The Branding editor shows the theme exactly as it will be saved, even in dark mode,
+  since it edits the background and text colours dark mode replaces (it says so).
 - Tests check WCAG AA contrast for several brand themes in both modes, and the
   accessibility suite runs every page again with the system in dark mode.
 

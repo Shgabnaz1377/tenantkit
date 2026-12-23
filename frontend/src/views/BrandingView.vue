@@ -1,6 +1,14 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { api, canManageTenant, loadTheme, session, setTheme } from '../auth/session.js'
+import {
+  api,
+  canManageTenant,
+  isDarkNow,
+  loadTheme,
+  session,
+  setEditingTheme,
+  setTheme,
+} from '../auth/session.js'
 import {
   MIN_TEXT_CONTRAST,
   contrastRatio,
@@ -74,10 +82,14 @@ async function discard() {
   resetForm()
 }
 
-onMounted(discard)
+onMounted(() => {
+  setEditingTheme(true)
+  return discard()
+})
 
 // Leaving the page without saving must not leave a half-edited preview behind.
 onBeforeUnmount(() => {
+  setEditingTheme(false)
   loadTheme()
 })
 </script>
@@ -85,6 +97,10 @@ onBeforeUnmount(() => {
 <template>
   <section class="card">
     <h1>Branding</h1>
+    <p v-if="isDarkNow()" class="muted small" data-testid="branding-light-note">
+      This page shows the theme as you save it. People who use dark mode see a dark version with the
+      same brand colours.
+    </p>
     <p v-if="!editable" class="notice">
       You can preview changes, but only tenant owners and admins can save them.
     </p>

@@ -137,7 +137,13 @@ class TestAccessTokenChecks:
         data = login("alice", "acme")
         me = bearer(data["access"]).get("/api/auth/me/").json()
         assert me["user"]["username"] == "alice"
-        assert me["tenant"] == {"slug": "acme", "name": "Acme", "role": "owner", "onboarded": False}
+        assert me["tenant"] == {
+            "slug": "acme",
+            "name": "Acme",
+            "role": "owner",
+            "onboarded": False,
+            "requires_two_factor": False,
+        }
         assert len(me["tenants"]) == 2
 
     def test_token_without_tenant_claim_is_rejected(self, alice):

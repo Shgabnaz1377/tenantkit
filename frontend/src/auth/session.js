@@ -110,7 +110,53 @@ export const api = createApiClient({
   getAccessToken: () => state.access,
   getTenant: () => state.tenant,
   onUnauthorized: () => refreshAccess(),
+  onError: (error) =>
+    isTwoFactorRefusal(error) && error.data.tenant === state.tenant
+      ? leaveBlockedTenant()
+      : undefined,
 })
+
+/** The tenant asks every member for two-factor sign-in, and this user hasn't turned it on. */
+function isTwoFactorRefusal(error) {
+  return error?.status === 403 && error.data?.code === 'two_factor_required'
+}
+
+/**
+ * The current tenant started asking for two-factor sign-in: carry on without a
+ * tenant (or in another one that doesn't ask) so the Account page still works.
+ */
+let leaving = null
+async function leaveBlockedTenant() {
+  // Several requests can be refused at once: leave once (and never wait on ourselves).
+  if (!state.tenant || leaving) return false
+  leaving = refreshWithoutTenant().finally(() => {
+    leaving = null
+  })
+  return leaving
+}
+
+/** New access token for whichever tenant the server picks (the first one open), or none. */
+async function refreshWithoutTenant() {
+  if (!state.refresh) return false
+  try {
+    const data = await api.post(
+      '/auth/refresh/',
+      { refresh: state.refresh },
+      { auth: false, tenant: false, retry: false },
+    )
+    applySession(data)
+    await loadTheme()
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Tenants this user can't open until they turn on two-factor sign-in. */
+export function tenantsNeedingTwoFactor() {
+  if (!state.user || state.user.two_factor) return []
+  return state.tenants.filter((t) => t.requires_two_factor)
+}
 
 function applySession(data) {
   if (data.access) state.access = data.access
@@ -253,6 +299,9 @@ export async function refreshAccess(tenant = state.tenant) {
   } catch (error) {
     // The refresh token itself is dead (expired or revoked): nothing to revoke.
     if (error.status === 401) clearSession()
+    // The tenant now asks for two-factor: onError already moved the session out of
+    // it, so the request can be retried with the new token.
+    if (isTwoFactorRefusal(error)) return state.tenant !== tenant && Boolean(state.access)
     return false
   }
 }
@@ -463,6 +512,10 @@ export function beginTwoFactor(password) {
 export async function confirmTwoFactor(code) {
   const { recovery_codes: codes, ...data } = await api.post('/auth/2fa/confirm/', { code })
   applySession(data)
+  if (!state.tenant && state.tenants.some((t) => t.requires_two_factor)) {
+    // A tenant was waiting for this: go in now (the server picks the first one open).
+    await refreshWithoutTenant()
+  }
   return codes
 }
 

@@ -55,6 +55,10 @@ export function describeEvent(event) {
       return `The webhook to ${event.data.url} turned off after ${event.data.failures} failed attempts`
     case 'tenant.plan_changed':
       return `${who} moved the tenant from the ${event.data.from} plan to ${event.data.to}`
+    case 'tenant.two_factor_required':
+      return `${who} made two-factor sign-in required for every member`
+    case 'tenant.two_factor_optional':
+      return `${who} made two-factor sign-in optional`
     case 'tenant.exported':
       return `${who} downloaded the tenant's data`
     case 'tenant.closed':

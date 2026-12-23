@@ -36,6 +36,7 @@ class TestOnboarding:
             "name": "Initech",
             "role": "owner",
             "onboarded": False,
+            "requires_two_factor": False,
         }
         assert len(callbacks) == 1
 

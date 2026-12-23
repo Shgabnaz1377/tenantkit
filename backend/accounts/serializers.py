@@ -16,7 +16,14 @@ from . import emails, two_factor
 from .emails import send_verification, verification_status
 from .models import SessionCutoff
 from .sessions import end_all_sessions, touch_session
-from .tokens import access_token_for, active_memberships, find_membership, issue_token_pair
+from .tokens import (
+    TwoFactorRequiredByTenant,
+    access_token_for,
+    active_memberships,
+    blocked_by_two_factor,
+    find_membership,
+    issue_token_pair,
+)
 
 
 def issued_before_cutoff(user, token) -> bool:
@@ -52,7 +59,19 @@ def _membership_or_403(user, slug):
     membership = find_membership(user, slug)
     if membership is None and slug:
         raise exceptions.PermissionDenied(f"You are not a member of tenant '{slug}'.")
+    if blocked_by_two_factor(user, membership):
+        raise TwoFactorRequiredByTenant(membership.tenant)
     return membership
+
+
+def _sign_in_membership(user, slug):
+    """Like ``_membership_or_403``, but a tenant that asks for two-factor the user lacks
+    gives a tenantless session instead of no session: they can still reach the Account
+    page and turn it on (the SPA sees why from ``requires_two_factor`` in ``tenants``)."""
+    try:
+        return _membership_or_403(user, slug)
+    except TwoFactorRequiredByTenant:
+        return None
 
 
 def _session_payload(user, membership) -> dict:
@@ -96,7 +115,7 @@ class LoginSerializer(serializers.Serializer):
         user = authenticate(request, username=attrs["username"], password=attrs["password"])
         if user is None or not user.is_active:
             raise exceptions.AuthenticationFailed("Invalid username or password.")
-        membership = _membership_or_403(user, _requested_slug(attrs, request))
+        membership = _sign_in_membership(user, _requested_slug(attrs, request))
         if two_factor.is_enabled(user):
             # The password was right; the session waits for a code.
             slug = membership.tenant.slug if membership else None
@@ -129,7 +148,7 @@ class SignInLinkLoginSerializer(serializers.Serializer):
             user, link_tenant = emails.read_sign_in_link(attrs["token"])
             if not attrs.get("tenant") and link_tenant:
                 attrs["tenant"] = link_tenant
-            membership = _membership_or_403(user, _requested_slug(attrs, request))
+            membership = _sign_in_membership(user, _requested_slug(attrs, request))
             if two_factor.is_enabled(user):
                 # The link proves the inbox, not the second factor: a code is still
                 # needed, and the link stays usable until that sign-in finishes. From
@@ -188,7 +207,14 @@ class TenantRefreshSerializer(serializers.Serializer):
                 "This session was signed out. Sign in again.", code="token_not_valid"
             )
 
-        membership = _membership_or_403(user, _requested_slug(attrs, request))
+        slug = _requested_slug(attrs, request)
+        # Naming a tenant that asks for two-factor is refused (switching in); a refresh
+        # that names none, on that tenant's subdomain say, carries on without a tenant,
+        # so the Account page keeps working.
+        if attrs.get("tenant"):
+            membership = _membership_or_403(user, slug)
+        else:
+            membership = _sign_in_membership(user, slug)
         touch_session(refresh[api_settings.JTI_CLAIM])
         return {
             "access": str(access_token_for(refresh, membership)),

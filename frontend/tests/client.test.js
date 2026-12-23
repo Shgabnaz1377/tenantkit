@@ -119,4 +119,14 @@ describe('fieldErrors', () => {
     expect(fieldErrors(new ApiError(500, null))).toEqual({})
     expect(fieldErrors(new Error('network'))).toEqual({})
   })
+
+  it('tells onError about a failed request before throwing', async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValue(jsonResponse(403, { detail: 'No.', code: 'two_factor_required' }))
+    const seen = []
+    const api = createApiClient({ fetchImpl, onError: async (e) => seen.push(e.data.code) })
+    await expect(api.get('/projects/')).rejects.toThrow('No.')
+    expect(seen).toEqual(['two_factor_required'])
+  })
 })

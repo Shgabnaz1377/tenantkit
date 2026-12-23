@@ -39,10 +39,15 @@ class MembershipTenantSerializer(serializers.ModelSerializer):
     slug = serializers.CharField(source="tenant.slug")
     name = serializers.CharField(source="tenant.name")
     onboarded = serializers.SerializerMethodField()
+    requires_two_factor = serializers.BooleanField(
+        source="tenant.require_two_factor",
+        read_only=True,
+        help_text="Members need two-factor sign-in on to open this tenant.",
+    )
 
     class Meta:
         model = Membership
-        fields = ["slug", "name", "role", "onboarded"]
+        fields = ["slug", "name", "role", "onboarded", "requires_two_factor"]
 
     def get_onboarded(self, obj) -> bool:
         return obj.tenant.onboarded_at is not None
@@ -62,10 +67,25 @@ class MemberSerializer(serializers.ModelSerializer):
     email = serializers.EmailField(source="user.email", read_only=True)
     joined_at = serializers.DateTimeField(source="created_at", read_only=True)
     is_you = serializers.SerializerMethodField(help_text="This is the caller's own membership.")
+    two_factor = serializers.SerializerMethodField(
+        help_text="Two-factor sign-in is on. Shown to owners and admins only; null otherwise."
+    )
 
     class Meta:
         model = Membership
-        fields = ["id", "user_id", "username", "email", "role", "joined_at", "is_you"]
+        fields = ["id", "user_id", "username", "email", "role", "joined_at", "is_you", "two_factor"]
+
+    def get_two_factor(self, obj) -> bool | None:
+        request = self.context.get("request")
+        viewer = getattr(request, "membership", None) if request else None
+        if viewer is None or not viewer.can_manage:
+            return None
+        value = getattr(obj, "has_two_factor", None)
+        if value is None:  # Not annotated (a single member): ask.
+            from accounts.two_factor import is_enabled
+
+            value = is_enabled(obj.user)
+        return value
 
     def get_is_you(self, obj) -> bool:
         request = self.context.get("request")
@@ -108,6 +128,20 @@ class MemberRoleSerializer(serializers.Serializer):
 class CurrentTenantSerializer(serializers.Serializer):
     tenant = serializers.CharField(allow_null=True, help_text="Slug, or null on the main site.")
     name = serializers.CharField(allow_null=True)
+
+
+class TenantSecuritySerializer(serializers.Serializer):
+    require_two_factor = serializers.BooleanField(
+        help_text="Members without two-factor sign-in can't open the tenant until they turn it on."
+    )
+    members_without_two_factor = serializers.IntegerField(read_only=True)
+
+
+class TenantSecurityUpdateSerializer(serializers.Serializer):
+    require_two_factor = serializers.BooleanField()
+    code = serializers.CharField(
+        max_length=32, help_text="From the owner's authenticator app, or a recovery code."
+    )
 
 
 class CloseTenantSerializer(serializers.Serializer):

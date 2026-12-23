@@ -24,6 +24,7 @@ export function createApiClient({
   getAccessToken = () => null,
   getTenant = () => null,
   onUnauthorized = null,
+  onError = null,
   fetchImpl = (...args) => globalThis.fetch(...args),
 } = {}) {
   async function request(
@@ -66,7 +67,11 @@ export function createApiClient({
     // `blob: true` returns the body as a Blob (downloads); errors are still JSON.
     if (blob && response.ok) return response.blob()
     const data = response.status === 204 ? null : await response.json().catch(() => null)
-    if (!response.ok) throw new ApiError(response.status, data)
+    if (!response.ok) {
+      const error = new ApiError(response.status, data)
+      if (onError) await onError(error)
+      throw error
+    }
     return data
   }
 

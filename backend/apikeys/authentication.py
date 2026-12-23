@@ -2,7 +2,7 @@ from rest_framework import exceptions
 from rest_framework.authentication import BaseAuthentication, get_authorization_header
 from rest_framework.permissions import SAFE_METHODS
 
-from accounts.tokens import find_membership
+from accounts.tokens import TwoFactorRequiredByTenant, blocked_by_two_factor, find_membership
 
 from . import keys
 from .models import ApiKey
@@ -62,6 +62,8 @@ class ApiKeyAuthentication(BaseAuthentication):
             raise _fail(
                 "The key's owner is no longer a member of this tenant.", "membership_revoked"
             )
+        if blocked_by_two_factor(api_key.user, membership):
+            raise TwoFactorRequiredByTenant(membership.tenant)
         if api_key.read_only and request.method not in SAFE_METHODS:
             raise exceptions.PermissionDenied(
                 {"detail": "This API key is read-only.", "code": "api_key_read_only"}

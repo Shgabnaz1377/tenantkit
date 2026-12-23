@@ -1,7 +1,12 @@
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.authentication import JWTAuthentication
 
-from .tokens import TENANT_CLAIM, find_membership
+from .tokens import (
+    TENANT_CLAIM,
+    TwoFactorRequiredByTenant,
+    blocked_by_two_factor,
+    find_membership,
+)
 
 
 def _fail(message: str, code: str) -> AuthenticationFailed:
@@ -43,6 +48,13 @@ class TenantJWTAuthentication(JWTAuthentication):
         membership = find_membership(user, slug)
         if membership is None:
             raise _fail("You are no longer a member of this tenant.", "membership_revoked")
+        if blocked_by_two_factor(user, membership):
+            # The tenant started asking for two-factor after this token was issued.
+            # The account pages still work, so the member can turn it on.
+            view = (getattr(request, "parser_context", None) or {}).get("view")
+            if getattr(view, "allow_without_tenant", False):
+                return user, token
+            raise TwoFactorRequiredByTenant(membership.tenant)
 
         # Set on the underlying HttpRequest; DRF's Request proxies attribute reads to it.
         request._request.tenant = membership.tenant

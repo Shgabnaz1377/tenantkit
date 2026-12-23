@@ -3,6 +3,7 @@ import { ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import TenantSwitcher from './components/TenantSwitcher.vue'
 import VerifyEmailBanner from './components/VerifyEmailBanner.vue'
+import TwoFactorRequiredBanner from './components/TwoFactorRequiredBanner.vue'
 import {
   canManageTenant,
   hasTenant,
@@ -20,6 +21,13 @@ watch(
   () => session.refresh,
   (refresh) => {
     if (!refresh && !route.meta.public) router.push({ name: 'login' })
+  },
+)
+// Moved out of a tenant (it now asks for two-factor, say) while on one of its pages.
+watch(
+  () => session.tenant,
+  (tenant) => {
+    if (!tenant && session.refresh && route.meta.tenant) router.push({ name: 'tenants' })
   },
 )
 const switching = ref(false)
@@ -68,6 +76,7 @@ async function onLogout() {
         :tenants="session.tenants"
         :current="session.tenant"
         :disabled="switching || Boolean(session.hostTenant)"
+        :two-factor="Boolean(session.user?.two_factor)"
         @switch="onSwitch"
       />
       <button type="button" class="button button--ghost" @click="onLogout">Log out</button>
@@ -76,6 +85,7 @@ async function onLogout() {
   <VerifyEmailBanner
     v-if="isAuthenticated() && session.user && session.user.email_verified === false"
   />
+  <TwoFactorRequiredBanner v-if="isAuthenticated()" />
   <p v-if="error" class="alert" role="alert">{{ error }}</p>
   <main class="page">
     <RouterView />

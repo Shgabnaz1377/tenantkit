@@ -1,4 +1,5 @@
 from django.db import transaction
+from django.db.models import Exists, OuterRef
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiResponse, extend_schema, extend_schema_view
 from rest_framework import generics, mixins, status, viewsets
@@ -8,6 +9,8 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 
+from accounts import two_factor
+from accounts.models import TwoFactor
 from accounts.throttles import JoinIPThrottle, confirm_password
 from audit.log import Action, record
 
@@ -15,7 +18,7 @@ from . import invite_links, members, plans
 from .export import attachment, export_tenant
 from .lifecycle import close_tenant
 from .mixins import TenantScopedViewMixin
-from .models import Invitation, InviteLink, Membership, TenantTheme
+from .models import Invitation, InviteLink, Membership, Tenant, TenantTheme
 from .permissions import IsTenantAdmin, IsTenantMember, ReadOnlyOrTenantAdmin
 from .serializers import (
     CloseTenantSerializer,
@@ -32,9 +35,15 @@ from .serializers import (
     MyInvitationSerializer,
     PlanSerializer,
     TenantCreateSerializer,
+    TenantSecuritySerializer,
+    TenantSecurityUpdateSerializer,
     TenantThemeSerializer,
 )
 from .services import create_tenant
+
+
+def _has_two_factor():
+    return Exists(TwoFactor.objects.filter(user=OuterRef("user"), confirmed_at__isnull=False))
 
 
 class TenantListCreateView(generics.ListCreateAPIView):
@@ -125,6 +134,7 @@ class MemberViewSet(
         return (
             Membership.objects.filter(tenant=self.request.tenant)
             .select_related("user", "tenant")
+            .annotate(has_two_factor=_has_two_factor())
             .order_by("created_at", "id")
         )
 
@@ -275,6 +285,67 @@ class ExportTenantView(generics.GenericAPIView):
         # Recorded after building, so the export doesn't contain its own event.
         record(request.tenant, Action.TENANT_EXPORTED, actor=request.user)
         return attachment(document, f"{request.tenant.slug}-export")
+
+
+class TenantSecurityView(generics.GenericAPIView):
+    """Whether members must use two-factor sign-in. Owners and admins read; owners change.
+
+    Changing it either way takes the owner's own two-factor code: turning it on
+    needs it on for them anyway, and a stolen session must not turn it off.
+    Members without it then can't open the tenant (API keys included) until they
+    turn it on; their account pages still work.
+    """
+
+    permission_classes = [IsTenantAdmin]
+    serializer_class = TenantSecuritySerializer
+
+    def _body(self, tenant):
+        without = (
+            Membership.objects.filter(tenant=tenant)
+            .annotate(has_two_factor=_has_two_factor())
+            .filter(has_two_factor=False)
+            .count()
+        )
+        return {
+            "require_two_factor": tenant.require_two_factor,
+            "members_without_two_factor": without,
+        }
+
+    @extend_schema(tags=["tenancy"])
+    def get(self, request):
+        return Response(self.get_serializer(self._body(request.tenant)).data)
+
+    @extend_schema(
+        tags=["tenancy"],
+        request=TenantSecurityUpdateSerializer,
+        responses={
+            200: TenantSecuritySerializer,
+            400: OpenApiResponse(description="Wrong code, or two-factor is off for you."),
+            403: OpenApiResponse(description="Only owners can change this."),
+        },
+    )
+    def patch(self, request):
+        payload = TenantSecurityUpdateSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        if request.membership.role != Membership.Role.OWNER:
+            raise PermissionDenied("Only owners can change this.")
+        if not two_factor.is_enabled(request.user):
+            raise ValidationError(
+                {"require_two_factor": ["Turn on two-factor sign-in for your own account first."]}
+            )
+        two_factor.check_code(request.user, payload.validated_data["code"])
+        wanted = payload.validated_data["require_two_factor"]
+        with transaction.atomic():
+            tenant = Tenant.objects.select_for_update().get(pk=request.tenant.pk)
+            if tenant.require_two_factor != wanted:
+                tenant.require_two_factor = wanted
+                tenant.save(update_fields=["require_two_factor"])
+                record(
+                    tenant,
+                    Action.TWO_FACTOR_REQUIRED if wanted else Action.TWO_FACTOR_OPTIONAL,
+                    actor=request.user,
+                )
+        return Response(self.get_serializer(self._body(tenant)).data)
 
 
 class PlanView(TenantScopedViewMixin, generics.GenericAPIView):

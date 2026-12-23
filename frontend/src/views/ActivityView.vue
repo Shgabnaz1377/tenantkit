@@ -46,9 +46,7 @@ async function load({ more = false } = {}) {
     const data = await api.get(`/audit/?${query(more ? { cursor: nextCursor.value } : {})}`)
     if (mine !== latest) return
     events.value = more ? [...events.value, ...data.results] : data.results
-    nextCursor.value = data.next
-      ? new URL(data.next, location.href).searchParams.get('cursor')
-      : null
+    nextCursor.value = cursorOf(data.next)
   } catch (e) {
     if (mine === latest) error.value = e.message
   } finally {

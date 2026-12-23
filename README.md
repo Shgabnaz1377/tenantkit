@@ -23,9 +23,23 @@ It covers the parts every B2B SaaS app has to get right from the start:
 - **Production-minded auth**: server-side logout (refresh-token revocation, "sign out
   everywhere"), rate limits per IP and per username on sign-in, and hardened security
   settings driven by environment variables.
+- **Audit log per tenant** ("alice changed dave from member to admin") with an
+  Activity page, plus request ids and tenant-aware log lines.
 - **OpenAPI 3 schema and Swagger UI** at `/api/docs/`, checked in CI.
 - **Background work** with Celery and Redis: tenant onboarding and a periodic cleanup
   job.
+
+One sign-in, two tenants, two looks: the same Projects page for Acme and for Globex,
+themed at runtime from each tenant's settings.
+
+<p>
+  <img src="docs/screenshots/projects-acme.png" alt="Projects page in Acme's theme: crimson buttons on a cream background, serif font" width="49%">
+  <img src="docs/screenshots/projects-globex.png" alt="Projects page in Globex's theme: green buttons on a pale mint background, sans-serif font" width="49%">
+</p>
+<p>
+  <img src="docs/screenshots/members.png" alt="Members page: current members, an invite form and a pending invitation" width="49%">
+  <img src="docs/screenshots/branding.png" alt="Branding page: colour pickers, logo URL, font and a live preview" width="49%">
+</p>
 
 ## Contents
 

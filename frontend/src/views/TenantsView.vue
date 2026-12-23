@@ -86,8 +86,22 @@ onMounted(() => Promise.all([loadTenants(), loadOffers()]).catch((e) => (error.v
 
     <h2>Create a tenant</h2>
     <form class="form form--row" @submit.prevent="submit">
-      <input v-model="form.slug" name="slug" placeholder="slug (e.g. initech)" required />
-      <input v-model="form.name" name="name" placeholder="Display name" required />
+      <input
+        v-model="form.slug"
+        name="slug"
+        placeholder="slug (e.g. initech)"
+        aria-label="Tenant slug"
+        maxlength="50"
+        required
+      />
+      <input
+        v-model="form.name"
+        name="name"
+        placeholder="Display name"
+        aria-label="Tenant display name"
+        maxlength="120"
+        required
+      />
       <button class="button" type="submit">Create</button>
     </form>
     <p v-if="notice" class="notice">{{ notice }}</p>

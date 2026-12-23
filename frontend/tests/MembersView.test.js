@@ -108,3 +108,14 @@ describe('MembersView', () => {
     expect(wrapper.text()).toContain('dave is now admin.')
   })
 })
+
+describe('MembersView last owner', () => {
+  it('disables leaving and re-roling the only owner', async () => {
+    const { wrapper } = await mountAs('owner', 'alice')
+    const row = rowOf(wrapper, 'alice')
+    expect(row.find('select').attributes('disabled')).toBeDefined()
+    expect(row.find('button').attributes('disabled')).toBeDefined()
+    expect(row.find('button').attributes('title')).toMatch(/needs an owner/)
+    expect(rowOf(wrapper, 'dave').find('select').attributes('disabled')).toBeUndefined()
+  })
+})

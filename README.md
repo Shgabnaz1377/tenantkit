@@ -90,6 +90,9 @@ docker compose exec backend python manage.py seed_demo   # or: make seed
 
 Open <http://localhost:8080> and sign in as `alice` / `tenantkit-demo`. Alice belongs to
 two tenants (owner of **acme**, member of **globex**). `bob` belongs only to **globex**.
+`carol` owns **initech** and has a pending invitation to **acme**: sign in as her and
+accept it on the Tenants page. Each tenant has example projects in every status, and
+acme's Activity page already has history.
 Use the tenant switcher in the top bar: the projects list and the whole colour scheme
 change, and you are never asked for the password again.
 
@@ -347,6 +350,7 @@ All endpoints are under `/api/`. "Tenant" means the one resolved from the subdom
 | `GET` | `/auth/me/` | member | Current user, current membership, all memberships |
 | `GET` | `/tenants/` | user | Tenants the user belongs to (with role) |
 | `POST` | `/tenants/` | user | `{slug, name}` creates a tenant; the caller becomes owner; onboarding is queued |
+| `GET` | `/tenant/current/` | none | `{tenant, name}` for this host or `X-Tenant`; `null` on the main site |
 | `GET` | `/tenant/theme/` | none | The tenant's theme |
 | `PATCH`/`PUT` | `/tenant/theme/` | owner/admin | Update colours, `logo_url`, `font_family` |
 | `GET` | `/members/` | member | Members of the tenant, with roles |

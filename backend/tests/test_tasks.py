@@ -7,11 +7,12 @@ from django.conf import settings
 from django.core.management import call_command
 from django.utils import timezone
 
+from audit.models import AuditEvent
 from projects.models import Project
 from projects.onboarding import WELCOME_PROJECT
 from projects.tasks import archive_stale_projects
 from tenancy.context import tenant_context
-from tenancy.models import Membership, Tenant, TenantTheme
+from tenancy.models import Invitation, Membership, Tenant, TenantTheme
 from tenancy.tasks import onboard_tenant
 
 
@@ -76,10 +77,21 @@ class TestOnboarding:
     def test_seed_demo_command(self, db):
         call_command("seed_demo", password="demo-pass-123")
         call_command("seed_demo", password="demo-pass-123")  # re-runnable
-        assert set(Tenant.objects.values_list("slug", flat=True)) == {"acme", "globex"}
+        slugs = {"acme", "globex", "initech"}
+        assert set(Tenant.objects.values_list("slug", flat=True)) == slugs
         assert all(t.onboarded_at for t in Tenant.objects.all())
         assert Membership.objects.filter(user__username="alice").count() == 2
-        assert Project.all_tenants.count() == 2
+        # welcome project per tenant + 4 acme + 3 globex examples, none duplicated
+        assert Project.all_tenants.count() == 3 + 4 + 3
+        assert set(Project.all_tenants.values_list("status", flat=True)) == {
+            "active",
+            "done",
+            "archived",
+        }
+        (invitation,) = Invitation.all_tenants.all()
+        assert (invitation.tenant.slug, invitation.invitee.username) == ("acme", "carol")
+        created = AuditEvent.all_tenants.filter(action=AuditEvent.Action.PROJECT_CREATED)
+        assert created.count() == 7
 
 
 @pytest.mark.django_db

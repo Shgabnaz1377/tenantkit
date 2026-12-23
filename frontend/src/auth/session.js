@@ -24,6 +24,7 @@ const state = reactive({
   refresh: saved.refresh ?? null,
   tenant: saved.tenant ?? null,
   tenants: saved.tenants ?? [],
+  user: saved.user ?? null,
   theme: resolveTheme(),
   themeTenantName: null,
   // Tenant named by the page's own subdomain (acme.example.com), if any.
@@ -33,8 +34,8 @@ const state = reactive({
 function persist() {
   try {
     if (state.refresh) {
-      const { access, refresh, tenant, tenants } = state
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ access, refresh, tenant, tenants }))
+      const { access, refresh, tenant, tenants, user } = state
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ access, refresh, tenant, tenants, user }))
     } else {
       localStorage.removeItem(STORAGE_KEY)
     }
@@ -54,6 +55,7 @@ function applySession(data) {
   if (data.refresh) state.refresh = data.refresh
   if (data.tenant) state.tenant = data.tenant.slug
   if (data.tenants) state.tenants = data.tenants
+  if (data.user) state.user = data.user
   persist()
 }
 
@@ -78,8 +80,8 @@ export function canManageTenant() {
  */
 export async function detectHostTenant() {
   try {
-    const theme = await api.get('/tenant/theme/', { auth: false, tenant: false })
-    state.hostTenant = theme.tenant
+    const current = await api.get('/tenant/current/', { auth: false, tenant: false })
+    state.hostTenant = current.tenant
   } catch {
     state.hostTenant = null
   }
@@ -87,10 +89,18 @@ export async function detectHostTenant() {
 }
 
 export async function loadTheme() {
+  if (!state.hostTenant && !state.tenant) {
+    // Main site, nobody signed in: nothing to brand, so don't ask (it would 404).
+    state.theme = resolveTheme()
+    state.themeTenantName = null
+    applyTheme(state.theme)
+    return state.theme
+  }
   try {
     const theme = await api.get('/tenant/theme/')
     state.theme = resolveTheme(theme)
     state.themeTenantName = theme.tenant_name
+    document.title = theme.tenant_name ? `${theme.tenant_name} · tenantkit` : 'tenantkit'
   } catch {
     // No tenant for this request (e.g. plain localhost before login): defaults.
     state.theme = resolveTheme()
@@ -201,6 +211,7 @@ function clearSession() {
   state.refresh = null
   state.tenant = null
   state.tenants = []
+  state.user = null
   persist()
   resetTheme()
   state.theme = resolveTheme()

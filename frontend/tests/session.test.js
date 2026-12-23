@@ -62,10 +62,22 @@ describe('signup', () => {
   })
 })
 
+describe('start-up on the main site', () => {
+  it('asks which tenant the host is, and skips the theme when there is none', async () => {
+    const s = await freshSession({
+      'GET /api/tenant/current/': jsonResponse(200, { tenant: null, name: null }),
+    })
+    expect(await s.detectHostTenant()).toBeNull()
+    await s.loadTheme()
+    expect(s.fetchMock.mock.calls.map(([url]) => url)).toEqual(['/api/tenant/current/'])
+    expect(s.session.themeTenantName).toBeNull()
+  })
+})
+
 describe('signup on a tenant subdomain', () => {
   it('is refused before anything is sent', async () => {
     const s = await freshSession({
-      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'GET /api/tenant/current/': jsonResponse(200, { tenant: 'acme', name: 'Acme' }),
     })
     await s.detectHostTenant()
     expect(s.session.hostTenant).toBe('acme')

@@ -4,7 +4,7 @@ from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework import generics, mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
 from audit.log import Action, record
@@ -14,6 +14,7 @@ from .mixins import TenantScopedViewMixin
 from .models import Invitation, Membership, TenantTheme
 from .permissions import IsTenantAdmin, ReadOnlyOrTenantAdmin
 from .serializers import (
+    CurrentTenantSerializer,
     InvitationCreateSerializer,
     InvitationSerializer,
     MemberRoleSerializer,
@@ -187,3 +188,22 @@ class MyInvitationViewSet(viewsets.GenericViewSet):
     def decline(self, request, pk=None):
         members.decline(request.user, int(pk))
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class CurrentTenantView(generics.GenericAPIView):
+    """Which tenant this host or X-Tenant names, if any. Public; never 404 for "none".
+
+    The SPA calls it on start-up, before anyone signs in, to decide whether the
+    page is pinned to a tenant subdomain and should be branded. Plain
+    ``example.com`` answers ``{"tenant": null}``. An unknown subdomain is still
+    a 404 from the middleware.
+    """
+
+    authentication_classes = []
+    permission_classes = [AllowAny]
+    serializer_class = CurrentTenantSerializer
+
+    def get(self, request):
+        tenant = getattr(request, "tenant", None)
+        data = {"tenant": tenant.slug if tenant else None, "name": tenant.name if tenant else None}
+        return Response(self.get_serializer(data).data)

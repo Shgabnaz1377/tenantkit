@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { api, session } from '../auth/session.js'
+import { api, canManageTenant, session } from '../auth/session.js'
 
 const STATUSES = ['active', 'done', 'archived']
 const ORDERINGS = [
@@ -23,6 +23,11 @@ const search = ref('')
 const ordering = ref('-created_at')
 const draft = reactive({ name: '', description: '' })
 const editing = ref(null)
+
+// Mirrors the API rule, so nobody is offered a button that can only fail.
+function canDelete(project) {
+  return canManageTenant() || project.owner === session.user?.username
+}
 
 const pageCount = computed(() => Math.max(1, Math.ceil(count.value / PAGE_SIZE)))
 
@@ -159,8 +164,20 @@ watch([filter, ordering], restart)
     </div>
 
     <form class="form form--row" @submit.prevent="create">
-      <input v-model="draft.name" name="name" placeholder="New project name" required />
-      <input v-model="draft.description" name="description" placeholder="Description" />
+      <input
+        v-model="draft.name"
+        name="name"
+        placeholder="New project name"
+        aria-label="New project name"
+        maxlength="200"
+        required
+      />
+      <input
+        v-model="draft.description"
+        name="description"
+        placeholder="Description"
+        aria-label="New project description"
+      />
       <button class="button" type="submit">Add</button>
     </form>
 
@@ -174,8 +191,8 @@ watch([filter, ordering], restart)
       <li v-for="project in projects" :key="project.id" class="list__item">
         <template v-if="editing && editing.id === project.id">
           <form class="form form--row" @submit.prevent="saveEdit">
-            <input v-model="editing.name" required />
-            <input v-model="editing.description" />
+            <input v-model="editing.name" aria-label="Project name" maxlength="200" required />
+            <input v-model="editing.description" aria-label="Project description" />
             <button class="button" type="submit">Save</button>
             <button class="button button--ghost" type="button" @click="editing = null">
               Cancel
@@ -200,7 +217,12 @@ watch([filter, ordering], restart)
             <button class="button button--ghost" type="button" @click="startEdit(project)">
               Edit
             </button>
-            <button class="button button--danger" type="button" @click="remove(project)">
+            <button
+              v-if="canDelete(project)"
+              class="button button--danger"
+              type="button"
+              @click="remove(project)"
+            >
               Delete
             </button>
           </div>

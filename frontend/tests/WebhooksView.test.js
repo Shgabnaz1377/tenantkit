@@ -42,7 +42,6 @@ const delivery = {
   next_attempt_at: null,
 }
 const page = (results, extra = {}) => ({
-  count: results.length,
   next: null,
   previous: null,
   results,
@@ -114,16 +113,20 @@ describe('WebhooksView', () => {
   it('pages through deliveries', async () => {
     api.listWebhooks.mockResolvedValue([hook])
     api.listWebhookDeliveries
-      .mockResolvedValueOnce(page([delivery], { next: 'x' }))
-      .mockResolvedValueOnce(page([], { previous: 'y' }))
+      .mockResolvedValueOnce(page([delivery], { next: 'http://localhost/api/w/?cursor=old' }))
+      .mockResolvedValueOnce(page([], { previous: 'http://localhost/api/w/?cursor=new' }))
+      .mockResolvedValueOnce(page([delivery]))
     const wrapper = mount(WebhooksView)
     await flushPromises()
     await button(wrapper, 'Deliveries').trigger('click')
     await flushPromises()
     await button(wrapper, 'Older').trigger('click')
     await flushPromises()
-    expect(api.listWebhookDeliveries).toHaveBeenLastCalledWith(3, 2)
+    expect(api.listWebhookDeliveries).toHaveBeenLastCalledWith(3, 'old')
     expect(wrapper.find('[data-testid=deliveries]').text()).toContain('Nothing sent yet.')
+    await button(wrapper, 'Newer').trigger('click')
+    await flushPromises()
+    expect(api.listWebhookDeliveries).toHaveBeenLastCalledWith(3, 'new')
   })
 
   it('rotates the secret, turns off and removes', async () => {

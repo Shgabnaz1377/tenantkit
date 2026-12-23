@@ -8,6 +8,7 @@ from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 
 from apikeys.throttles import API_KEY_THROTTLES
+from config.pagination import NewestFirstCursorPagination
 from tenancy.mixins import TenantScopedViewMixin
 from tenancy.permissions import IsTenantAdmin
 
@@ -32,9 +33,12 @@ class _ExportThrottle(ScopedRateThrottle):
 
 @extend_schema_view(list=extend_schema(parameters=[AuditFilterSerializer]))
 class AuditEventViewSet(TenantScopedViewMixin, mixins.ListModelMixin, viewsets.GenericViewSet):
-    """The current tenant's audit log, newest first. Owners and admins only."""
+    """The current tenant's audit log, newest first. Owners and admins only.
+
+    Pages follow a cursor: read ``next`` until it is null. (No ``count``.)"""
 
     serializer_class = AuditEventSerializer
+    pagination_class = NewestFirstCursorPagination
     permission_classes = [*TenantScopedViewMixin.permission_classes, IsTenantAdmin]
     allow_api_keys = True  # For shipping the log to a SIEM; still owners and admins only.
     throttle_classes = [*API_KEY_THROTTLES, _ExportThrottle]

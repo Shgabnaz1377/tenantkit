@@ -463,9 +463,13 @@ export function pingWebhook(id) {
   return api.post(`/webhooks/${id}/ping/`)
 }
 
-/** One page of deliveries, newest first: `{ count, next, previous, results }`. */
-export function listWebhookDeliveries(id, page = 1) {
-  return api.get(`/webhooks/${id}/deliveries/?page=${page}`)
+/**
+ * One page of deliveries, newest first: `{ next, previous, results }`. Pages follow
+ * a cursor, so new deliveries never shift them; pass `cursorOf(next)` (util/cursor.js).
+ */
+export function listWebhookDeliveries(id, cursor = null) {
+  const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''
+  return api.get(`/webhooks/${id}/deliveries/${query}`)
 }
 
 export function redeliverWebhook(id, deliveryId) {

@@ -280,9 +280,10 @@ class TestDelivery:
         assert ping.status_code == 202
         assert sent.last["type"] == "ping"
         listed = owner.get(f"{HOOKS}{hook['id']}/deliveries/").json()
-        assert listed["count"] == 1 and listed["results"][0]["status"] == "succeeded"
+        assert len(listed["results"]) == 1 and listed["results"][0]["status"] == "succeeded"
+        assert "count" not in listed and listed["next"] is None
         failed = owner.get(f"{HOOKS}{hook['id']}/deliveries/?status=failed").json()
-        assert failed["count"] == 0
+        assert failed["results"] == []
         delivery_id = listed["results"][0]["id"]
         with on_commit():
             again = owner.post(f"{HOOKS}{hook['id']}/deliveries/{delivery_id}/redeliver/")

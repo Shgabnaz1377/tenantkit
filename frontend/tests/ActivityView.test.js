@@ -79,7 +79,7 @@ describe('ActivityView', () => {
       .find((b) => b.text() === 'Clear')
       .trigger('click')
     await flushPromises()
-    expect([...lastListQuery().keys()]).toEqual(['page'])
+    expect([...lastListQuery().keys()]).toEqual([])
   })
 
   it('says when nothing matches', async () => {
@@ -110,8 +110,27 @@ describe('ActivityView', () => {
     )
   })
 
+  it('follows the cursor for older events, keeping the filters', async () => {
+    respond({ next: 'http://localhost/api/audit/?action=project.created&cursor=abc%3D' })
+    const wrapper = mount(ActivityView)
+    await flushPromises()
+    await wrapper.find('select[name=action]').setValue('project.created')
+    await flushPromises()
+    respond({ events: [{ ...event, id: 2, target_repr: 'Zeus' }], next: null })
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text() === 'Show older')
+      .trigger('click')
+    await flushPromises()
+    const params = lastListQuery()
+    expect(params.get('cursor')).toBe('abc=')
+    expect(params.get('action')).toBe('project.created')
+    expect(wrapper.find('[data-testid=activity]').text()).toContain('“Zeus”')
+    expect(wrapper.findAll('button').some((b) => b.text() === 'Show older')).toBe(false)
+  })
+
   it('pages, and shows errors', async () => {
-    respond({ next: 'x' })
+    respond({ next: 'http://localhost/api/audit/?cursor=abc' })
     const wrapper = mount(ActivityView)
     await flushPromises()
     api.get.mockRejectedValueOnce(new Error('Too many requests.'))

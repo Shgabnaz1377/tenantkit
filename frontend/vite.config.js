@@ -9,7 +9,9 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      '/api': {
+      // With the slash: '/api' alone would also send the app's own /api-keys page
+      // to Django (a 404 on reload). nginx matches ^/api/ in production the same way.
+      '/api/': {
         target: process.env.VITE_API_PROXY ?? 'http://localhost:8000',
         changeOrigin: false,
       },

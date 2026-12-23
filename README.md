@@ -709,6 +709,22 @@ enough to reach WCAG AA (4.5:1) on every background they appear on. The Branding
 editor also shows the contrast of the pairs a tenant picks directly, live. Every style in the SPA reads those
 variables, so a tenant switch re-skins the whole app without a reload or a rebuild.
 
+**Dark mode.** Each person picks Same as this device, Light or Dark on the Account
+page. The choice is kept in the browser (not the account, so it survives signing
+out), and "same as this device" follows the system's setting live.
+
+- `darkVariant()` swaps a light tenant theme's background and text for dark ones,
+  with a hint of the tenant's primary colour, and keeps the brand colours. The same
+  contrast rules then derive link, muted and error colours for the dark page. A
+  tenant whose own theme is already dark keeps it as it is.
+- Error colours are theme variables too (`--tk-color-danger*`), so alerts stay
+  readable in both modes. `color-scheme` is set on the page, so scrollbars, date
+  pickers and checkboxes follow.
+- Before the theme script runs, `styles.css` follows `prefers-color-scheme`, so a
+  dark-mode visitor gets no white flash.
+- Tests check WCAG AA contrast for several brand themes in both modes, and the
+  accessibility suite runs every page again with the system in dark mode.
+
 ### Async work
 
 - `onboard_tenant` runs after the tenant-creation transaction commits (via

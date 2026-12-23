@@ -5,7 +5,7 @@
 
 import { reactive, readonly } from 'vue'
 import { createApiClient } from '../api/client.js'
-import { applyTheme, resetTheme, resolveTheme } from '../theme/applyTheme.js'
+import { APPEARANCES, applyTheme, resolveTheme } from '../theme/applyTheme.js'
 
 const STORAGE_KEY = 'tenantkit.session'
 
@@ -19,6 +19,24 @@ function load() {
 
 const saved = load()
 
+// Light or dark is a choice of this device, not of the account: kept apart from
+// the session, so it survives signing out.
+const APPEARANCE_KEY = 'tenantkit.appearance'
+
+function loadAppearance() {
+  try {
+    const value = localStorage.getItem(APPEARANCE_KEY)
+    return APPEARANCES.includes(value) ? value : 'system'
+  } catch {
+    return 'system'
+  }
+}
+
+const darkQuery =
+  typeof window !== 'undefined' && window.matchMedia
+    ? window.matchMedia('(prefers-color-scheme: dark)')
+    : null
+
 const state = reactive({
   access: saved.access ?? null,
   refresh: saved.refresh ?? null,
@@ -29,6 +47,35 @@ const state = reactive({
   themeTenantName: null,
   // Tenant named by the page's own subdomain (acme.example.com), if any.
   hostTenant: null,
+  appearance: loadAppearance(),
+})
+
+/** Whether the page is drawn dark now: the person's choice, or else the system's. */
+export function isDarkNow() {
+  if (state.appearance === 'system') return Boolean(darkQuery?.matches)
+  return state.appearance === 'dark'
+}
+
+/** Draw the current tenant theme in the current appearance. */
+function repaint() {
+  applyTheme(state.theme, document.documentElement, { dark: isDarkNow() })
+}
+
+/** 'system', 'light' or 'dark', remembered on this device. */
+export function setAppearance(value) {
+  if (!APPEARANCES.includes(value)) throw new Error(`Unknown appearance: ${value}`)
+  state.appearance = value
+  try {
+    localStorage.setItem(APPEARANCE_KEY, value)
+  } catch {
+    // Unavailable storage: the choice lasts this page load.
+  }
+  repaint()
+}
+
+// Following the system: repaint when it switches (at sunset, say).
+darkQuery?.addEventListener?.('change', () => {
+  if (state.appearance === 'system') repaint()
 })
 
 function persist() {
@@ -100,7 +147,7 @@ export async function loadTheme() {
     // Main site, nobody signed in: nothing to brand, so don't ask (it would 404).
     state.theme = resolveTheme()
     state.themeTenantName = null
-    applyTheme(state.theme)
+    repaint()
     return state.theme
   }
   try {
@@ -113,18 +160,20 @@ export async function loadTheme() {
     state.theme = resolveTheme()
     state.themeTenantName = null
   }
-  applyTheme(state.theme)
+  repaint()
   return state.theme
 }
 
 /** Preview or adopt a theme locally (the Branding page uses this while editing). */
 export function setTheme(theme) {
   state.theme = resolveTheme(theme)
-  applyTheme(state.theme)
+  repaint()
 }
 
-/** Create an account and its first tenant; the response signs the user straight in. */
-/** With `inviteToken` (from an invite link) no tenant is created: the account joins on /join. */
+/**
+ * Create an account and its first tenant; the response signs the user straight in.
+ * With `inviteToken` (from an invite link) no tenant is created: the account joins on /join.
+ */
 export async function signup({ username, email, password, tenantSlug, tenantName, inviteToken }) {
   if (state.hostTenant) {
     // Every later request would send X-Tenant: <new tenant> to a host that names
@@ -244,8 +293,9 @@ function clearSession() {
   state.tenants = []
   state.user = null
   persist()
-  resetTheme()
+  // Back to the default theme, still light or dark as chosen.
   state.theme = resolveTheme()
+  repaint()
 }
 
 /**

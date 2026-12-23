@@ -12,8 +12,29 @@
   --tk-color-text: #111827;
   --tk-color-muted: #626670;
   --tk-color-border: #dbdcdf;
+  --tk-color-danger: #b91c1c;
+  --tk-color-danger-soft: #fef2f2;
+  --tk-color-danger-text: #7f1d1d;
   --tk-font-family: Inter, system-ui, sans-serif;
   --tk-radius: 10px;
+}
+
+/* Until the theme script runs, follow the system's dark mode too, so a dark-mode
+   visitor doesn't see a white flash. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --tk-color-bg: #0f1115;
+    --tk-color-surface: #17191e;
+    --tk-color-text: #e6e7ea;
+    --tk-color-muted: #a3a6ad;
+    --tk-color-border: #33363c;
+    --tk-color-primary-soft: #24234a;
+    --tk-color-primary-text: #a5a1f5;
+    --tk-color-danger: #f87171;
+    --tk-color-danger-soft: #3f1416;
+    --tk-color-danger-text: #fecaca;
+    color-scheme: dark;
+  }
 }
 
 *,
@@ -266,7 +287,7 @@ select:focus,
 
 .button--danger {
   background: transparent;
-  color: #b91c1c;
+  color: var(--tk-color-danger);
   border-color: currentColor;
 }
 
@@ -351,7 +372,7 @@ select:focus,
 }
 
 .contrast--low {
-  color: #b91c1c;
+  color: var(--tk-color-danger);
   font-weight: 600;
 }
 
@@ -398,8 +419,8 @@ select:focus,
   margin: 0.5rem 0;
   padding: 0.6rem 0.8rem;
   border-radius: 6px;
-  background: #fee2e2;
-  color: #7f1d1d;
+  background: var(--tk-color-danger-soft);
+  color: var(--tk-color-danger-text);
 }
 
 .notice {
@@ -427,7 +448,7 @@ select:focus,
 }
 
 .field-error {
-  color: #b91c1c;
+  color: var(--tk-color-danger);
   font-size: 0.85rem;
 }
 
@@ -512,7 +533,7 @@ select:focus,
 }
 
 .badge--failed {
-  color: #b91c1c;
+  color: var(--tk-color-danger);
   border-color: currentColor;
 }
 
@@ -599,5 +620,20 @@ select:focus,
 }
 
 .project-import .row--error td {
-  color: #b91c1c;
+  color: var(--tk-color-danger);
+}
+
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.25rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.choices legend {
+  flex-basis: 100%;
+  margin-bottom: 0.25rem;
+  padding: 0;
 }

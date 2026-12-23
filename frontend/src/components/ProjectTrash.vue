@@ -1,0 +1,135 @@
+<script setup>
+import { ref, watch } from 'vue'
+import { api } from '../auth/session.js'
+
+// Projects in the trash: restore them, or delete them for good.
+const props = defineProps({
+  canDelete: { type: Function, required: true },
+  // Bumped by the parent whenever something is moved to the trash.
+  version: { type: Number, default: 0 },
+})
+const emit = defineEmits(['restored'])
+
+const open = ref(false)
+const items = ref([])
+const nextPage = ref(null)
+const error = ref('')
+const loaded = ref(false)
+// When a restore clashes with a live project's name: `{ id, name }` to restore as.
+const renaming = ref(null)
+
+const day = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
+
+async function load({ more = false } = {}) {
+  error.value = ''
+  try {
+    const page = more ? nextPage.value : 1
+    const data = await api.get(`/projects/trash/?page=${page}`)
+    items.value = more ? [...items.value, ...data.results] : data.results
+    nextPage.value = data.next ? page + 1 : null
+    loaded.value = true
+  } catch (e) {
+    error.value = e.message
+  }
+}
+
+async function toggle() {
+  open.value = !open.value
+  if (open.value) await load()
+}
+
+async function restore(project, name = undefined) {
+  error.value = ''
+  try {
+    await api.post(`/projects/${project.id}/restore/`, name ? { name } : {})
+    renaming.value = null
+    await load()
+    emit('restored', project)
+  } catch (e) {
+    if (e.status === 409 && e.data?.code === 'name_taken') {
+      renaming.value = { id: project.id, name: `${e.data.name} (restored)` }
+    }
+    error.value = e.message
+  }
+}
+
+async function purge(project) {
+  if (!window.confirm(`Delete “${project.name}” for good? This can't be undone.`)) return
+  error.value = ''
+  try {
+    await api.post(`/projects/${project.id}/purge/`)
+    await load()
+  } catch (e) {
+    error.value = e.message
+  }
+}
+
+watch(
+  () => props.version,
+  () => open.value && load(),
+)
+defineExpose({ load })
+</script>
+
+<template>
+  <section class="trash">
+    <button
+      class="button button--ghost"
+      type="button"
+      :aria-expanded="open"
+      aria-controls="project-trash"
+      @click="toggle"
+    >
+      {{ open ? 'Hide trash' : 'Show trash' }}
+    </button>
+    <div v-if="open" id="project-trash" data-testid="trash">
+      <h2>Trash</h2>
+      <p class="muted small">Deleted projects stay here for a while, then go for good.</p>
+      <p v-if="error" class="alert" role="alert">{{ error }}</p>
+      <p v-if="loaded && !items.length" class="muted">The trash is empty.</p>
+      <ul class="list">
+        <li v-for="project in items" :key="project.id" class="list__item">
+          <div class="list__main">
+            <strong>{{ project.name }}</strong>
+            <p class="muted small">
+              Deleted by {{ project.deleted_by ?? 'someone' }} · gone for good on
+              {{ day.format(new Date(project.purge_at)) }}
+            </p>
+          </div>
+          <form
+            v-if="renaming?.id === project.id"
+            class="form form--row"
+            @submit.prevent="restore(project, renaming.name.trim())"
+          >
+            <input
+              v-model="renaming.name"
+              :aria-label="`New name for ${project.name}`"
+              maxlength="200"
+              required
+            />
+            <button class="button" type="submit">Restore as</button>
+            <button class="button button--ghost" type="button" @click="renaming = null">
+              Cancel
+            </button>
+          </form>
+          <div v-else-if="canDelete(project)" class="list__actions">
+            <button class="button button--ghost" type="button" @click="restore(project)">
+              Restore
+            </button>
+            <button class="button button--danger" type="button" @click="purge(project)">
+              Delete for good
+            </button>
+          </div>
+        </li>
+      </ul>
+      <button
+        v-if="nextPage"
+        class="button button--ghost"
+        type="button"
+        @click="load({ more: true })"
+      >
+        Show more
+      </button>
+    </div>
+  </section>
+</template>

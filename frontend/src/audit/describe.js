@@ -23,8 +23,14 @@ export function describeEvent(event) {
       return `${who} changed the theme (${Object.keys(event.data).join(', ')})`
     case 'project.created':
       return `${who} created project “${what}”`
+    case 'project.trashed':
+      return `${who} moved project “${event.data.name ?? what}” to the trash`
+    case 'project.restored':
+      return `${who} restored project “${what}” from the trash`
     case 'project.deleted':
-      return `${who} deleted project “${event.data.name ?? what}”`
+      return event.data.from_trash
+        ? `Project “${event.data.name ?? what}” was emptied from the trash`
+        : `${who} deleted project “${event.data.name ?? what}” for good`
     case 'api_key.created':
       return `${who} created API key “${event.data.name}”${event.data.read_only ? ' (read only)' : ''}`
     case 'api_key.revoked':

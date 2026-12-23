@@ -10,7 +10,7 @@ WELCOME_DESCRIPTION = (
 def seed_welcome_project(sender, tenant, **kwargs) -> None:
     """``tenant_onboarding`` receiver. Runs with ``tenant`` active."""
     Project.objects.get_or_create(
-        name=WELCOME_PROJECT, defaults={"description": WELCOME_DESCRIPTION}
+        name=WELCOME_PROJECT, deleted_at__isnull=True, defaults={"description": WELCOME_DESCRIPTION}
     )
 
 
@@ -37,6 +37,7 @@ def seed_demo_projects(sender, tenant, users, **kwargs) -> None:
     for name, status, description, owner in DEMO_PROJECTS.get(tenant.slug, []):
         project, created = Project.objects.get_or_create(
             name=name,
+            deleted_at__isnull=True,  # A trashed copy doesn't count as there.
             defaults={"status": status, "description": description, "owner": users.get(owner)},
         )
         if created:

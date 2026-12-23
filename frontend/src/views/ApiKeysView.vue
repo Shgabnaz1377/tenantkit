@@ -63,9 +63,10 @@ async function revoke(row) {
   <section class="card">
     <h1>API keys</h1>
     <p class="muted">
-      A key lets a script or integration use {{ currentMembership()?.name }} as you, without signing
-      in: send <code>Authorization: Api-Key &lt;key&gt;</code>. It works only in this tenant, can do
-      no more than you can, and can't manage your account or other keys.
+      A key lets a script or integration read and change {{ currentMembership()?.name }}'s projects
+      (and, for admins, read the activity log) as you, without signing in: send
+      <code>Authorization: Api-Key &lt;key&gt;</code>. It works only in this tenant and can't manage
+      your account, members or keys. Changing your password revokes all your keys.
     </p>
 
     <div v-if="created" class="notice" data-testid="new-key">

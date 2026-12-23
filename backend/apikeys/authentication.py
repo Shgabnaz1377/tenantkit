@@ -17,11 +17,12 @@ def _fail(message: str, code: str = "api_key_invalid") -> exceptions.Authenticat
 class ApiKeyAuthentication(BaseAuthentication):
     """``Authorization: Api-Key tk_...``: the key's user, in the key's tenant.
 
-    Sets ``request.tenant`` and ``request.membership`` like the JWT class, so
-    every tenant-scoped view works unchanged. Refused on views that set
-    ``allow_api_keys = False`` (every account view: a key is for data in one
-    tenant, never for managing the account or other keys), and for writes
-    with a read-only key.
+    Sets ``request.tenant`` and ``request.membership`` like the JWT class.
+    Opt-in: a key only works on views that set ``allow_api_keys = True``
+    (tenant data such as projects and the audit log). Everything else, from
+    the account to members, invitations, exports and keys themselves, refuses
+    it, so a leaked key can read or change data but never take over the
+    account or the tenant. Writes with a read-only key are refused too.
     """
 
     def authenticate(self, request):
@@ -49,9 +50,7 @@ class ApiKeyAuthentication(BaseAuthentication):
             raise _fail("Invalid API key.")
 
         view = (getattr(request, "parser_context", None) or {}).get("view")
-        if not getattr(view, "allow_api_keys", True) or getattr(
-            view, "allow_without_tenant", False
-        ):
+        if not getattr(view, "allow_api_keys", False):
             raise exceptions.PermissionDenied(
                 {"detail": "API keys can't be used here.", "code": "api_key_not_allowed"}
             )

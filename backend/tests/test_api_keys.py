@@ -107,6 +107,12 @@ class TestUsing:
             ("get", KEYS),
             ("post", KEYS),
             ("get", "/api/tenants/"),
+            ("get", "/api/auth/me/"),
+            ("get", "/api/members/"),
+            ("post", "/api/invitations/"),
+            ("get", "/api/tenant/export/"),
+            ("post", "/api/tenant/close/"),
+            ("patch", "/api/tenant/theme/"),
         ],
     )
     def test_never_manages_the_account_or_keys(self, alice, client_for, method, path):
@@ -130,11 +136,29 @@ class TestUsing:
         ApiKey.all_tenants.update(expires_at=timezone.now() - timedelta(seconds=1))
         assert with_key(key).get(PROJECTS).json()["code"] == "api_key_expired"
 
-    def test_stops_when_its_user_leaves_the_tenant(self, alice, bob, acme, client_for):
+    def test_dies_when_its_user_leaves_and_stays_dead_on_rejoining(
+        self, alice, bob, acme, client_for
+    ):
         Membership.objects.create(user=bob, tenant=acme, role="member")
         key = make_key(client_for("bob", "acme"))["key"]
         Membership.objects.filter(user=bob, tenant=acme).delete()
-        assert with_key(key).get(PROJECTS).json()["code"] == "membership_revoked"
+        assert not ApiKey.all_tenants.exists()
+        Membership.objects.create(user=bob, tenant=acme, role="member")
+        assert with_key(key).get(PROJECTS).status_code == 401
+
+    def test_password_change_revokes_keys(self, alice, client_for):
+        session = client_for("alice", "acme")
+        key = make_key(session)["key"]
+        session.post(
+            "/api/auth/password/",
+            {"current_password": PASSWORD, "new_password": "another-passphrase-88"},
+            format="json",
+        )
+        assert with_key(key).get(PROJECTS).status_code == 401
+
+    def test_reads_the_audit_log_for_admins(self, alice, client_for):
+        key = make_key(client_for("alice", "acme"))["key"]
+        assert with_key(key).get("/api/audit/").status_code == 200
 
     def test_stops_when_the_tenant_closes(self, alice, acme, client_for):
         key = make_key(client_for("alice", "acme"))["key"]

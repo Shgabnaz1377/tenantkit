@@ -30,12 +30,13 @@ KINDS = {
     ),
     "password_changed": (
         "Your tenantkit password was changed",
-        "Your password was changed, and every other device was signed out.",
+        "Your password was changed. Every other device was signed out, and your API "
+        "keys were revoked.",
     ),
     "password_reset": (
         "Your tenantkit password was reset",
-        "Your password was reset with a link sent to this address, and every device "
-        "was signed out.",
+        "Your password was reset with a link sent to this address. Every device was "
+        "signed out, and your API keys were revoked.",
     ),
     "two_factor_enabled": (
         "Two-factor sign-in is on for your tenantkit account",

@@ -12,13 +12,17 @@ class ApiKey(TenantScopedModel):
     A plain hash is enough because the secret is 256 random bits: there is
     nothing to brute-force, unlike a password.
 
-    It can do at most what its user can do in the tenant right now: if they
-    lose the membership, or their role drops, so does the key. ``read_only``
-    keys can only make safe (GET/HEAD/OPTIONS) requests.
+    It can do at most what its user can do in the tenant right now: if their
+    role drops, so does the key's. It belongs to the membership, so leaving or
+    being removed deletes it for good (rejoining later doesn't bring it back).
+    ``read_only`` keys can only make safe (GET/HEAD/OPTIONS) requests.
     """
 
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="api_keys"
+    )
+    membership = models.ForeignKey(
+        "tenancy.Membership", on_delete=models.CASCADE, related_name="api_keys"
     )
     name = models.CharField(max_length=100)
     prefix = models.CharField(max_length=16, unique=True)

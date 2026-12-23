@@ -56,6 +56,7 @@ class ApiKeyViewSet(
         days = data.get("expires_in_days")
         api_key = ApiKey.objects.create(
             user=request.user,
+            membership=request.membership,
             name=data["name"],
             prefix=prefix,
             key_hash=key_hash,

@@ -363,13 +363,17 @@ For scripts and integrations (`apikeys` app). Any member makes keys on the **API
 page; a key is sent as `Authorization: Api-Key tk_<prefix>_<secret>`.
 
 - A key acts as the user who made it, in the tenant it was made in, and can do no
-  more than that user can there right now. If they leave the tenant, or it closes, the
-  key stops working. Read-only keys (the default) can only make GET, HEAD and OPTIONS
-  requests.
-- It never works on account endpoints (password, two-factor, sessions, export,
-  deletion, tenant list, invitations to you) or on the API keys endpoints, so a leaked
-  key can't take over the account or mint more keys. Views opt out with
-  `allow_api_keys = False`; every `allow_without_tenant` view is refused too.
+  more than that user can there right now. Read-only keys (the default) can only make
+  GET, HEAD and OPTIONS requests.
+- Keys are opt-in per view: only views with `allow_api_keys = True` accept them. Out of
+  the box that is projects and (for owners and admins) the audit log. Account
+  endpoints, members, invitations, theme, export, closing the tenant and the keys
+  themselves all refuse them, so a leaked key can reach data but never take over the
+  account or the tenant, or guess the password. Add the flag to your own data views.
+- A key belongs to its membership: leaving or being removed deletes it, and rejoining
+  doesn't bring it back. Changing or resetting the password, "sign out everywhere" and
+  turning on two-factor revoke all of the user's keys (the `all_sessions_ended`
+  signal), so recovering an account cuts off keys an intruder made.
 - Only a SHA-256 of the key and its prefix are stored; the key is shown once. A plain
   hash is enough because the secret is 256 random bits, unlike a password.
 - Keys can expire (1 to 365 days). "Last used" is updated at most every five minutes.

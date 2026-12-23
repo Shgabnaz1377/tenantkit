@@ -299,6 +299,9 @@ page and accepts or declines it. Invitations expire after `INVITATION_EXPIRY_DAY
 - An address with `@` matches email only, never a username, and an email shared by
   more than one account matches nobody. Sign-up refuses usernames containing `@`, so
   nobody can register someone else's address as a username to catch their invitations.
+- Declining hides the invitation from the invited person only. The tenant keeps seeing
+  it as pending until it expires, just like an invitation for an unknown address, because
+  a disappearing invitation would reveal that a real account saw it.
 - The "my invitations" view is deliberately not tenant-scoped: those invitations belong
   to tenants the user isn't in yet, so it runs with no tenant active (with one active,
   row-level security would hide them).

@@ -104,7 +104,10 @@ def invitations_for(user):
     """
     return (
         Invitation.all_tenants.filter(
-            invitee=user, expires_at__gt=timezone.now(), tenant__is_active=True
+            invitee=user,
+            expires_at__gt=timezone.now(),
+            declined_at__isnull=True,
+            tenant__is_active=True,
         )
         .select_related("tenant", "invited_by")
         .order_by("-created_at")
@@ -129,7 +132,9 @@ def accept(user, invitation_id: int) -> Membership:
 
 
 def decline(user, invitation_id: int) -> None:
-    _own_invitation(user, invitation_id).delete()
+    invitation = _own_invitation(user, invitation_id)
+    invitation.declined_at = timezone.now()
+    invitation.save(update_fields=["declined_at"])
 
 
 @transaction.atomic

@@ -7,3 +7,4 @@ celery>=5.4,<6.0
 redis>=5.0,<7.0
 gunicorn>=23.0,<24.0
 whitenoise>=6.7,<7.0
+drf-spectacular>=0.28,<1.0

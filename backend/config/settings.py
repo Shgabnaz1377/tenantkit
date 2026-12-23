@@ -48,6 +48,8 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "rest_framework",
+    "rest_framework_simplejwt.token_blacklist",
+    "drf_spectacular",
     "tenancy",
     "accounts",
     "projects",
@@ -109,6 +111,41 @@ USE_TZ = True
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 
+# --- Cache -----------------------------------------------------------------
+
+# Throttling counters live in the cache, so every gunicorn worker must share
+# one: use Redis in any multi-process deployment. The local-memory default is
+# per process and only meant for development and tests.
+CACHE_URL = os.environ.get("CACHE_URL", "")
+CACHES = {
+    "default": (
+        {"BACKEND": "django.core.cache.backends.redis.RedisCache", "LOCATION": CACHE_URL}
+        if CACHE_URL
+        else {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}
+    )
+}
+
+# --- Security (production) ---------------------------------------------------
+
+# Behind a TLS-terminating proxy (nginx, a load balancer) that sets
+# X-Forwarded-Proto. Only enable this if the proxy always overwrites the header.
+if env_bool("DJANGO_BEHIND_TLS_PROXY"):
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+
+CSRF_TRUSTED_ORIGINS = env_list("DJANGO_CSRF_TRUSTED_ORIGINS")
+SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REFERRER_POLICY = "same-origin"
+X_FRAME_OPTIONS = "DENY"
+
+if not DEBUG:
+    SESSION_COOKIE_SECURE = env_bool("DJANGO_SECURE_COOKIES", default=True)
+    CSRF_COOKIE_SECURE = SESSION_COOKIE_SECURE
+    SECURE_SSL_REDIRECT = env_bool("DJANGO_SSL_REDIRECT", default=False)
+    # Start small; raise to a year (31536000) once HTTPS is known to work everywhere.
+    SECURE_HSTS_SECONDS = env_int("DJANGO_HSTS_SECONDS", 0)
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = env_bool("DJANGO_HSTS_INCLUDE_SUBDOMAINS", default=False)
+    SECURE_HSTS_PRELOAD = env_bool("DJANGO_HSTS_PRELOAD", default=False)
+
 # --- Django REST Framework -------------------------------------------------
 
 REST_FRAMEWORK = {
@@ -117,16 +154,38 @@ REST_FRAMEWORK = {
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
     "PAGE_SIZE": 50,
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
+    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+    # Only the unauthenticated token endpoints are throttled (see accounts.throttles).
+    "DEFAULT_THROTTLE_RATES": {
+        "auth_ip": os.environ.get("THROTTLE_AUTH_IP", "30/min"),
+        "auth_user": os.environ.get("THROTTLE_AUTH_USER", "10/min"),
+    },
+    # How many reverse proxies sit in front of Django. 0 means "use REMOTE_ADDR",
+    # which is the only safe default: X-Forwarded-For is client-controlled.
+    "NUM_PROXIES": env_int("DJANGO_NUM_PROXIES", 0),
 }
 if DEBUG:
     REST_FRAMEWORK["DEFAULT_RENDERER_CLASSES"].append(
         "rest_framework.renderers.BrowsableAPIRenderer"
     )
 
+SPECTACULAR_SETTINGS = {
+    "TITLE": "tenantkit API",
+    "DESCRIPTION": (
+        "Multi-tenant SaaS starter. Sign in with `POST /api/auth/login/`, then send the "
+        "access token as `Authorization: Bearer <token>` and the tenant slug as `X-Tenant`."
+    ),
+    "VERSION": "0.2.0",
+    "SERVE_INCLUDE_SCHEMA": False,
+    "COMPONENT_SPLIT_REQUEST": True,
+}
+
 SIMPLE_JWT = {
     "ACCESS_TOKEN_LIFETIME": timedelta(minutes=env_int("JWT_ACCESS_MINUTES", 15)),
     "REFRESH_TOKEN_LIFETIME": timedelta(days=env_int("JWT_REFRESH_DAYS", 7)),
     "ROTATE_REFRESH_TOKENS": False,
+    # Logout blacklists the refresh token (rest_framework_simplejwt.token_blacklist).
+    "BLACKLIST_AFTER_ROTATION": True,
     "AUTH_HEADER_TYPES": ("Bearer",),
     "UPDATE_LAST_LOGIN": True,
 }
@@ -156,6 +215,10 @@ CELERY_BEAT_SCHEDULE = {
     "archive-stale-projects": {
         "task": "projects.tasks.archive_stale_projects",
         "schedule": crontab(hour=3, minute=0),
+    },
+    "flush-expired-tokens": {
+        "task": "accounts.tasks.flush_expired_tokens",
+        "schedule": crontab(hour=3, minute=30),
     },
 }
 

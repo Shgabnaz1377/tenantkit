@@ -1,12 +1,22 @@
 from django.db import transaction
-from rest_framework import generics, status
+from drf_spectacular.utils import extend_schema, extend_schema_view
+from rest_framework import generics, mixins, status, viewsets
 from rest_framework.exceptions import NotFound
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from . import members
+from .mixins import TenantScopedViewMixin
 from .models import Membership, TenantTheme
 from .permissions import ReadOnlyOrTenantAdmin
-from .serializers import MembershipTenantSerializer, TenantCreateSerializer, TenantThemeSerializer
+from .serializers import (
+    MemberAddSerializer,
+    MemberRoleSerializer,
+    MemberSerializer,
+    MembershipTenantSerializer,
+    TenantCreateSerializer,
+    TenantThemeSerializer,
+)
 from .tasks import onboard_tenant
 
 
@@ -28,6 +38,7 @@ class TenantListCreateView(generics.ListCreateAPIView):
             .order_by("tenant__name")
         )
 
+    @extend_schema(request=TenantCreateSerializer, responses={201: MembershipTenantSerializer})
     def create(self, request, *args, **kwargs):
         serializer = TenantCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -58,3 +69,54 @@ class TenantThemeView(generics.RetrieveUpdateAPIView):
             raise NotFound("No tenant in this request. Use a tenant subdomain or X-Tenant.")
         theme, _ = TenantTheme.objects.select_related("tenant").get_or_create(tenant=tenant)
         return theme
+
+
+@extend_schema_view(
+    create=extend_schema(request=MemberAddSerializer, responses={201: MemberSerializer}),
+    partial_update=extend_schema(request=MemberRoleSerializer, responses=MemberSerializer),
+)
+class MemberViewSet(
+    TenantScopedViewMixin,
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    viewsets.GenericViewSet,
+):
+    """Members of the current tenant.
+
+    Every member can list them. Owners and admins add, re-role and remove
+    members; anyone can remove themselves (leave). The rules are in
+    ``tenancy.members``.
+    """
+
+    serializer_class = MemberSerializer
+    pagination_class = None
+    lookup_value_converter = "int"
+
+    def get_queryset(self):
+        # Membership is not a TenantScopedModel (it *defines* tenancy), so the
+        # tenant filter is explicit here.
+        return (
+            Membership.objects.filter(tenant=self.request.tenant)
+            .select_related("user", "tenant")
+            .order_by("created_at", "id")
+        )
+
+    def create(self, request, *args, **kwargs):
+        payload = MemberAddSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        membership = members.add_member(
+            request.membership, payload.validated_data["user"], payload.validated_data["role"]
+        )
+        return Response(MemberSerializer(membership).data, status=status.HTTP_201_CREATED)
+
+    def partial_update(self, request, *args, **kwargs):
+        payload = MemberRoleSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        membership = members.change_role(
+            request.membership, self.get_object(), payload.validated_data["role"]
+        )
+        return Response(MemberSerializer(membership).data)
+
+    def destroy(self, request, *args, **kwargs):
+        members.remove_member(request.membership, self.get_object())
+        return Response(status=status.HTTP_204_NO_CONTENT)

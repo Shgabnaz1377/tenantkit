@@ -1,4 +1,5 @@
-from rest_framework import viewsets
+from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
+from rest_framework import filters, viewsets
 from rest_framework.permissions import BasePermission
 
 from tenancy.mixins import TenantScopedViewMixin
@@ -16,6 +17,15 @@ class CanDeleteProject(BasePermission):
         return obj.owner_id == request.user.pk or request.membership.can_manage
 
 
+@extend_schema_view(
+    list=extend_schema(
+        parameters=[
+            OpenApiParameter(
+                "status", enum=Project.Status.values, description="Only projects in this status."
+            )
+        ]
+    )
+)
 class ProjectViewSet(TenantScopedViewMixin, viewsets.ModelViewSet):
     """CRUD on the current tenant's projects.
 
@@ -24,6 +34,10 @@ class ProjectViewSet(TenantScopedViewMixin, viewsets.ModelViewSet):
     """
 
     serializer_class = ProjectSerializer
+    lookup_value_converter = "int"
+    filter_backends = [filters.SearchFilter, filters.OrderingFilter]
+    search_fields = ["name", "description"]
+    ordering_fields = ["name", "created_at", "updated_at", "status"]
     permission_classes = [*TenantScopedViewMixin.permission_classes, CanDeleteProject]
 
     def get_queryset(self):

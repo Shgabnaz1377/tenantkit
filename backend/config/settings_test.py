@@ -21,3 +21,10 @@ TENANT_BASE_DOMAIN = "localhost"
 
 # No collected static files in tests; skip WhiteNoise rather than warn on every request.
 MIDDLEWARE = [m for m in MIDDLEWARE if not m.startswith("whitenoise.")]  # noqa: F405
+
+# Generous limits so ordinary tests never hit them; tests/test_throttling.py
+# lowers them on purpose. The cache is cleared before every test (conftest).
+REST_FRAMEWORK = {
+    **REST_FRAMEWORK,  # noqa: F405
+    "DEFAULT_THROTTLE_RATES": {"auth_ip": "1000/min", "auth_user": "1000/min"},
+}

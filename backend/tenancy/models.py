@@ -97,6 +97,24 @@ class TenantScopedManager(models.Manager.from_queryset(TenantScopedQuerySet)):
             )
         return super().get_queryset().filter(tenant=tenant)
 
+    def bulk_create(self, objs, *args, **kwargs):
+        # bulk_create() skips Model.save(), so apply the same tenant rules here.
+        tenant = get_current_tenant()
+        if tenant is None:
+            raise TenantNotSetError(
+                f"{self.model.__name__}.objects.bulk_create() used without an active tenant."
+            )
+        objs = list(objs)
+        for obj in objs:
+            if obj.tenant_id is None:
+                obj.tenant = tenant
+            elif obj.tenant_id != tenant.pk:
+                raise CrossTenantWriteError(
+                    f"bulk_create() got a {self.model.__name__} for tenant {obj.tenant_id} "
+                    f"while tenant {tenant.pk} is active."
+                )
+        return super().bulk_create(objs, *args, **kwargs)
+
 
 class UnscopedManager(models.Manager.from_queryset(TenantScopedQuerySet)):
     """Explicit opt-out for admin, maintenance tasks and migrations."""

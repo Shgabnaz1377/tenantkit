@@ -3,6 +3,7 @@ from django.contrib.auth.models import update_last_login
 from rest_framework import exceptions, serializers
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.settings import api_settings
+from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from tenancy.serializers import MembershipTenantSerializer
@@ -74,7 +75,54 @@ class TenantRefreshSerializer(serializers.Serializer):
         }
 
 
+class LogoutSerializer(serializers.Serializer):
+    """Revoke the SSO refresh token (and, optionally, every other one of the user's).
+
+    Follows RFC 7009: a token that is already invalid, expired or revoked is not
+    an error, because the client's goal (that token no longer works) holds.
+    Access tokens are not revoked; they expire on their own within minutes.
+    """
+
+    refresh = serializers.CharField()
+    everywhere = serializers.BooleanField(default=False)
+
+    def save(self) -> int:
+        try:
+            refresh = RefreshToken(self.validated_data["refresh"])
+        except TokenError:
+            return 0
+        if not self.validated_data["everywhere"]:
+            refresh.blacklist()
+            return 1
+        user_id = refresh.get(api_settings.USER_ID_CLAIM)
+        outstanding = OutstandingToken.objects.filter(
+            user_id=user_id, blacklistedtoken__isnull=True
+        )
+        revoked = [BlacklistedToken(token=token) for token in outstanding]
+        BlacklistedToken.objects.bulk_create(revoked, ignore_conflicts=True)
+        return len(revoked)
+
+
 class MeSerializer(serializers.Serializer):
     id = serializers.IntegerField()
     username = serializers.CharField()
     email = serializers.EmailField()
+
+
+# --- Response shapes (used for the OpenAPI schema) ---------------------------
+
+
+class SessionResponseSerializer(serializers.Serializer):
+    access = serializers.CharField(help_text="Access token for `tenant` (short-lived).")
+    tenant = MembershipTenantSerializer(help_text="The tenant this access token is for.")
+    tenants = MembershipTenantSerializer(many=True, help_text="Every tenant the user is in.")
+
+
+class LoginResponseSerializer(SessionResponseSerializer):
+    refresh = serializers.CharField(help_text="SSO refresh token, valid for every tenant.")
+
+
+class MeResponseSerializer(serializers.Serializer):
+    user = MeSerializer()
+    tenant = MembershipTenantSerializer()
+    tenants = MembershipTenantSerializer(many=True)

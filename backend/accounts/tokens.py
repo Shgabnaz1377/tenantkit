@@ -13,6 +13,7 @@ request, so removing a user from a tenant takes effect immediately.
 from __future__ import annotations
 
 from django.contrib.auth.models import AbstractBaseUser
+from rest_framework.exceptions import PermissionDenied
 from rest_framework_simplejwt.settings import api_settings
 from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 
@@ -31,12 +32,43 @@ def active_memberships(user: AbstractBaseUser):
     )
 
 
+class TwoFactorRequiredByTenant(PermissionDenied):
+    """The tenant asks every member for two-factor sign-in and this one hasn't turned it on."""
+
+    def __init__(self, tenant):
+        super().__init__(
+            {
+                "detail": f"{tenant.name} asks every member to use two-factor sign-in. "
+                "Turn it on on your Account page to open it.",
+                "code": "two_factor_required",
+                "tenant": tenant.slug,
+            }
+        )
+        self.tenant = tenant
+
+
+def blocked_by_two_factor(user: AbstractBaseUser, membership: Membership | None) -> bool:
+    """The tenant asks every member for two-factor sign-in, and this one hasn't turned it on.
+
+    No query unless the tenant asks: the membership comes with its tenant.
+    """
+    if membership is None or not membership.tenant.require_two_factor:
+        return False
+    from .two_factor import is_enabled
+
+    return not is_enabled(user)
+
+
 def find_membership(user: AbstractBaseUser, tenant_slug: str | None) -> Membership | None:
-    """Membership in ``tenant_slug``, or the user's oldest membership when no slug is given."""
+    """Membership in ``tenant_slug``, or, when no slug is given, the user's oldest
+    membership that they can open (skipping tenants that ask for two-factor they lack)."""
     memberships = active_memberships(user)
     if tenant_slug:
         return memberships.filter(tenant__slug=tenant_slug).first()
-    return memberships.first()
+    for membership in memberships:
+        if not blocked_by_two_factor(user, membership):
+            return membership
+    return None
 
 
 def access_token_for(refresh: RefreshToken, membership: Membership | None) -> AccessToken:

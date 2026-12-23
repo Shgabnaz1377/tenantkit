@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { afterLeavingTenant, api, currentMembership, session } from '../auth/session.js'
 import InviteLinks from '../components/InviteLinks.vue'
+import TwoFactorPolicy from '../components/TwoFactorPolicy.vue'
 
 const ROLES = ['member', 'admin', 'owner']
 
@@ -120,6 +121,14 @@ watch(() => session.tenant, load)
           <strong>{{ member.username }}</strong>
           <span v-if="member.is_you" class="badge badge--active">you</span>
           <span v-if="member.email" class="muted small">{{ member.email }}</span>
+          <span
+            v-if="member.two_factor !== null && member.two_factor !== undefined"
+            class="badge"
+            :class="{ 'badge--active': member.two_factor }"
+            data-testid="member-two-factor"
+          >
+            {{ member.two_factor ? 'two-factor on' : 'no two-factor' }}
+          </span>
         </div>
         <div class="list__actions">
           <select
@@ -188,6 +197,7 @@ watch(() => session.tenant, load)
       </template>
 
       <InviteLinks :is-owner="isOwner" />
+      <TwoFactorPolicy :is-owner="isOwner" @changed="load" />
     </template>
   </section>
 </template>

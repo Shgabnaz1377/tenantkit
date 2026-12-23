@@ -523,6 +523,19 @@ them off.
   Restarting setup while it is on is refused, so a stolen session can't swap the app.
   Deleting the account and changing the email address also need a code while it is on.
   The session payload's `user.two_factor` says whether it is.
+- **A tenant can require it.** On the Members page an owner can require two-factor
+  sign-in for every member (`PATCH /api/tenant/security/` with
+  `{require_two_factor, code}`). Changing it either way takes the owner's own code:
+  turning it on needs it on for them anyway, and a stolen session must not turn it off.
+  Both changes go in the activity log. Owners and admins see who has it on, as a badge
+  per member and a count of who doesn't.
+- After that, a member without it can't open the tenant. Their tokens and API keys
+  answer 403 with `code: "two_factor_required"`, and switching in is refused the same
+  way. Sign-in still works and picks a tenant that doesn't ask, or none, so the
+  Account page is always reachable. A banner names the tenants that are waiting, and
+  turning two-factor on goes straight into one. The check costs no query unless the
+  tenant asks, since the membership already comes with its tenant. The session
+  payload's `tenants[].requires_two_factor` says which tenants ask.
 - Someone who lost both their phone and their recovery codes needs an operator: delete
   their row under **Two-factor** in the Django admin (after checking who is asking).
 - The secret is stored as is, because checking a code needs it. Keep database backups
@@ -906,6 +919,8 @@ All endpoints are under `/api/`. "Tenant" means the one resolved from the subdom
 | `POST` | `/tenant/close/` | owner | `{slug, password}` → 204; closes the tenant for everyone |
 | `GET` | `/tenant/export/` | owner | All of the tenant's data as a JSON download |
 | `GET` | `/tenant/plan/` | member | `{plan, label, usage: {members, projects, webhooks: {used, limit}}}` |
+| `GET` | `/tenant/security/` | admin | `{require_two_factor, members_without_two_factor}` |
+| `PATCH` | `/tenant/security/` | owner | `{require_two_factor, code}`; needs two-factor on for the owner |
 | `GET` | `/members/` | member | Members of the tenant, with roles |
 | `GET` | `/invitations/` | owner/admin | Pending invitations to this tenant |
 | `POST` | `/invitations/` | owner/admin | `{user, role?}` invites a username or email address |

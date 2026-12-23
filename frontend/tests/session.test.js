@@ -467,3 +467,67 @@ describe('sign-in links', () => {
     expect(s.fetchMock).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('tenants that ask for two-factor', () => {
+  const BLOCKED = {
+    access: 'acc-none',
+    tenant: null,
+    tenants: [{ slug: 'acme', name: 'Acme', role: 'member', requires_two_factor: true }],
+    user: { username: 'dave', two_factor: false },
+  }
+
+  it('lists the tenants waiting for two-factor', async () => {
+    const s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { refresh: 'r', ...BLOCKED }),
+    })
+    await s.login('dave', 'pw')
+    expect(s.tenantsNeedingTwoFactor().map((t) => t.slug)).toEqual(['acme'])
+  })
+
+  it('a refusal inside the tenant moves the session out of it', async () => {
+    const s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, {
+        ...SESSION,
+        user: { username: 'dave', two_factor: false },
+      }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'GET /api/projects/': jsonResponse(403, {
+        detail: 'Acme asks every member to use two-factor sign-in.',
+        code: 'two_factor_required',
+        tenant: 'acme',
+      }),
+      'POST /api/auth/refresh/': (body, init) => {
+        expect(body).toEqual({ refresh: 'ref-1' })
+        expect(init.headers['X-Tenant']).toBeUndefined()
+        return jsonResponse(200, BLOCKED)
+      },
+    })
+    await s.login('dave', 'pw')
+    expect(s.session.tenant).toBe('acme')
+    await expect(s.api.get('/projects/')).rejects.toThrow('asks every member')
+    expect(s.session.tenant).toBeNull()
+    expect(s.isAuthenticated()).toBe(true)
+  })
+
+  it('turning it on goes into the tenant that was waiting', async () => {
+    let refreshed = 0
+    const s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { refresh: 'r', ...BLOCKED }),
+      'POST /api/auth/2fa/confirm/': jsonResponse(200, {
+        recovery_codes: ['a', 'b'],
+        ...BLOCKED,
+        user: { username: 'dave', two_factor: true },
+      }),
+      'POST /api/auth/refresh/': () => {
+        refreshed += 1
+        return jsonResponse(200, { ...SESSION, user: { username: 'dave', two_factor: true } })
+      },
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+    })
+    await s.login('dave', 'pw')
+    expect(await s.confirmTwoFactor('123456')).toEqual(['a', 'b'])
+    expect(refreshed).toBe(1)
+    expect(s.session.tenant).toBe('acme')
+    expect(s.tenantsNeedingTwoFactor()).toEqual([])
+  })
+})

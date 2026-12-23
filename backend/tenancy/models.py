@@ -25,6 +25,8 @@ class Tenant(models.Model):
     # A key of settings.PLANS (see tenancy/plans.py). Not a choices field, so
     # editing the plans needs no migration.
     plan = models.CharField(max_length=30, default=default_plan)
+    # Members without two-factor sign-in can't open the tenant until they turn it on.
+    require_two_factor = models.BooleanField(default=False)
 
     class Meta:
         ordering = ["name"]

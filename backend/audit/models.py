@@ -24,6 +24,8 @@ class AuditEvent(TenantScopedModel):
         TENANT_CLOSED = "tenant.closed", "Tenant closed"
         TENANT_EXPORTED = "tenant.exported", "Tenant data exported"
         PLAN_CHANGED = "tenant.plan_changed", "Plan changed"
+        TWO_FACTOR_REQUIRED = "tenant.two_factor_required", "Two-factor made required"
+        TWO_FACTOR_OPTIONAL = "tenant.two_factor_optional", "Two-factor made optional"
         AUDIT_EXPORTED = "audit.exported", "Activity log downloaded"
         API_KEY_CREATED = "api_key.created", "API key created"
         API_KEY_REVOKED = "api_key.revoked", "API key revoked"

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
-import { PASSWORD, mailTo, signIn } from './helpers.js'
+import { PASSWORD, mailTo, signIn, switchTenant } from './helpers.js'
 import { freshTotp } from './totp.js'
 
 // One new person, from sign-up to a forgotten password. Serial: each step
@@ -262,6 +262,86 @@ test('picks dark mode on the Account page, and it stays after a reload', async (
   await page.getByLabel('Light', { exact: true }).check()
   await expect(page.locator('html')).toHaveCSS('color-scheme', 'light')
   await expect.poll(background).toBe(light)
+})
+
+async function signUp(page, username, tenantName, password) {
+  await page.goto('/signup')
+  await page.fill('input[name=username]', username)
+  await page.fill('input[name=email]', `${username}@example.com`)
+  await page.fill('input[name=password]', password)
+  await page.fill('input[name=tenant_name]', tenantName)
+  await page.getByRole('button', { name: /create/i }).click()
+  await expect(page).toHaveURL(/\/projects$/)
+}
+
+async function signOutAndIn(page, username, password) {
+  await page.getByRole('button', { name: 'Log out' }).click()
+  await page.fill('input[name=username]', username)
+  await page.fill('input[name=password]', password)
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await page.waitForURL((url) => url.pathname !== '/login')
+}
+
+test('an owner requires two-factor; a member without it is kept out until they turn it on', async ({
+  page,
+}) => {
+  const password = 'policy-passphrase-46'
+  let secret
+  await test.step('the member signs up; the owner signs up and turns on two-factor', async () => {
+    await signUp(page, 'ivan', 'Ivan Shop', password)
+    await page.getByRole('button', { name: 'Log out' }).click()
+    await signUp(page, 'hana', 'Hana Lab', password)
+    await page.getByRole('link', { name: 'Account' }).click()
+    const box = page.getByTestId('two-factor')
+    await box.getByRole('button', { name: 'Turn on two-factor sign-in' }).click()
+    await box.locator('input[name=two_factor_password]').fill(password)
+    await box.getByRole('button', { name: 'Continue' }).click()
+    secret = (await box.getByTestId('two-factor-secret').innerText()).replace(/\s/g, '')
+    await box.locator('input[name=two_factor_code]').fill(await freshTotp(secret, -1))
+    await box.getByRole('button', { name: 'Turn on' }).click()
+    await box.getByRole('button', { name: "I've saved them" }).click()
+  })
+
+  await test.step('the owner invites ivan and requires two-factor', async () => {
+    await page.getByRole('link', { name: 'Members' }).click()
+    await page.fill('input[name=user]', 'ivan')
+    await page.getByRole('button', { name: 'Invite' }).click()
+    const policy = page.getByTestId('two-factor-policy')
+    await expect(policy.getByTestId('policy-state')).toContainText('Optional')
+    await policy.locator('input[name=policy_code]').fill(await freshTotp(secret))
+    await policy.getByRole('button', { name: 'Require it for everyone' }).click()
+    await expect(policy.getByTestId('policy-state')).toContainText('Required')
+    await expect(page.getByTestId('member-two-factor')).toHaveText('two-factor on')
+  })
+
+  await test.step('ivan accepts, but cannot open the tenant without two-factor', async () => {
+    await signOutAndIn(page, 'ivan', password)
+    await page.goto('/tenants')
+    const offer = page.locator('.list__item', { hasText: 'Hana Lab' }).filter({
+      has: page.getByRole('button', { name: 'Accept' }),
+    })
+    await offer.getByRole('button', { name: 'Accept' }).click()
+    await expect(page.getByTestId('two-factor-required')).toContainText(
+      'Hana Lab asks every member to use two-factor sign-in',
+    )
+    await page.selectOption('[data-testid=tenant-switcher]', 'hana-lab')
+    await expect(page.getByRole('alert')).toContainText('Hana Lab asks every member')
+    await expect(page.locator('.brand__name')).toHaveText('Ivan Shop')
+  })
+
+  await test.step('after turning it on, ivan gets in', async () => {
+    await page.getByTestId('two-factor-required').getByRole('link', { name: 'Turn it on' }).click()
+    const box = page.getByTestId('two-factor')
+    await box.getByRole('button', { name: 'Turn on two-factor sign-in' }).click()
+    await box.locator('input[name=two_factor_password]').fill(password)
+    await box.getByRole('button', { name: 'Continue' }).click()
+    const mine = (await box.getByTestId('two-factor-secret').innerText()).replace(/\s/g, '')
+    await box.locator('input[name=two_factor_code]').fill(await freshTotp(mine, -1))
+    await box.getByRole('button', { name: 'Turn on' }).click()
+    await box.getByRole('button', { name: "I've saved them" }).click()
+    await expect(page.getByTestId('two-factor-required')).toHaveCount(0)
+    await switchTenant(page, 'hana-lab', 'Hana Lab')
+  })
 })
 
 test('signs in with an emailed link, once', async ({ page }) => {

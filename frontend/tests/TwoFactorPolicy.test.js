@@ -1,0 +1,77 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { reactive } from 'vue'
+import { ApiError } from '../src/api/client.js'
+
+const mocks = vi.hoisted(() => ({ get: vi.fn(), patch: vi.fn() }))
+const session = reactive({ tenant: 'acme', user: { two_factor: true } })
+vi.mock('../src/auth/session.js', () => ({ api: mocks, session }))
+
+const { default: TwoFactorPolicy } = await import('../src/components/TwoFactorPolicy.vue')
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  session.user = { two_factor: true }
+})
+enableAutoUnmount(afterEach)
+
+async function mountIt(isOwner = true) {
+  const wrapper = mount(TwoFactorPolicy, { props: { isOwner } })
+  await flushPromises()
+  return wrapper
+}
+
+describe('TwoFactorPolicy', () => {
+  it('shows the setting and who lacks it', async () => {
+    mocks.get.mockResolvedValueOnce({ require_two_factor: false, members_without_two_factor: 2 })
+    const wrapper = await mountIt()
+    expect(mocks.get).toHaveBeenCalledWith('/tenant/security/')
+    expect(wrapper.get('[data-testid=policy-state]').text()).toContain('Optional')
+    expect(wrapper.get('[data-testid=policy-count]').text()).toMatch(
+      /2 members don’t have it on\.$/,
+    )
+  })
+
+  it('an owner requires it with a code, and the page reloads its members', async () => {
+    mocks.get.mockResolvedValueOnce({ require_two_factor: false, members_without_two_factor: 1 })
+    mocks.patch.mockResolvedValueOnce({ require_two_factor: true, members_without_two_factor: 1 })
+    const wrapper = await mountIt()
+    await wrapper.get('input[name=policy_code]').setValue(' 123456 ')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.patch).toHaveBeenCalledWith('/tenant/security/', {
+      require_two_factor: true,
+      code: '123456',
+    })
+    expect(wrapper.get('[data-testid=policy-state]').text()).toContain('Required')
+    expect(wrapper.get('[data-testid=policy-count]').text()).toContain('locked out')
+    expect(wrapper.get('button').text()).toBe('Make it optional')
+    expect(wrapper.emitted('changed')).toHaveLength(1)
+  })
+
+  it('shows a wrong code', async () => {
+    mocks.get.mockResolvedValueOnce({ require_two_factor: false, members_without_two_factor: 0 })
+    mocks.patch.mockRejectedValueOnce(new ApiError(400, { code: ["That code doesn't match."] }))
+    const wrapper = await mountIt()
+    await wrapper.get('input[name=policy_code]').setValue('000000')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.get('[role=alert]').text()).toBe("That code doesn't match.")
+    expect(wrapper.emitted('changed')).toBeUndefined()
+  })
+
+  it('an owner without two-factor is told to turn it on first', async () => {
+    session.user = { two_factor: false }
+    mocks.get.mockResolvedValueOnce({ require_two_factor: false, members_without_two_factor: 1 })
+    const wrapper = await mountIt()
+    expect(wrapper.find('form').exists()).toBe(false)
+    expect(wrapper.text()).toContain('your own account first')
+  })
+
+  it('admins only read it', async () => {
+    mocks.get.mockResolvedValueOnce({ require_two_factor: true, members_without_two_factor: 0 })
+    const wrapper = await mountIt(false)
+    expect(wrapper.find('form').exists()).toBe(false)
+    expect(wrapper.find('[data-testid=policy-count]').exists()).toBe(false)
+  })
+})

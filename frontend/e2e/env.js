@@ -17,5 +17,8 @@ export const backendEnv = {
   CELERY_TASK_ALWAYS_EAGER: '1',
   EMAIL_BACKEND: 'django.core.mail.backends.filebased.EmailBackend',
   EMAIL_FILE_PATH: mailDir,
+  // Every test signs in from the same address; the real limit (30/min) would trip
+  // as the suite grows. The per-username limit stays as configured.
+  THROTTLE_AUTH_IP: '600/min',
   DATABASE_URL: process.env.E2E_DATABASE_URL ?? `sqlite:///${backendDir}/e2e.sqlite3`,
 }

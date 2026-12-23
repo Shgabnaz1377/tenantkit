@@ -148,6 +148,16 @@ export async function login(username, password, tenant) {
   const target = state.hostTenant ?? tenant
   if (target) body.tenant = target
   const data = await api.post('/auth/login/', body, { auth: false })
+  // Two-factor on: no session yet. The caller asks for a code and calls loginWithCode.
+  if (data.two_factor_required) return data
+  applySession(data)
+  await loadTheme()
+  return data
+}
+
+/** Second step of a two-factor sign-in: the challenge from login() plus a code. */
+export async function loginWithCode(challenge, code) {
+  const data = await api.post('/auth/login/2fa/', { challenge, code }, { auth: false })
   applySession(data)
   await loadTheme()
   return data
@@ -313,8 +323,8 @@ export async function changePassword(currentPassword, newPassword) {
 }
 
 /** Ask to move the account to `email`; it changes once that address confirms. */
-export async function requestEmailChange(email, password) {
-  await api.post('/auth/email/', { email, password })
+export async function requestEmailChange(email, password, code) {
+  await api.post('/auth/email/', { email, password, ...(code ? { code } : {}) })
 }
 
 /** Confirm the new address from its link; refreshes the session if signed in here. */
@@ -338,8 +348,9 @@ export async function closeTenant(slug, password) {
 }
 
 /** Delete the account. Returns the slugs of tenants closed with it. */
-export async function deleteAccount(password) {
-  const { closed_tenants: closed } = await api.post('/auth/account/delete/', { password })
+export async function deleteAccount(password, code) {
+  const body = { password, ...(code ? { code } : {}) }
+  const { closed_tenants: closed } = await api.post('/auth/account/delete/', body)
   clearSession()
   return closed
 }
@@ -354,4 +365,35 @@ export function exportTenant() {
 /** Everything the app holds about the signed-in user. */
 export function exportAccount() {
   return api.get('/auth/account/export/')
+}
+
+// --- Two-factor sign-in --------------------------------------------------------------
+
+export function twoFactorStatus() {
+  return api.get('/auth/2fa/')
+}
+
+/** Returns {secret, otpauth_uri} to put into an authenticator app. */
+export function beginTwoFactor(password) {
+  return api.post('/auth/2fa/setup/', { password })
+}
+
+/** Turns two-factor on. Other devices are signed out; this one gets a new session.
+ * Returns the recovery codes, which are shown only now. */
+export async function confirmTwoFactor(code) {
+  const { recovery_codes: codes, ...data } = await api.post('/auth/2fa/confirm/', { code })
+  applySession(data)
+  return codes
+}
+
+export async function disableTwoFactor(password, code) {
+  await api.post('/auth/2fa/disable/', { password, code })
+  if (state.user) {
+    state.user = { ...state.user, two_factor: false }
+    persist()
+  }
+}
+
+export async function newRecoveryCodes(password, code) {
+  return (await api.post('/auth/2fa/recovery-codes/', { password, code })).recovery_codes
 }

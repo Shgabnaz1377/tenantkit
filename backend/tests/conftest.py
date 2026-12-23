@@ -70,6 +70,7 @@ def client_for(login):
         tokens = login(username, tenant)
         client = APIClient()
         client.credentials(HTTP_AUTHORIZATION=f"Bearer {tokens['access']}", HTTP_X_TENANT=tenant)
+        client._refresh = tokens["refresh"]
         return client
 
     return _client_for

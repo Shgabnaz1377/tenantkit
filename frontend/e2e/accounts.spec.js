@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
 import { mailTo } from './helpers.js'
+import { totp } from './totp.js'
 
 // One new person, from sign-up to a forgotten password. Serial: each step
 // builds on the one before.
@@ -149,5 +150,72 @@ test('closes a tenant, then deletes the account', async ({ page }) => {
     await page.fill('input[name=password]', password)
     await page.getByRole('button', { name: 'Sign in' }).click()
     await expect(page.getByRole('alert')).toBeVisible()
+  })
+})
+
+test('turns on two-factor sign-in and signs in with a code, then a recovery code', async ({
+  page,
+}) => {
+  const password = 'two-factor-passphrase-45'
+  await page.goto('/signup')
+  await page.fill('input[name=username]', 'gail')
+  await page.fill('input[name=email]', 'gail@example.com')
+  await page.fill('input[name=password]', password)
+  await page.fill('input[name=tenant_name]', 'Gail Works')
+  await page.getByRole('button', { name: /create/i }).click()
+  await expect(page).toHaveURL(/\/projects$/)
+
+  let secret
+  let recovery
+  await test.step('set up the authenticator app', async () => {
+    await page.getByRole('link', { name: 'Account' }).click()
+    const box = page.getByTestId('two-factor')
+    await box.getByRole('button', { name: 'Turn on two-factor sign-in' }).click()
+    await box.locator('input[name=two_factor_password]').fill(password)
+    await box.getByRole('button', { name: 'Continue' }).click()
+    secret = (await box.getByTestId('two-factor-secret').innerText()).replace(/\s/g, '')
+    // The previous step's code: the login below then uses a fresh one.
+    await box.locator('input[name=two_factor_code]').fill(totp(secret, -1))
+    await box.getByRole('button', { name: 'Turn on' }).click()
+    const codes = box.getByTestId('recovery-codes')
+    await expect(codes).toBeVisible()
+    recovery = (await codes.locator('code').allInnerTexts())[0]
+    await box.getByRole('button', { name: "I've saved them" }).click()
+    await expect(box.getByTestId('two-factor-status')).toContainText('On')
+  })
+
+  const signIn = async () => {
+    await page.getByRole('button', { name: 'Log out' }).click()
+    await page.fill('input[name=username]', 'gail')
+    await page.fill('input[name=password]', password)
+    await page.getByRole('button', { name: 'Sign in' }).click()
+    await expect(page.getByTestId('code-step')).toBeVisible()
+  }
+
+  await test.step('the password alone is not enough', async () => {
+    await signIn()
+    await page.fill('input[name=code]', totp(secret))
+    await page.getByRole('button', { name: 'Verify' }).click()
+    await expect(page).toHaveURL(/\/projects$/)
+  })
+
+  await test.step('a recovery code works when the phone is lost', async () => {
+    await signIn()
+    await page.fill('input[name=code]', recovery)
+    await page.getByRole('button', { name: 'Verify' }).click()
+    await expect(page.getByTestId('recovery-left')).toContainText('9 left')
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await expect(page).toHaveURL(/\/projects$/)
+  })
+
+  await test.step('deleting the account needs a code too', async () => {
+    await page.getByRole('link', { name: 'Account' }).click()
+    const zone = page.getByTestId('delete-account')
+    await zone.getByRole('button', { name: 'Delete my account…' }).click()
+    await zone.locator('input[name=delete_password]').fill(password)
+    await zone.locator('input[name=delete_code]').fill('000000')
+    await zone.locator('input[name=delete_sure]').check()
+    await zone.getByRole('button', { name: 'Delete account' }).click()
+    await expect(zone.locator('.field-error')).toContainText("doesn't match")
   })
 })

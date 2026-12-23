@@ -42,3 +42,51 @@ class VerifiedEmail(models.Model):
 
     def __str__(self) -> str:
         return f"{self.user} verified {self.email}"
+
+
+class TwoFactor(models.Model):
+    """A user's authenticator app (TOTP, RFC 6238).
+
+    The row exists from setup; two-factor sign-in is on once ``confirmed_at``
+    is set, which needs a code from the app, so a mistyped key can't lock the
+    user out. ``last_step`` is the newest 30-second step a code was accepted
+    for: a code is never accepted twice, so one seen over a shoulder or in a
+    log is useless.
+
+    The secret is stored as is, because checking a code needs it. Anyone who
+    can read this table can mint codes; keep database backups as private as
+    the password hashes (which an attacker would need as well).
+    """
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        primary_key=True,
+        related_name="two_factor",
+    )
+    secret = models.CharField(max_length=64)
+    confirmed_at = models.DateTimeField(null=True, blank=True)
+    last_step = models.BigIntegerField(default=0)
+
+    def __str__(self) -> str:
+        state = "on" if self.confirmed_at else "being set up"
+        return f"Two-factor sign-in for {self.user}: {state}"
+
+
+class RecoveryCode(models.Model):
+    """A one-time code for signing in without the authenticator app. Only a
+    hash is kept; the user sees the codes once, when they are made."""
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="recovery_codes"
+    )
+    code_hash = models.CharField(max_length=64)
+    used_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["user", "code_hash"], name="unique_recovery_code")
+        ]
+
+    def __str__(self) -> str:
+        return f"Recovery code for {self.user}{' (used)' if self.used_at else ''}"

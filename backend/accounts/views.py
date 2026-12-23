@@ -2,7 +2,7 @@ from django.conf import settings
 from django.contrib.auth import password_validation
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
-from drf_spectacular.utils import OpenApiResponse, extend_schema
+from drf_spectacular.utils import OpenApiResponse, PolymorphicProxySerializer, extend_schema
 from rest_framework import status
 from rest_framework.exceptions import AuthenticationFailed, NotFound, Throttled, ValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -15,7 +15,7 @@ from tenancy.lifecycle import delete_account
 from tenancy.permissions import IsTenantMember
 from tenancy.serializers import MembershipTenantSerializer
 
-from . import emails
+from . import emails, two_factor
 from .serializers import (
     ChangeEmailSerializer,
     ChangePasswordSerializer,
@@ -29,10 +29,19 @@ from .serializers import (
     MeSerializer,
     PasswordResetConfirmSerializer,
     PasswordResetRequestSerializer,
+    RecoveryCodesResponseSerializer,
     ResendVerificationResponseSerializer,
     SessionResponseSerializer,
     SignupSerializer,
     TenantRefreshSerializer,
+    TwoFactorChallengeSerializer,
+    TwoFactorConfirmSerializer,
+    TwoFactorDisableSerializer,
+    TwoFactorLoginResponseSerializer,
+    TwoFactorLoginSerializer,
+    TwoFactorSetupResponseSerializer,
+    TwoFactorSetupSerializer,
+    TwoFactorStatusSerializer,
     VerifyEmailSerializer,
     new_session,
 )
@@ -61,7 +70,11 @@ class LoginView(PublicAuthView):
         tags=["auth"],
         request=LoginSerializer,
         responses={
-            200: LoginResponseSerializer,
+            200: PolymorphicProxySerializer(
+                component_name="LoginResult",
+                serializers=[LoginResponseSerializer, TwoFactorChallengeSerializer],
+                resource_type_field_name=None,
+            ),
             401: OpenApiResponse(description="Wrong username or password."),
             403: OpenApiResponse(description="Not a member of the requested tenant."),
             429: OpenApiResponse(description="Too many attempts; see Retry-After."),
@@ -81,6 +94,27 @@ class LoginView(PublicAuthView):
             limit.release()  # Anything else (403, 400, a crash) isn't a password guess.
             raise
         limit.release()
+        return Response(serializer.validated_data)
+
+
+class TwoFactorLoginView(PublicAuthView):
+    """Second step of signing in with two-factor on: the challenge plus a code."""
+
+    throttle_classes = [AuthIPThrottle]
+
+    @extend_schema(
+        tags=["auth"],
+        request=TwoFactorLoginSerializer,
+        responses={
+            200: TwoFactorLoginResponseSerializer,
+            400: OpenApiResponse(description="Wrong code."),
+            401: OpenApiResponse(description="The challenge expired or the password changed."),
+            429: OpenApiResponse(description="Too many wrong codes; see Retry-After."),
+        },
+    )
+    def post(self, request):
+        serializer = TwoFactorLoginSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
         return Response(serializer.validated_data)
 
 
@@ -268,6 +302,7 @@ class ChangeEmailView(AccountView):
         serializer = ChangeEmailSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         self.check_password(request.user, serializer.validated_data["password"], "password")
+        two_factor.require_code_if_enabled(request.user, serializer.validated_data.get("code"))
         try:
             emails.request_email_change(request.user, serializer.validated_data["email"])
         except emails.Cooldown as exc:
@@ -310,6 +345,7 @@ class DeleteAccountView(AccountView):
         serializer = DeleteAccountSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         self.check_password(request.user, serializer.validated_data["password"], "password")
+        two_factor.require_code_if_enabled(request.user, serializer.validated_data.get("code"))
         closed = delete_account(request.user)
         return Response({"closed_tenants": closed})
 
@@ -331,6 +367,109 @@ class ExportAccountView(AccountView):
     )
     def get(self, request):
         return attachment(export_account(request.user), f"{request.user.get_username()}-data")
+
+
+class TwoFactorStatusView(AccountView):
+    @extend_schema(tags=["account"], responses={200: TwoFactorStatusSerializer})
+    def get(self, request):
+        return Response(
+            {
+                "enabled": two_factor.is_enabled(request.user),
+                "recovery_codes_left": two_factor.recovery_codes_left(request.user),
+            }
+        )
+
+
+class TwoFactorSetupView(AccountView):
+    """Start setting up an authenticator app. Nothing changes until it is confirmed."""
+
+    @extend_schema(
+        tags=["account"],
+        request=TwoFactorSetupSerializer,
+        responses={
+            200: TwoFactorSetupResponseSerializer,
+            400: OpenApiResponse(description="Wrong password, or two-factor is already on."),
+        },
+    )
+    def post(self, request):
+        serializer = TwoFactorSetupSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        self.check_password(request.user, serializer.validated_data["password"], "password")
+        return Response(two_factor.begin_setup(request.user))
+
+
+class TwoFactorConfirmView(AccountView):
+    """Turn two-factor on with a first code. Other devices are signed out."""
+
+    @extend_schema(
+        tags=["account"],
+        request=TwoFactorConfirmSerializer,
+        responses={
+            200: OpenApiResponse(
+                description="`recovery_codes` (shown once) plus a new session for this device."
+            ),
+            400: OpenApiResponse(description="Wrong code, or no setup started."),
+        },
+    )
+    def post(self, request):
+        serializer = TwoFactorConfirmSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user = request.user
+        limit = two_factor.TwoFactorFailureLimit(user.get_username())
+        if not limit.reserve():
+            raise Throttled(wait=limit.wait())
+        try:
+            with transaction.atomic():
+                codes = two_factor.confirm_setup(user, serializer.validated_data["code"])
+                # A session someone else opened before must not outlive the switch.
+                end_all_sessions(user.pk)
+        except ValidationError as exc:
+            if "code" not in exc.detail:
+                limit.release()  # Not a guess (no setup started).
+            raise
+        limit.release()
+        session = new_session(user, getattr(request, "membership", None))
+        return Response({"recovery_codes": codes, **session})
+
+
+class TwoFactorDisableView(AccountView):
+    """Turn two-factor off. Needs the password and a code (or a recovery code)."""
+
+    @extend_schema(
+        tags=["account"],
+        request=TwoFactorDisableSerializer,
+        responses={204: None, 400: OpenApiResponse(description="Wrong password or code.")},
+    )
+    def post(self, request):
+        serializer = TwoFactorDisableSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user = request.user
+        self.check_password(user, serializer.validated_data["password"], "password")
+        two_factor.check_code(user, serializer.validated_data["code"])
+        two_factor.disable(user)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class RecoveryCodesView(AccountView):
+    """Replace the recovery codes (the old ones stop working)."""
+
+    @extend_schema(
+        tags=["account"],
+        request=TwoFactorDisableSerializer,
+        responses={
+            200: RecoveryCodesResponseSerializer,
+            400: OpenApiResponse(description="Wrong password or code, or two-factor is off."),
+        },
+    )
+    def post(self, request):
+        serializer = TwoFactorDisableSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user = request.user
+        self.check_password(user, serializer.validated_data["password"], "password")
+        if not two_factor.is_enabled(user):
+            raise ValidationError({"detail": "Two-factor sign-in is off."})
+        two_factor.check_code(user, serializer.validated_data["code"])
+        return Response({"recovery_codes": two_factor.new_recovery_codes(user)})
 
 
 class MeView(APIView):

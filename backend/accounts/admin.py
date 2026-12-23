@@ -1,0 +1,31 @@
+from django.contrib import admin
+
+from .models import TwoFactor
+
+
+@admin.register(TwoFactor)
+class TwoFactorAdmin(admin.ModelAdmin):
+    """Lets an operator reset two-factor for someone who lost their phone and their
+    recovery codes: deleting the row turns it off (check who is asking first)."""
+
+    list_display = ["user", "confirmed_at"]
+    search_fields = ["user__username", "user__email"]
+    fields = ["user", "confirmed_at"]  # Never show the secret.
+    readonly_fields = fields
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def delete_model(self, request, obj):
+        from .two_factor import disable
+
+        disable(obj.user)
+
+    def delete_queryset(self, request, queryset):
+        from .two_factor import disable
+
+        for device in queryset.select_related("user"):
+            disable(device.user)

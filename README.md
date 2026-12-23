@@ -290,6 +290,7 @@ important case, which is removing a user from a tenant.
 | `THROTTLE_AUTH_USER_FAILURES` | login | failed attempts only, per username | 10/min |
 | `THROTTLE_AUTH_REFRESH` | refresh, logout | every call, per client IP | 300/min |
 | `THROTTLE_EXPORT` | tenant and account export | every call, per user | 10/hour |
+| `THROTTLE_TWO_FACTOR_FAILURES` | two-factor codes | wrong codes only, per username | 20/day |
 
 The per-username limit is what stops many IPs guessing one account's password. Each
 attempt reserves a slot with an atomic cache increment before the password is checked,
@@ -355,6 +356,35 @@ page and accepts or declines it. Invitations expire after `INVITATION_EXPIRY_DAY
 Invited people with a confirmed address also get an email (see Email below). An
 address with no account yet gets nothing: binding an invitation to an account created
 later would need that account's address confirmed first, and is left as an extension.
+
+### Two-factor sign-in
+
+- Any user can add an authenticator app (TOTP, RFC 6238: 6 digits, 30 seconds, SHA-1,
+  which every app supports) on the Account page. It is written with the standard
+  library only, in `accounts/two_factor.py`.
+- Setup takes the password, shows a key (and an `otpauth://` link), and only turns on
+  once a code from the app matches, so a mistyped key can't lock anyone out. Turning
+  it on signs out every other device and returns ten one-time recovery codes, shown
+  once and stored only as hashes.
+- With it on, a correct password at `POST /api/auth/login/` returns
+  `{two_factor_required: true, challenge}` instead of tokens. `POST /api/auth/login/2fa/`
+  with the challenge and a code (or a recovery code) returns the session. The challenge
+  is signed, lasts five minutes and dies if the password changes.
+- A code is accepted one step either side of now (clock drift) and never twice. Wrong
+  codes count against their own per-user limit (`THROTTLE_TWO_FACTOR_FAILURES`,
+  default 20 a day), on top of the IP limit. Someone who already has the password then
+  has about a 2% chance a year of guessing a code; lower it for accounts that matter
+  more.
+- Turning it off, or making new recovery codes, needs the password and a code.
+  Restarting setup while it is on is refused, so a stolen session can't swap the app.
+  Deleting the account and changing the email address also need a code while it is on.
+  The session payload's `user.two_factor` says whether it is.
+- Someone who lost both their phone and their recovery codes needs an operator: delete
+  their row under **Two-factor** in the Django admin (after checking who is asking).
+- The secret is stored as is, because checking a code needs it. Keep database backups
+  as private as the password hashes.
+- The Django admin's own login doesn't ask for a code. Keep `/admin/` off the public
+  internet, or put it behind your SSO.
 
 ### Email: verification, password reset, invitations
 
@@ -504,7 +534,8 @@ All endpoints are under `/api/`. "Tenant" means the one resolved from the subdom
 | `GET` | `/health/ready/` | none | Readiness probe: 503 when the database is down |
 | `GET` | `/docs/` · `/schema/` | none | Swagger UI · OpenAPI 3 schema |
 | `POST` | `/auth/signup/` | none | `{username, email, password, tenant_slug, tenant_name}` → same as login, 201 |
-| `POST` | `/auth/login/` | none | `{username, password, tenant?}` → `{access, refresh, tenant, tenants}` |
+| `POST` | `/auth/login/` | none | `{username, password, tenant?}` → `{access, refresh, tenant, tenants}`, or `{two_factor_required, challenge}` |
+| `POST` | `/auth/login/2fa/` | none | `{challenge, code}` → same as login |
 | `POST` | `/auth/refresh/` | none | `{refresh, tenant?}` → `{access, tenant, tenants}`; also used to switch tenant |
 | `POST` | `/auth/logout/` | none | `{refresh, everywhere?}` → 204; revokes the refresh token(s) |
 | `GET` | `/auth/me/` | member | Current user, current membership, all memberships |
@@ -517,6 +548,11 @@ All endpoints are under `/api/`. "Tenant" means the one resolved from the subdom
 | `POST` | `/auth/email/confirm/` | none | `{token}` from that link → 204; the address changes |
 | `POST` | `/auth/account/delete/` | user | `{password}` → `{closed_tenants}`; the account is gone |
 | `GET` | `/auth/account/export/` | user | Your data in every tenant, as a JSON download |
+| `GET` | `/auth/2fa/` | user | `{enabled, recovery_codes_left}` |
+| `POST` | `/auth/2fa/setup/` | user | `{password}` → `{secret, otpauth_uri}` |
+| `POST` | `/auth/2fa/confirm/` | user | `{code}` → `{recovery_codes}` plus a new session; other devices signed out |
+| `POST` | `/auth/2fa/disable/` | user | `{password, code}` → 204 |
+| `POST` | `/auth/2fa/recovery-codes/` | user | `{password, code}` → `{recovery_codes}`; the old ones stop working |
 | `GET` | `/tenants/` | user | Tenants the user belongs to (with role) |
 | `POST` | `/tenants/` | user | `{slug, name}` creates a tenant; the caller becomes owner; onboarding is queued |
 | `GET` | `/tenant/current/` | none | `{tenant, name}` for this host or `X-Tenant`; `null` on the main site |

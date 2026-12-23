@@ -75,7 +75,9 @@ export function fieldErrors(error) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return {}
   const result = {}
   for (const [field, messages] of Object.entries(data)) {
-    if (field === 'detail' || field === 'code') continue
+    if (field === 'detail') continue
+    // A string `code` names the error (e.g. "sole_owner"); a list is a field called code.
+    if (field === 'code' && !Array.isArray(messages)) continue
     result[field] = [].concat(messages).join(' ')
   }
   return result

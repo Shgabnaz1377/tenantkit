@@ -168,6 +168,7 @@ def test_session_payload_names_the_user(alice, login, api):
         "username": "alice",
         "email": "alice@example.com",
         "email_verified": False,
+        "two_factor": False,
     }
     refreshed = api.post("/api/auth/refresh/", {"refresh": data["refresh"]}, format="json")
     assert refreshed.json()["user"]["username"] == "alice"

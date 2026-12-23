@@ -237,6 +237,20 @@ select:focus,
   border-color: var(--tk-color-border);
 }
 
+.codes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+  gap: 0.25rem 1rem;
+  padding: 0;
+  list-style: none;
+}
+
+.secret {
+  font-size: 1.1rem;
+  letter-spacing: 0.05em;
+  word-break: break-all;
+}
+
 .export {
   display: flex;
   flex-wrap: wrap;

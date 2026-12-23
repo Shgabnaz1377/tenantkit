@@ -12,11 +12,13 @@ vi.mock('../src/auth/session.js', () => ({
   changePassword,
   deleteAccount,
   exportAccount,
+  twoFactorStatus: async () => ({ enabled: false, recovery_codes_left: 0 }),
   requestEmailChange,
   session: { user: { username: 'alice', email: 'alice@example.com', email_verified: true } },
 }))
 
 const { default: AccountView } = await import('../src/views/AccountView.vue')
+const { session } = await import('../src/auth/session.js')
 
 async function fillPassword(wrapper, { current = 'old', next = 'new-pass', confirm = next } = {}) {
   await wrapper.find('input[name=current_password]').setValue(current)
@@ -66,7 +68,7 @@ describe('AccountView', () => {
     await wrapper.find('input[name=email_password]').setValue('pw')
     await wrapper.findAll('form')[1].trigger('submit')
     await flushPromises()
-    expect(requestEmailChange).toHaveBeenCalledWith('new@example.com', 'pw')
+    expect(requestEmailChange).toHaveBeenCalledWith('new@example.com', 'pw', '')
     expect(wrapper.find('[data-testid=email-change-sent]').text()).toContain('new@example.com')
   })
 
@@ -82,7 +84,7 @@ describe('AccountView', () => {
     expect(submit.attributes('disabled')).toBeUndefined()
     await zone.find('form').trigger('submit')
     await flushPromises()
-    expect(deleteAccount).toHaveBeenCalledWith('pw')
+    expect(deleteAccount).toHaveBeenCalledWith('pw', '')
     expect(push).toHaveBeenCalledWith({ name: 'login', query: { deleted: 'solo' } })
   })
 
@@ -102,5 +104,24 @@ describe('AccountView', () => {
     await flushPromises()
     expect(zone.find('[role=alert]').text()).toContain('Acme')
     expect(push).not.toHaveBeenCalled()
+  })
+
+  it('asks for a code too when two-factor is on', async () => {
+    session.user.two_factor = true
+    try {
+      deleteAccount.mockResolvedValueOnce([])
+      const wrapper = mount(AccountView)
+      expect(wrapper.find('input[name=email_code]').exists()).toBe(true)
+      const zone = wrapper.find('[data-testid=delete-account]')
+      await zone.find('button').trigger('click')
+      await zone.find('input[name=delete_password]').setValue('pw')
+      await zone.find('input[name=delete_code]').setValue(' 123456 ')
+      await zone.find('input[name=delete_sure]').setValue(true)
+      await zone.find('form').trigger('submit')
+      await flushPromises()
+      expect(deleteAccount).toHaveBeenCalledWith('pw', '123456')
+    } finally {
+      session.user.two_factor = false
+    }
   })
 })

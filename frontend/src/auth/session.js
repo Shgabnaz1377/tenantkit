@@ -106,6 +106,21 @@ export function setTheme(theme) {
   applyTheme(state.theme)
 }
 
+/** Create an account and its first tenant; the response signs the user straight in. */
+export async function signup({ username, email, password, tenantSlug, tenantName }) {
+  const body = {
+    username,
+    email,
+    password,
+    tenant_slug: tenantSlug,
+    tenant_name: tenantName,
+  }
+  const data = await api.post('/auth/signup/', body, { auth: false, tenant: false })
+  applySession(data)
+  await loadTheme()
+  return data
+}
+
 export async function login(username, password, tenant) {
   const body = { username, password }
   const target = state.hostTenant ?? tenant
@@ -125,7 +140,8 @@ export async function refreshAccess(tenant = state.tenant) {
     applySession(await api.post('/auth/refresh/', body, { auth: false, retry: false }))
     return true
   } catch (error) {
-    if (error.status === 401) logout()
+    // The refresh token itself is dead (expired or revoked): nothing to revoke.
+    if (error.status === 401) clearSession()
     return false
   }
 }
@@ -153,7 +169,29 @@ export async function createTenant(slug, name) {
   return membership
 }
 
-export function logout() {
+/**
+ * After the user left (or was removed from) the current tenant: move to
+ * another tenant they still belong to, or end the session if there is none.
+ * Returns the new tenant slug, or null when the session ended.
+ */
+export async function afterLeavingTenant() {
+  try {
+    // No tenant in the body or header: the server picks the oldest membership.
+    const data = await api.post(
+      '/auth/refresh/',
+      { refresh: state.refresh },
+      { auth: false, tenant: false, retry: false },
+    )
+    applySession(data)
+    await loadTheme()
+    return state.tenant
+  } catch {
+    await logout()
+    return null
+  }
+}
+
+function clearSession() {
   state.access = null
   state.refresh = null
   state.tenant = null
@@ -161,4 +199,20 @@ export function logout() {
   persist()
   resetTheme()
   state.theme = resolveTheme()
+}
+
+/**
+ * Sign out. The refresh token is revoked on the server first (best effort:
+ * the local session ends even when the server can't be reached).
+ * `everywhere: true` also signs out every other device.
+ */
+export async function logout({ everywhere = false } = {}) {
+  const refresh = state.refresh
+  clearSession()
+  if (!refresh) return
+  try {
+    await api.post('/auth/logout/', { refresh, everywhere }, { auth: false, tenant: false })
+  } catch {
+    // Offline or server error: the token still expires on its own.
+  }
 }

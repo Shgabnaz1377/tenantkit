@@ -1,0 +1,80 @@
+import { describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+
+function jsonResponse(status, body) {
+  return { ok: status >= 200 && status < 300, status, json: async () => body }
+}
+
+const MEMBERS = [
+  { id: 1, user_id: 10, username: 'alice', email: 'a@x.io', role: 'owner', is_you: false },
+  { id: 2, user_id: 11, username: 'carol', email: 'c@x.io', role: 'admin', is_you: false },
+  { id: 3, user_id: 12, username: 'dave', email: '', role: 'member', is_you: false },
+]
+
+async function mountAs(role, you) {
+  vi.resetModules()
+  localStorage.clear()
+  const members = MEMBERS.map((m) => ({ ...m, is_you: m.username === you }))
+  const fetchMock = vi.fn(async (url, init) => {
+    const key = `${init.method} ${url}`
+    if (key === 'POST /api/auth/login/') {
+      const tenant = { slug: 'acme', name: 'Acme', role, onboarded: true }
+      return jsonResponse(200, { access: 'a', refresh: 'r', tenant, tenants: [tenant] })
+    }
+    if (key === 'GET /api/tenant/theme/') return jsonResponse(200, { tenant: 'acme' })
+    if (key === 'GET /api/members/') return jsonResponse(200, members)
+    if (key === 'PATCH /api/members/3/') return jsonResponse(200, { ...members[2], role: 'admin' })
+    throw new Error(`Unexpected request: ${key}`)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const session = await import('../src/auth/session.js')
+  await session.login(you, 'pw')
+  const { default: MembersView } = await import('../src/views/MembersView.vue')
+  const wrapper = mount(MembersView, { global: { mocks: { $router: {} } } })
+  await flushPromises()
+  return { wrapper, fetchMock }
+}
+
+const rowOf = (wrapper, username) =>
+  wrapper.findAll('li').find((li) => li.text().includes(username))
+
+describe('MembersView', () => {
+  it('lets an owner change any role, including granting owner', async () => {
+    const { wrapper } = await mountAs('owner', 'alice')
+    expect(wrapper.findAll('li select')).toHaveLength(3)
+    const options = rowOf(wrapper, 'dave')
+      .findAll('option')
+      .map((o) => o.text())
+    expect(options).toEqual(['member', 'admin', 'owner'])
+    expect(rowOf(wrapper, 'alice').text()).toContain('you')
+    expect(rowOf(wrapper, 'alice').text()).toContain('Leave')
+  })
+
+  it('does not let an admin edit an owner or grant owner', async () => {
+    const { wrapper } = await mountAs('admin', 'carol')
+    expect(rowOf(wrapper, 'alice').find('select').exists()).toBe(false)
+    expect(rowOf(wrapper, 'alice').text()).not.toContain('Remove')
+    const options = rowOf(wrapper, 'dave')
+      .findAll('option')
+      .map((o) => o.text())
+    expect(options).toEqual(['member', 'admin'])
+  })
+
+  it('shows a plain member read-only roles and only a Leave button', async () => {
+    const { wrapper } = await mountAs('member', 'dave')
+    expect(wrapper.findAll('li select')).toHaveLength(0)
+    expect(wrapper.text()).not.toContain('Add a member')
+    expect(wrapper.text()).not.toContain('Remove')
+    expect(rowOf(wrapper, 'dave').text()).toContain('Leave')
+  })
+
+  it('sends a role change and reloads', async () => {
+    const { wrapper, fetchMock } = await mountAs('owner', 'alice')
+    await rowOf(wrapper, 'dave').find('select').setValue('admin')
+    await flushPromises()
+    const patch = fetchMock.mock.calls.find(([, init]) => init.method === 'PATCH')
+    expect(patch[0]).toBe('/api/members/3/')
+    expect(JSON.parse(patch[1].body)).toEqual({ role: 'admin' })
+    expect(wrapper.text()).toContain('dave is now admin.')
+  })
+})

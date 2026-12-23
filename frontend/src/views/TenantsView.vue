@@ -1,6 +1,9 @@
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
-import { createTenant, loadTenants, session } from '../auth/session.js'
+import { useRouter } from 'vue-router'
+import { createTenant, loadTenants, logout, session } from '../auth/session.js'
+
+const router = useRouter()
 
 const form = reactive({ slug: '', name: '' })
 const error = ref('')
@@ -17,6 +20,12 @@ async function submit() {
   } catch (e) {
     error.value = e.message
   }
+}
+
+async function signOutEverywhere() {
+  if (!window.confirm('Sign out on every device, including this one?')) return
+  await logout({ everywhere: true })
+  router.push({ name: 'login' })
 }
 
 onMounted(() => loadTenants().catch((e) => (error.value = e.message)))
@@ -45,5 +54,14 @@ onMounted(() => loadTenants().catch((e) => (error.value = e.message)))
     </form>
     <p v-if="notice" class="notice">{{ notice }}</p>
     <p v-if="error" class="alert" role="alert">{{ error }}</p>
+
+    <h2>Security</h2>
+    <p class="muted small">
+      Lost a device? This revokes every sign-in you have. Access tokens already issued stop working
+      within minutes.
+    </p>
+    <button class="button button--danger" type="button" @click="signOutEverywhere">
+      Sign out everywhere
+    </button>
   </section>
 </template>

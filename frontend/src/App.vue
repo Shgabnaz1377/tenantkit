@@ -29,8 +29,8 @@ async function onSwitch(slug) {
   }
 }
 
-function onLogout() {
-  logout()
+async function onLogout() {
+  await logout()
   router.push({ name: 'login' })
 }
 </script>
@@ -43,6 +43,7 @@ function onLogout() {
     </div>
     <nav v-if="isAuthenticated()" class="nav">
       <RouterLink :to="{ name: 'projects' }">Projects</RouterLink>
+      <RouterLink :to="{ name: 'members' }">Members</RouterLink>
       <RouterLink :to="{ name: 'tenants' }">Tenants</RouterLink>
       <RouterLink :to="{ name: 'branding' }">Branding</RouterLink>
     </nav>

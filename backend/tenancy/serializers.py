@@ -61,10 +61,15 @@ class MemberSerializer(serializers.ModelSerializer):
     username = serializers.CharField(source="user.username", read_only=True)
     email = serializers.EmailField(source="user.email", read_only=True)
     joined_at = serializers.DateTimeField(source="created_at", read_only=True)
+    is_you = serializers.SerializerMethodField(help_text="This is the caller's own membership.")
 
     class Meta:
         model = Membership
-        fields = ["id", "user_id", "username", "email", "role", "joined_at"]
+        fields = ["id", "user_id", "username", "email", "role", "joined_at", "is_you"]
+
+    def get_is_you(self, obj) -> bool:
+        request = self.context.get("request")
+        return bool(request and obj.user_id == request.user.pk)
 
 
 class MemberAddSerializer(serializers.Serializer):

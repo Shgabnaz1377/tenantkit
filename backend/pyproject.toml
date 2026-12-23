@@ -21,3 +21,13 @@ ignore = ["RUF012"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["config", "tenancy", "accounts", "projects"]
+
+[tool.coverage.run]
+source = ["accounts", "config", "projects", "tenancy"]
+omit = ["*/migrations/*", "config/asgi.py", "config/wsgi.py", "manage.py"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 95
+show_missing = true
+skip_covered = true

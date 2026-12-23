@@ -26,7 +26,12 @@ export function createApiClient({
   onUnauthorized = null,
   fetchImpl = (...args) => globalThis.fetch(...args),
 } = {}) {
-  async function request(method, path, body, { retry = true, auth = true, tenant: withTenant = true } = {}) {
+  async function request(
+    method,
+    path,
+    body,
+    { retry = true, auth = true, tenant: withTenant = true } = {},
+  ) {
     const headers = { Accept: 'application/json' }
     if (body !== undefined) headers['Content-Type'] = 'application/json'
     const token = auth ? getAccessToken() : null
@@ -59,4 +64,19 @@ export function createApiClient({
     patch: (path, body, options) => request('PATCH', path, body, options),
     delete: (path, options) => request('DELETE', path, undefined, options),
   }
+}
+
+/**
+ * DRF validation errors ({field: [messages]}) as {field: 'joined message'}.
+ * Anything that isn't a field error (e.g. {detail}) yields {}.
+ */
+export function fieldErrors(error) {
+  const data = error?.data
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return {}
+  const result = {}
+  for (const [field, messages] of Object.entries(data)) {
+    if (field === 'detail' || field === 'code') continue
+    result[field] = [].concat(messages).join(' ')
+  }
+  return result
 }

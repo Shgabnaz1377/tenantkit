@@ -1,0 +1,139 @@
+<script setup>
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import { afterLeavingTenant, api, currentMembership, session } from '../auth/session.js'
+
+const ROLES = ['member', 'admin', 'owner']
+
+const router = useRouter()
+const members = ref([])
+const loading = ref(false)
+const error = ref('')
+const notice = ref('')
+const invite = reactive({ user: '', role: 'member' })
+
+const me = computed(() => currentMembership())
+const isOwner = computed(() => me.value?.role === 'owner')
+const canManage = computed(() => ['owner', 'admin'].includes(me.value?.role))
+// Admins can hand out member/admin; only owners can create owners.
+const grantableRoles = computed(() => (isOwner.value ? ROLES : ROLES.filter((r) => r !== 'owner')))
+
+function canEdit(member) {
+  if (!canManage.value) return false
+  return isOwner.value || member.role !== 'owner'
+}
+
+async function load() {
+  loading.value = true
+  error.value = ''
+  try {
+    members.value = await api.get('/members/')
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    loading.value = false
+  }
+}
+
+async function run(action, success) {
+  error.value = ''
+  notice.value = ''
+  try {
+    await action()
+    notice.value = success
+    await load()
+  } catch (e) {
+    error.value = e.message
+  }
+}
+
+function add() {
+  const { user, role } = invite
+  return run(async () => {
+    await api.post('/members/', { user: user.trim(), role })
+    invite.user = ''
+    invite.role = 'member'
+  }, `Added ${user.trim()}.`)
+}
+
+function setRole(member, role) {
+  return run(
+    () => api.patch(`/members/${member.id}/`, { role }),
+    `${member.username} is now ${role}.`,
+  )
+}
+
+async function remove(member) {
+  const leaving = member.is_you
+  const question = leaving
+    ? `Leave ${me.value?.name ?? 'this tenant'}? You will lose access to its data.`
+    : `Remove ${member.username} from this tenant?`
+  if (!window.confirm(question)) return
+  if (!leaving)
+    return run(() => api.delete(`/members/${member.id}/`), `Removed ${member.username}.`)
+
+  error.value = ''
+  try {
+    await api.delete(`/members/${member.id}/`)
+    const next = await afterLeavingTenant()
+    router.push(next ? { name: 'projects' } : { name: 'login' })
+  } catch (e) {
+    error.value = e.message
+  }
+}
+
+onMounted(load)
+watch(() => session.tenant, load)
+</script>
+
+<template>
+  <section class="card">
+    <h1>Members</h1>
+    <p class="muted">Everyone with access to {{ me?.name ?? 'this tenant' }}.</p>
+
+    <p v-if="error" class="alert" role="alert">{{ error }}</p>
+    <p v-if="notice" class="notice">{{ notice }}</p>
+    <p v-if="loading && !members.length" class="muted">Loading…</p>
+
+    <ul class="list" data-testid="members">
+      <li v-for="member in members" :key="member.id" class="list__item">
+        <div class="list__main">
+          <strong>{{ member.username }}</strong>
+          <span v-if="member.is_you" class="badge badge--active">you</span>
+          <span v-if="member.email" class="muted small">{{ member.email }}</span>
+        </div>
+        <div class="list__actions">
+          <select
+            v-if="canEdit(member)"
+            :value="member.role"
+            :aria-label="`Role of ${member.username}`"
+            @change="setRole(member, $event.target.value)"
+          >
+            <option v-for="role in grantableRoles" :key="role" :value="role">{{ role }}</option>
+          </select>
+          <span v-else class="badge">{{ member.role }}</span>
+          <button
+            v-if="member.is_you || canEdit(member)"
+            class="button button--danger"
+            type="button"
+            @click="remove(member)"
+          >
+            {{ member.is_you ? 'Leave' : 'Remove' }}
+          </button>
+        </div>
+      </li>
+    </ul>
+
+    <template v-if="canManage">
+      <h2>Add a member</h2>
+      <p class="muted small">They need an account already. They keep their one sign-in.</p>
+      <form class="form form--row" @submit.prevent="add">
+        <input v-model="invite.user" name="user" placeholder="Username or email" required />
+        <select v-model="invite.role" name="role" aria-label="Role">
+          <option v-for="role in grantableRoles" :key="role" :value="role">{{ role }}</option>
+        </select>
+        <button class="button" type="submit">Add</button>
+      </form>
+    </template>
+  </section>
+</template>

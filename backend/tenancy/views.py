@@ -102,7 +102,8 @@ class MemberViewSet(
         membership = members.add_member(
             request.membership, payload.validated_data["user"], payload.validated_data["role"]
         )
-        return Response(MemberSerializer(membership).data, status=status.HTTP_201_CREATED)
+        data = self.get_serializer(membership).data
+        return Response(data, status=status.HTTP_201_CREATED)
 
     def partial_update(self, request, *args, **kwargs):
         payload = MemberRoleSerializer(data=request.data)
@@ -110,7 +111,7 @@ class MemberViewSet(
         membership = members.change_role(
             request.membership, self.get_object(), payload.validated_data["role"]
         )
-        return Response(MemberSerializer(membership).data)
+        return Response(self.get_serializer(membership).data)
 
     def destroy(self, request, *args, **kwargs):
         members.remove_member(request.membership, self.get_object())

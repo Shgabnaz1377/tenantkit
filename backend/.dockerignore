@@ -5,3 +5,10 @@ __pycache__
 .ruff_cache
 db.sqlite3
 staticfiles
+e2e.sqlite3
+e2e-mail
+sent-mail
+.coverage
+coverage.xml
+htmlcov
+.env

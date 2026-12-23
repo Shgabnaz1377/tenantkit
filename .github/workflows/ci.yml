@@ -155,3 +155,42 @@ jobs:
         with:
           name: playwright-report
           path: frontend/playwright-report
+
+  docker:
+    name: Docker stack (build, start, smoke test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: nginx accepts the frontend config
+        run: >-
+          docker run --rm --add-host backend:127.0.0.1
+          -v "$PWD/frontend/nginx.conf:/etc/nginx/conf.d/default.conf:ro"
+          nginx:1.27-alpine nginx -t
+      - run: cp .env.example .env
+      - run: docker compose build
+      - run: docker compose up -d --wait
+      - name: Smoke test through nginx, as a browser would
+        run: |
+          set -eu
+          docker compose exec -T backend python manage.py seed_demo
+          curl -fsS localhost:8080/api/health/ready/
+          curl -fsS -D - -o /dev/null localhost:8080/ | grep -i '^content-security-policy:'
+          access=$(curl -fsS localhost:8080/api/auth/login/ \
+            -H 'Content-Type: application/json' \
+            -d '{"username": "alice", "password": "tenantkit-demo", "tenant": "acme"}' \
+            | python3 -c 'import json, sys; print(json.load(sys.stdin)["access"])')
+          curl -fsS localhost:8080/api/projects/ -H "Authorization: Bearer $access" \
+            -H 'X-Tenant: acme' | python3 -c 'import json, sys; assert json.load(sys.stdin)["count"] > 0'
+          # A sign-up goes through the worker, which sends the confirmation mail to Mailpit.
+          curl -fsS localhost:8080/api/auth/signup/ -H 'Content-Type: application/json' -d \
+            '{"username": "smoke", "email": "smoke@example.com", "password": "correct-horse-battery-staple-9", "tenant_slug": "smoke", "tenant_name": "Smoke"}' \
+            > /dev/null
+          for _ in $(seq 30); do
+            if curl -fsS localhost:8025/api/v1/messages | grep -q smoke@example.com; then exit 0; fi
+            sleep 2
+          done
+          echo "No confirmation mail reached Mailpit" >&2
+          exit 1
+      - name: Logs
+        if: failure()
+        run: docker compose logs --no-color

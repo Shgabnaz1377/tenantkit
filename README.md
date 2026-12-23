@@ -520,6 +520,13 @@ CI runs `manage.py check --deploy --fail-level WARNING` with these options, so a
 settings change that weakens them fails the build. `SIGNUP_ENABLED=0` turns off
 self-service sign-up for invite-only products.
 
+The frontend image's nginx sends a strict Content-Security-Policy with the SPA (only
+its own scripts, styles and API; tenant logos may be any http(s) image), plus
+`X-Frame-Options`, `nosniff` and a referrer policy. Hashed assets are cached for a
+year and `index.html` never, so a deploy is picked up at once. CI builds the images,
+starts the whole compose stack and smoke-tests it through nginx, including a sign-up
+whose confirmation mail must reach Mailpit through the Celery worker.
+
 ## Project layout
 
 ```

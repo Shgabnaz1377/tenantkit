@@ -171,10 +171,7 @@ REST_FRAMEWORK = {
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
     # Requests made with API keys are limited everywhere (apikeys.throttles); the
     # token endpoints and exports add their own limits (accounts.throttles).
-    "DEFAULT_THROTTLE_CLASSES": [
-        "apikeys.throttles.ApiKeyThrottle",
-        "apikeys.throttles.TenantApiThrottle",
-    ],
+    "DEFAULT_THROTTLE_CLASSES": ["apikeys.throttles.ApiKeyRateLimit"],
     "DEFAULT_THROTTLE_RATES": {
         "api_key": os.environ.get("THROTTLE_API_KEY", "600/min"),
         "api_tenant": os.environ.get("THROTTLE_API_TENANT", "3000/min"),

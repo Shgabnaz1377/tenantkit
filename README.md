@@ -383,7 +383,11 @@ page; a key is sent as `Authorization: Api-Key tk_<prefix>_<secret>`.
   keys per user and tenant.
 - Requests made with keys are rate limited: `THROTTLE_API_KEY` per key (600/min) and
   `THROTTLE_API_TENANT` for all of a tenant's keys together (3000/min), so making more
-  keys doesn't buy more requests. Signed-in browser sessions aren't counted. Each
+  keys doesn't buy more requests. A key's own budget is checked first and the tenant's
+  only if that passes, so a runaway script exhausts its own key, not its neighbours'.
+  Counters are fixed one-minute windows kept with an atomic `incr`, so no count is
+  lost when many workers serve one tenant (the price: up to twice the rate around a
+  window boundary). Signed-in browser sessions aren't counted. Each
   response says where the tighter limit stands in `RateLimit-Limit`,
   `RateLimit-Remaining` and `RateLimit-Reset` (seconds) headers, and a 429 carries
   `Retry-After`. A test checks that every view with `allow_api_keys = True` applies

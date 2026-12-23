@@ -16,6 +16,7 @@ import ApiKeysView from '../views/ApiKeysView.vue'
 import WebhooksView from '../views/WebhooksView.vue'
 import PlanView from '../views/PlanView.vue'
 import JoinView from '../views/JoinView.vue'
+import NotificationsView from '../views/NotificationsView.vue'
 
 const routes = [
   { path: '/', redirect: { name: 'projects' } },
@@ -42,6 +43,7 @@ const routes = [
     meta: { open: true },
   },
   { path: '/account', name: 'account', component: AccountView },
+  { path: '/notifications', name: 'notifications', component: NotificationsView },
   { path: '/projects', name: 'projects', component: ProjectsView, meta: { tenant: true } },
   { path: '/members', name: 'members', component: MembersView, meta: { tenant: true } },
   { path: '/activity', name: 'activity', component: ActivityView, meta: { tenant: true } },

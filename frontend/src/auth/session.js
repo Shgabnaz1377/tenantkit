@@ -48,6 +48,7 @@ const state = reactive({
   // Tenant named by the page's own subdomain (acme.example.com), if any.
   hostTenant: null,
   appearance: loadAppearance(),
+  unread: 0,
   // The Branding editor shows the theme exactly as saved (light), whatever the
   // appearance: it edits the colours that dark mode would replace.
   editingTheme: false,
@@ -374,6 +375,7 @@ function clearSession() {
   state.tenant = null
   state.tenants = []
   state.user = null
+  state.unread = 0
   persist()
   // Back to the default theme, still light or dark as chosen.
   state.theme = resolveTheme()
@@ -532,6 +534,34 @@ export async function newRecoveryCodes(password, code) {
 }
 
 // --- Sessions (devices) -------------------------------------------------------------
+
+// --- In-app notifications -----------------------------------------------------
+
+/** How many unread notifications there are (kept in `session.unread`). */
+export async function refreshUnread() {
+  if (!state.refresh) return 0
+  try {
+    const { unread } = await api.get('/me/notifications/unread/', { tenant: false })
+    state.unread = unread
+  } catch {
+    // A badge that can't update keeps its last value.
+  }
+  return state.unread
+}
+
+/** A page of notifications, newest first; pass the cursor of the page before for more. */
+export function listNotifications(cursor = null) {
+  const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''
+  return api.get(`/me/notifications/${query}`, { tenant: false })
+}
+
+/** Mark these notifications read (all of them without ids). */
+export async function markNotificationsRead(ids) {
+  const body = ids ? { ids } : {}
+  const { unread } = await api.post('/me/notifications/read/', body, { tenant: false })
+  state.unread = unread
+  return unread
+}
 
 /** Which optional mails this user gets: `{mentions}`. */
 export function getMailPreferences() {

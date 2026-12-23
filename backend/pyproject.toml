@@ -23,7 +23,7 @@ ignore = ["RUF012"]
 known-first-party = ["config", "tenancy", "accounts", "projects", "audit"]
 
 [tool.coverage.run]
-source = ["accounts", "audit", "config", "projects", "tenancy"]
+source = ["accounts", "audit", "config", "notifications", "projects", "tenancy"]
 omit = ["*/migrations/*", "config/asgi.py", "config/wsgi.py", "manage.py"]
 branch = true
 

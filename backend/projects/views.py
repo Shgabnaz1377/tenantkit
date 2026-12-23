@@ -484,14 +484,24 @@ class CommentViewSet(
         ]
         self._tell(comment, added)
 
-    @staticmethod
-    def _tell(comment, users) -> None:
-        if users:
-            from accounts.emails import queue
+    def _tell(self, comment, users) -> None:
+        if not users:
+            return
+        from accounts.emails import queue
+        from notifications.services import notify
 
-            from .tasks import send_mention_emails
+        from .tasks import send_mention_emails
 
-            queue(send_mention_emails, comment.pk, [u.pk for u in users])
+        project = self.project()
+        excerpt = comment.body if len(comment.body) <= 140 else comment.body[:140] + "…"
+        notify(
+            users,
+            "mention",
+            tenant=self.request.tenant,
+            actor=self.request.user,
+            data={"project": project.pk, "project_name": project.name, "excerpt": excerpt},
+        )
+        queue(send_mention_emails, comment.pk, [u.pk for u in users])
 
     def perform_destroy(self, instance):
         mine = instance.author_id == self.request.user.pk

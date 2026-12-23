@@ -684,3 +684,20 @@ select:focus,
   color: var(--tk-color-primary-text);
   font-weight: 600;
 }
+
+.badge--count {
+  margin-left: 0.3rem;
+  background: var(--tk-color-primary);
+  color: var(--tk-color-primary-contrast);
+  border-color: transparent;
+}
+
+.notification--unread .notification__text {
+  font-weight: 700;
+}
+
+.notification__text {
+  text-align: left;
+  text-decoration: none;
+  color: var(--tk-color-text);
+}

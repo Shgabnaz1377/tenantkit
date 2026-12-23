@@ -579,3 +579,29 @@ describe('tenants that ask for two-factor, edge cases', () => {
     expect(retry.headers.Authorization).toBe('Bearer acc-none')
   })
 })
+
+describe('notifications', () => {
+  it('keeps the unread count, and marks read', async () => {
+    const s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, SESSION),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'GET /api/me/notifications/unread/': (body, init) => {
+        expect(init.headers['X-Tenant']).toBeUndefined()
+        return jsonResponse(200, { unread: 3 })
+      },
+      'POST /api/me/notifications/read/': (body) => {
+        expect(body).toEqual({ ids: [1] })
+        return jsonResponse(200, { unread: 2 })
+      },
+      'GET /api/me/notifications/?cursor=a%2Bb': jsonResponse(200, { results: [], next: null }),
+    })
+    expect(await s.refreshUnread()).toBe(0) // Signed out: nothing asked.
+    await s.login('alice', 'pw')
+    expect(await s.refreshUnread()).toBe(3)
+    expect(s.session.unread).toBe(3)
+    expect(await s.markNotificationsRead([1])).toBe(2)
+    expect(await s.listNotifications('a+b')).toEqual({ results: [], next: null })
+    await s.logout()
+    expect(s.session.unread).toBe(0)
+  })
+})

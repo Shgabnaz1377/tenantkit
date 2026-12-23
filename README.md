@@ -857,6 +857,25 @@ Every project has a thread of comments: the **Comments** button on its row opens
   (`GET`/`PATCH /api/auth/preferences/` with `{mentions}`). Security notices and
   links people ask for always come.
 
+### Notifications
+
+Each person has an inbox across all their tenants: the **Notifications** link in the
+header, with an unread count that updates on every page and once a minute.
+
+- It gets a line when someone mentions you in a comment (whatever your mail setting),
+  invites your account to a tenant, or changes your role. Clicking one marks it read,
+  moves into its tenant if needed and opens the thing: the project's comments, the
+  Tenants page for an invitation, the Members page for a role.
+- `GET /api/me/notifications/` (newest first, by cursor), `GET .../unread/` →
+  `{unread}`, and `POST .../read/` with `{ids}` (or nothing, for all) → `{unread}`.
+  Only your own, and only with a session, never an API key.
+- A line from a tenant you have left is hidden (invitations stay: you aren't in that
+  tenant yet). Lines go with their tenant when it is purged, and are deleted after
+  `NOTIFICATION_RETENTION_DAYS` (90) by a daily task.
+- The server sends facts (kind, actor, tenant, data) and the app words them
+  (`src/util/describeNotification.js`), so a new kind needs a line there and nothing
+  else in the API.
+
 ### Edits that cross: ETags on projects
 
 Two people editing the same project shouldn't silently overwrite each other. Every
@@ -982,6 +1001,8 @@ All endpoints are under `/api/`. "Tenant" means the one resolved from the subdom
 | `GET` · `POST` | `/projects/{id}/comments/` | member | Comments, oldest first (cursor) · `{body}` → 201 |
 | `PATCH` · `DELETE` | `/projects/{id}/comments/{cid}/` | author (delete: also admin) | `{body}` · 204; an admin's delete is logged |
 | `GET` · `PATCH` | `/auth/preferences/` | user | `{mentions}`: which optional mails I get |
+| `GET` | `/me/notifications/` · `/me/notifications/unread/` | user | My inbox, newest first (cursor) · `{unread}` |
+| `POST` | `/me/notifications/read/` | user | `{ids?}` → `{unread}`; no ids marks all read |
 | `GET` | `/projects/trash/?page=` | member | Projects in the trash, with `deleted_by` and `purge_at` |
 | `POST` | `/projects/{id}/restore/` · `purge/` | owner of project or tenant admin | `{name?}` takes it out of the trash (409 if the name is taken) · delete it for good |
 

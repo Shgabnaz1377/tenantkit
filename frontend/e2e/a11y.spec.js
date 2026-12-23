@@ -11,6 +11,7 @@ const SIGNED_IN_PAGES = [
   '/branding',
   '/activity',
   '/account',
+  '/notifications',
   '/api-keys',
   '/webhooks',
   '/plan',

@@ -29,3 +29,9 @@ class NewestFirstCursorPagination(CursorPagination):
                 {"page": ["This list pages by cursor. Follow the next link instead of page=."]}
             )
         return super().paginate_queryset(queryset, request, view)
+
+
+class OldestFirstCursorPagination(NewestFirstCursorPagination):
+    """The same, oldest first: for a conversation read from the top (comments)."""
+
+    ordering = "id"

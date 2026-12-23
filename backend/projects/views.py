@@ -10,22 +10,25 @@ from drf_spectacular.utils import (
     extend_schema,
     extend_schema_view,
 )
-from rest_framework import filters, status, viewsets
+from rest_framework import filters, mixins, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import NotFound, PermissionDenied
 from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 
 from audit.log import Action, record
+from config.pagination import OldestFirstCursorPagination
 from idempotency.mixins import IdempotentMixin
 from tenancy import plans
 from tenancy.mixins import TenantScopedViewMixin
 from tenancy.models import Tenant
 
 from . import importer, preconditions
-from .models import Project
+from .models import Comment, Project
 from .serializers import (
     BulkResultSerializer,
     BulkSerializer,
+    CommentSerializer,
     ImportResultSerializer,
     ImportSerializer,
     ProjectSerializer,
@@ -420,3 +423,68 @@ class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewS
         )
         project.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+@extend_schema_view(
+    list=extend_schema(tags=["projects"]),
+    create=extend_schema(tags=["projects"]),
+    partial_update=extend_schema(tags=["projects"]),
+    destroy=extend_schema(tags=["projects"]),
+)
+class CommentViewSet(
+    TenantScopedViewMixin,
+    mixins.ListModelMixin,
+    mixins.CreateModelMixin,
+    mixins.UpdateModelMixin,
+    mixins.DestroyModelMixin,
+    viewsets.GenericViewSet,
+):
+    """Comments on a project, oldest first. Any member reads and writes them.
+
+    Only the author edits a comment. The author, or a tenant owner or admin,
+    deletes one; a deletion by someone else goes in the activity log. A project
+    in the trash has no comments to show (they come back with it).
+    """
+
+    serializer_class = CommentSerializer
+    pagination_class = OldestFirstCursorPagination
+    lookup_value_converter = "int"
+    http_method_names = ["get", "post", "patch", "delete", "head", "options"]
+    allow_api_keys = True
+
+    def project(self) -> Project:
+        if not hasattr(self, "_project"):
+            project = Project.objects.filter(
+                pk=self.kwargs["project_pk"], deleted_at__isnull=True
+            ).first()
+            if project is None:
+                raise NotFound("No such project.")
+            self._project = project
+        return self._project
+
+    def get_queryset(self):
+        return Comment.objects.filter(project=self.project())
+
+    def perform_create(self, serializer):
+        user = self.request.user
+        serializer.save(project=self.project(), author=user, author_username=user.get_username())
+
+    def perform_update(self, serializer):
+        if serializer.instance.author_id != self.request.user.pk:
+            raise PermissionDenied("Only its author can edit a comment.")
+        serializer.save(edited_at=timezone.now())
+
+    def perform_destroy(self, instance):
+        mine = instance.author_id == self.request.user.pk
+        if not mine and not self.request.membership.can_manage:
+            raise PermissionDenied("Only its author or a tenant admin can delete a comment.")
+        with transaction.atomic():
+            if not mine:
+                record(
+                    self.request.tenant,
+                    Action.COMMENT_DELETED,
+                    actor=self.request.user,
+                    target=self.project(),
+                    data={"author": instance.author_username, "comment": instance.pk},
+                )
+            instance.delete()

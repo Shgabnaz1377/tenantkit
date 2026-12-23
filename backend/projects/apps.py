@@ -15,3 +15,5 @@ class ProjectsConfig(AppConfig):
         demo_seeding.connect(seed_demo_projects, dispatch_uid="projects.seed_demo")
         tenant_export.connect(export.tenant_section, dispatch_uid="projects.export")
         account_export.connect(export.account_section, dispatch_uid="projects.export")
+        tenant_export.connect(export.tenant_comments, dispatch_uid="projects.export.comments")
+        account_export.connect(export.account_comments, dispatch_uid="projects.export.comments")

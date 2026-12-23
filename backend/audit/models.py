@@ -11,6 +11,8 @@ class AuditEvent(TenantScopedModel):
         MEMBER_INVITED = "member.invited", "Member invited"
         INVITATION_REVOKED = "invitation.revoked", "Invitation withdrawn"
         MEMBER_JOINED = "member.joined", "Member joined"
+        INVITE_LINK_CREATED = "invite_link.created", "Invite link made"
+        INVITE_LINK_REVOKED = "invite_link.revoked", "Invite link revoked"
         MEMBER_ROLE_CHANGED = "member.role_changed", "Member role changed"
         MEMBER_REMOVED = "member.removed", "Member removed"
         MEMBER_LEFT = "member.left", "Member left"

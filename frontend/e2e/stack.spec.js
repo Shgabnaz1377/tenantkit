@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { expect, test } from '@playwright/test'
-import { cssVar, expectProjects, signIn, switchTenant } from './helpers.js'
+import { PASSWORD, cssVar, expectProjects, signIn, switchTenant } from './helpers.js'
 
 test.describe('one sign-in, many tenants', () => {
   test('signs in, sees only its tenant, and re-themes on switch', async ({ page }) => {
@@ -217,5 +217,55 @@ test.describe('project trash', () => {
       .getByRole('button', { name: 'Delete for good' })
       .click()
     await expect(page.getByTestId('trash').locator('li', { hasText: name })).toHaveCount(0)
+  })
+})
+
+test.describe('invite links', () => {
+  test('a link made on the Members page brings someone in after they sign in', async ({ page }) => {
+    await signIn(page, 'alice') // owner of acme
+    await page.getByRole('link', { name: 'Members' }).click()
+    await page.fill('input[name=link_uses]', '1')
+    await page.getByRole('button', { name: 'Make link' }).click()
+    const url = new URL(await page.getByTestId('new-invite-link-url').innerText())
+    expect(url.pathname).toBe('/join')
+    await page.getByRole('button', { name: 'Log out' }).click()
+
+    await page.goto(`${url.pathname}${url.search}`)
+    await expect(page.getByText('invited to join Acme Robotics as a member')).toBeVisible()
+    await page.getByRole('link', { name: 'Sign in to join' }).click()
+    await page.fill('input[name=username]', 'bob')
+    await page.fill('input[name=password]', PASSWORD)
+    await page.getByRole('button', { name: 'Sign in' }).click()
+    await expect(page).toHaveURL(/\/join\?token=/)
+    await page.getByRole('button', { name: 'Join Acme Robotics' }).click()
+    await expect(page).toHaveURL(/\/projects$/)
+    await expect(page.locator('.brand__name')).toHaveText('Acme Robotics')
+
+    // Its one use is gone.
+    await page.goto(`${url.pathname}${url.search}`)
+    await expect(page.getByRole('alert')).toContainText('expired or been used up')
+  })
+
+  test('someone new signs up from a link without making a tenant of their own', async ({
+    page,
+  }) => {
+    await signIn(page, 'alice')
+    await page.getByRole('link', { name: 'Members' }).click()
+    await page.getByRole('button', { name: 'Make link' }).click()
+    const url = new URL(await page.getByTestId('new-invite-link-url').innerText())
+    await page.getByRole('button', { name: 'Log out' }).click()
+
+    await page.goto(`${url.pathname}${url.search}`)
+    await page.getByRole('link', { name: 'create an account' }).click()
+    await expect(page.getByTestId('signup-from-link')).toBeVisible()
+    await expect(page.locator('input[name=tenant_name]')).toHaveCount(0)
+    await page.fill('input[name=username]', 'linkjoiner')
+    await page.fill('input[name=email]', 'linkjoiner@example.com')
+    await page.fill('input[name=password]', 'a-long-e2e-password')
+    await page.getByRole('button', { name: 'Create account' }).click()
+    await expect(page).toHaveURL(/\/join\?token=/)
+    await page.getByRole('button', { name: 'Join Acme Robotics' }).click()
+    await expect(page).toHaveURL(/\/projects$/)
+    await expect(page.locator('.brand__name')).toHaveText('Acme Robotics')
   })
 })

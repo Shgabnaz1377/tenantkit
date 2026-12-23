@@ -162,13 +162,20 @@ class TenantRefreshSerializer(serializers.Serializer):
 
 
 class SignupSerializer(serializers.Serializer):
-    """Create a user and their first tenant in one step; the user becomes its owner."""
+    """Create a user and their first tenant in one step; the user becomes its owner.
+
+    With ``invite_token`` (someone arriving from an invite link) no tenant is made:
+    the account starts tenantless and joins on the Join page, where the link's
+    rules (email domain, seats) are checked against the new account."""
 
     username = serializers.CharField(max_length=150)
     email = serializers.EmailField()
     password = serializers.CharField(write_only=True, trim_whitespace=False)
-    tenant_slug = serializers.CharField(max_length=50, validators=[validate_tenant_slug])
-    tenant_name = serializers.CharField(max_length=120)
+    tenant_slug = serializers.CharField(
+        max_length=50, validators=[validate_tenant_slug], required=False
+    )
+    tenant_name = serializers.CharField(max_length=120, required=False)
+    invite_token = serializers.CharField(max_length=64, required=False, write_only=True)
 
     def validate_username(self, value: str) -> str:
         user_model = get_user_model()
@@ -192,7 +199,24 @@ class SignupSerializer(serializers.Serializer):
             raise serializers.ValidationError("This tenant slug is taken.")
         return value
 
+    def validate_invite_token(self, value: str) -> str:
+        from tenancy import invite_links
+
+        try:
+            invite_links.find(value)
+        except exceptions.NotFound as exc:
+            raise serializers.ValidationError(invite_links.GONE) from exc
+        return value
+
     def validate(self, attrs):
+        if "invite_token" not in attrs:
+            missing = {
+                field: ["This field is required."]
+                for field in ("tenant_slug", "tenant_name")
+                if not attrs.get(field)
+            }
+            if missing:
+                raise serializers.ValidationError(missing)
         user = get_user_model()(username=attrs["username"], email=attrs["email"])
         try:
             password_validation.validate_password(attrs["password"], user)
@@ -207,7 +231,11 @@ class SignupSerializer(serializers.Serializer):
                 user = get_user_model().objects.create_user(
                     username=data["username"], email=data["email"], password=data["password"]
                 )
-                membership = create_tenant(user, slug=data["tenant_slug"], name=data["tenant_name"])
+                membership = (
+                    None
+                    if "invite_token" in data
+                    else create_tenant(user, slug=data["tenant_slug"], name=data["tenant_name"])
+                )
                 send_verification(user)
         except IntegrityError as exc:
             # Lost a race with a concurrent sign-up for the same username or slug.

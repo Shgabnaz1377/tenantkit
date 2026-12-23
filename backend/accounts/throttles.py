@@ -13,6 +13,8 @@
 * ``auth_refresh``: refresh and logout, per client IP, with a much higher
   limit. Those calls already need a valid signed token, and an office of
   users behind one NAT address refreshes often.
+* ``join_ip``: invite-link preview and join, per client IP. Separate from
+  ``auth_ip`` so a team joining from one address keeps its sign-ins.
 
 Counters live in Django's cache, so production needs a shared cache (Redis,
 see ``CACHE_URL``).
@@ -33,6 +35,14 @@ class _PerIPThrottle(SimpleRateThrottle):
 
 class AuthIPThrottle(_PerIPThrottle):
     scope = "auth_ip"
+
+
+class JoinIPThrottle(_PerIPThrottle):
+    """Invite-link preview and join. Its own budget: a team joining from one office
+    address shouldn't use up everyone's sign-ins, and the tokens are too long to
+    guess anyway."""
+
+    scope = "join_ip"
 
 
 class AuthRefreshThrottle(_PerIPThrottle):

@@ -178,6 +178,7 @@ REST_FRAMEWORK = {
         "auth_ip": os.environ.get("THROTTLE_AUTH_IP", "30/min"),
         "auth_user_failures": os.environ.get("THROTTLE_AUTH_USER_FAILURES", "10/min"),
         "auth_refresh": os.environ.get("THROTTLE_AUTH_REFRESH", "300/min"),
+        "join_ip": os.environ.get("THROTTLE_JOIN_IP", "120/min"),
         # Exports read a whole tenant (or account) at once.
         "export": os.environ.get("THROTTLE_EXPORT", "10/hour"),
         # Wrong two-factor codes, per username. Per day: someone who has the password
@@ -206,6 +207,8 @@ SPECTACULAR_SETTINGS = {
     "ENUM_NAME_OVERRIDES": {
         "ProjectStatusEnum": "projects.models.Project.Status",
         "DeliveryStatusEnum": "webhooks.models.Delivery.Status",
+        "RoleEnum": "tenancy.models.Membership.Role",
+        "InviteLinkRoleEnum": "tenancy.models.INVITE_LINK_ROLES",
     },
 }
 

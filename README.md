@@ -17,7 +17,8 @@ It covers the parts every B2B SaaS app has to get right from the start:
 - **Per-tenant theming** (colours, logo, font) served by an API and applied at runtime
   through CSS variables.
 - **Members, roles and invitations**: owners and admins invite people by username or
-  confirmed email address, and nobody joins without accepting. Inviting can't be used to
+  confirmed email address, and nobody joins without accepting. Invite links with a
+  role, expiry, use limit and optional email domain bring in many people at once. Inviting can't be used to
   find out who has an account. Roles change under a guard that a tenant can never lose
   its last owner. Self-service sign-up creates a user and their first tenant in one
   step.
@@ -289,6 +290,7 @@ important case, which is removing a user from a tenant.
 | `THROTTLE_AUTH_IP` | login, sign-up | every attempt, per client IP | 30/min |
 | `THROTTLE_AUTH_USER_FAILURES` | login | failed attempts only, per username | 10/min |
 | `THROTTLE_AUTH_REFRESH` | refresh, logout | every call, per client IP | 300/min |
+| `THROTTLE_JOIN_IP` | invite-link preview and join | every call, per client IP | 120/min |
 | `THROTTLE_EXPORT` | tenant and account export | every call, per user | 10/hour |
 | `THROTTLE_TWO_FACTOR_FAILURES` | two-factor codes | wrong codes only, per username | 20/day |
 
@@ -352,6 +354,29 @@ page and accepts or declines it. Invitations expire after `INVITATION_EXPIRY_DAY
 - The "my invitations" view is deliberately not tenant-scoped: those invitations belong
   to tenants the user isn't in yet, so it runs with no tenant active (with one active,
   row-level security would hide them).
+
+**Invite links.** For a team that wants to bring in many people at once, an owner or
+admin can make a link instead (Members page, `tenancy/invite_links.py`). Anyone who
+opens it and signs in, or signs up, joins with the link's role.
+
+- A link has a role (member, or admin when an owner makes it), an expiry of 1 to 90
+  days, an optional number of uses, and an optional email domain. With a domain, only
+  accounts with a *confirmed* address at that domain can join.
+- Only a SHA-256 hash of the token is stored, and the link is shown once, when it is
+  made. Revoking it deletes it. Admins can't revoke links that hand out the admin role.
+- Joining locks the link row, so its last use can't be taken twice, and takes a seat
+  on the plan like an accepted invitation. Someone already in the tenant uses nothing.
+- The preview (`GET /api/join/{token}/`) needs no sign-in and shows only the tenant's
+  name, the role and the domain. Preview and join have their own per-IP limit
+  (`THROTTLE_JOIN_IP`), so a team joining from one office address doesn't use up its
+  sign-ins. Every unusable link gets the same answer.
+- A link is only as good as its maker's authority when it is used: if the maker is no
+  longer an owner (or an admin, for a member link), the link stops working.
+- Joining spends any pending invitation the person had to that tenant.
+- Sign-up from a link (`invite_token` instead of `tenant_slug` and `tenant_name`)
+  creates the account without a tenant of its own, then the Join page finishes.
+- After signing in or signing up from a link, the app comes back to it: `?next=` only
+  takes paths in the app, never `//host` or a full URL.
 
 Invited people with a confirmed address also get an email (see Email below). An
 address with no account yet gets nothing: binding an invitation to an account created
@@ -762,6 +787,11 @@ All endpoints are under `/api/`. "Tenant" means the one resolved from the subdom
 | `DELETE` | `/invitations/{id}/` | owner/admin | Withdraws an invitation |
 | `GET` | `/me/invitations/` | user | Invitations addressed to me, from any tenant |
 | `POST` | `/me/invitations/{id}/accept/` · `decline/` | user | Join the tenant, or say no |
+| `GET` | `/invite-links/` | owner/admin | Invite links, with uses and expiry |
+| `POST` | `/invite-links/` | owner/admin | `{role?, expires_in_days?, max_uses?, allowed_domain?}`; the reply's `url` is shown once |
+| `DELETE` | `/invite-links/{id}/` | owner/admin | Revokes a link (admin links: owners only) |
+| `GET` | `/join/{token}/` | anyone | Where a link leads: tenant name, role, domain |
+| `POST` | `/join/{token}/` | user | Join through the link; 400 `domain_mismatch`, 403 when the plan is full |
 | `PATCH` | `/members/{id}/` | owner/admin | `{role}` changes a role |
 | `DELETE` | `/members/{id}/` | owner/admin, or self | Removes a member, or leaves the tenant |
 | `GET` | `/audit/?action=&actor=&since=&before=&page=` | owner/admin | The tenant's audit log, newest first |

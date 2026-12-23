@@ -224,3 +224,48 @@ class Invitation(TenantScopedModel):
         from django.utils import timezone
 
         return self.expires_at <= timezone.now()
+
+
+# The roles a link can give: never owner.
+INVITE_LINK_ROLES = [(Membership.Role.MEMBER, "Member"), (Membership.Role.ADMIN, "Admin")]
+
+
+class InviteLink(TenantScopedModel):
+    """A link anyone who has it can use to join the tenant, within limits.
+
+    Admins make one to onboard a team without typing every address. Only a
+    SHA-256 of the token is stored (it is 192 random bits, so no slow hash is
+    needed); the link is shown once. A link gives at most the ``admin`` role,
+    can be limited to a number of uses and to people whose confirmed email is
+    at ``allowed_domain``, always expires, and stops when deleted. Joining
+    through one takes a plan seat like any other member.
+    """
+
+    token_hash = models.CharField(max_length=64, unique=True)
+    role = models.CharField(
+        max_length=10,
+        choices=INVITE_LINK_ROLES,
+        default=Membership.Role.MEMBER,
+    )
+    max_uses = models.PositiveIntegerField(null=True, blank=True)
+    uses = models.PositiveIntegerField(default=0)
+    allowed_domain = models.CharField(max_length=253, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+
+    class Meta(TenantScopedModel.Meta):
+        ordering = ["-created_at", "-id"]
+
+    def __str__(self) -> str:
+        return f"Invite link to {self.tenant_id} as {self.role}"
+
+    @property
+    def is_usable(self) -> bool:
+        from django.utils import timezone
+
+        if self.expires_at <= timezone.now():
+            return False
+        return self.max_uses is None or self.uses < self.max_uses

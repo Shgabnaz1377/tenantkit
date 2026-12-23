@@ -124,19 +124,16 @@ export function setTheme(theme) {
 }
 
 /** Create an account and its first tenant; the response signs the user straight in. */
-export async function signup({ username, email, password, tenantSlug, tenantName }) {
+/** With `inviteToken` (from an invite link) no tenant is created: the account joins on /join. */
+export async function signup({ username, email, password, tenantSlug, tenantName, inviteToken }) {
   if (state.hostTenant) {
     // Every later request would send X-Tenant: <new tenant> to a host that names
     // another tenant, and the API rejects that combination.
     throw new Error(`Sign up on the main site, not on ${state.hostTenant}'s address.`)
   }
-  const body = {
-    username,
-    email,
-    password,
-    tenant_slug: tenantSlug,
-    tenant_name: tenantName,
-  }
+  const body = inviteToken
+    ? { username, email, password, invite_token: inviteToken }
+    : { username, email, password, tenant_slug: tenantSlug, tenant_name: tenantName }
   const data = await api.post('/auth/signup/', body, { auth: false, tenant: false })
   applySession(data)
   await loadTheme()
@@ -480,4 +477,39 @@ export function redeliverWebhook(id, deliveryId) {
 /** `{ plan, label, usage: { members|projects|webhooks: { used, limit } } }`; limit null = unlimited. */
 export function getPlan() {
   return api.get('/tenant/plan/')
+}
+
+// --- Invite links -----------------------------------------------------------
+
+export function listInviteLinks() {
+  return api.get('/invite-links/')
+}
+
+/** Returns the new link with `url` set: the only time it is shown. */
+export function createInviteLink({ role, expiresInDays, maxUses, allowedDomain }) {
+  return api.post('/invite-links/', {
+    role,
+    expires_in_days: expiresInDays,
+    max_uses: maxUses || null,
+    allowed_domain: allowedDomain || '',
+  })
+}
+
+export function revokeInviteLink(id) {
+  return api.delete(`/invite-links/${id}/`)
+}
+
+/** `{ tenant, tenant_name, role, allowed_domain }`; needs no sign-in. Throws 404 when unusable. */
+export function previewInviteLink(token) {
+  return api.get(`/join/${encodeURIComponent(token)}/`, { auth: false, tenant: false })
+}
+
+/** Join through a link, then move into that tenant. Returns its slug. */
+export async function joinWithLink(token) {
+  const membership = await api.post(`/join/${encodeURIComponent(token)}/`, undefined, {
+    tenant: false,
+  })
+  await loadTenants()
+  await switchTenant(membership.slug)
+  return membership.slug
 }

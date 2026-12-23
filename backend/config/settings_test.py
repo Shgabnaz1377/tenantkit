@@ -35,6 +35,7 @@ REST_FRAMEWORK = {
         "auth_ip": "1000/min",
         "auth_user_failures": "1000/min",
         "auth_refresh": "1000/min",
+        "join_ip": "1000/min",
         "export": "1000/min",
         "two_factor_failures": "1000/min",
     },

@@ -427,7 +427,7 @@ and every event in the tenant's audit log is sent to them as a signed JSON `POST
   sends a test `ping`, and sends a finished delivery again. Deliveries are kept for
   `WEBHOOK_DELIVERY_RETENTION_DAYS` (30). API keys can't manage webhooks: a key that
   could add an endpoint could copy every future event out. Endpoints are in the tenant
-  export, without the secret. `WEBHOOKS_PER_TENANT` (10) caps them.
+  export, without the secret. The tenant's plan caps how many it can have.
 
 ### Security notices
 
@@ -529,6 +529,39 @@ them off.
 - Upgrading: accounts that existed before this start unverified, so invitations by email
   stop reaching them until they confirm (invitations by username still work). The
   banner asks them to.
+
+### Plans and limits
+
+Each tenant is on a plan (`Tenant.plan`), and a plan caps members, projects and
+webhooks. Plans live in settings, so editing them needs no migration:
+
+```python
+PLANS = {
+    "free": {"label": "Free", "limits": {"members": 5, "projects": 50, "webhooks": 1}},
+    "team": {"label": "Team", "limits": {"members": 50, "projects": 1000, "webhooks": 10}},
+    "unlimited": {"label": "Unlimited", "limits": {}},  # A missing limit is no limit.
+}
+DEFAULT_PLAN = "free"  # Env: DEFAULT_PLAN. New tenants start here.
+```
+
+- Limits are checked when something is added (`tenancy.plans.enforce`), with the tenant
+  row locked, so two requests can't both take the last seat. Going over answers 403
+  with `{"code": "plan_limit", "resource", "limit", "detail"}`.
+- Pending invitations take a seat, so a tenant can't invite past its limit and have
+  everyone accept. Accepting checks again, in case the plan shrank meanwhile.
+- Moving to a smaller plan deletes nothing. The tenant keeps what it has and can't add
+  more until it is back under the limit.
+- Every member sees the plan and its usage on the **Plan** page
+  (`GET /api/tenant/plan/`).
+- Operators change plans in the Django admin or with `manage.py set_plan <slug> <plan>`.
+  Both go through `tenancy.plans.change_plan`, which audits `tenant.plan_changed` and
+  sends the `plan_changed` signal. There is no payment code: a billing integration
+  calls `change_plan` from its own webhook, and plans work the same whoever charges.
+- To limit something new, add a counter to `tenancy.plans.COUNTERS` and call
+  `enforce(tenant, "<name>")` where it is created. A system check rejects plans
+  that limit unknown resources, and a `DEFAULT_PLAN` that isn't defined.
+- Existing tenants start on `DEFAULT_PLAN` when the migration runs. Set them with
+  `set_plan` first if that would put them over a limit.
 
 ### Closing a tenant, deleting an account
 
@@ -671,6 +704,7 @@ All endpoints are under `/api/`. "Tenant" means the one resolved from the subdom
 | `PATCH`/`PUT` | `/tenant/theme/` | owner/admin | Update colours, `logo_url`, `font_family` |
 | `POST` | `/tenant/close/` | owner | `{slug, password}` → 204; closes the tenant for everyone |
 | `GET` | `/tenant/export/` | owner | All of the tenant's data as a JSON download |
+| `GET` | `/tenant/plan/` | member | `{plan, label, usage: {members, projects, webhooks: {used, limit}}}` |
 | `GET` | `/members/` | member | Members of the tenant, with roles |
 | `GET` | `/invitations/` | owner/admin | Pending invitations to this tenant |
 | `POST` | `/invitations/` | owner/admin | `{user, role?}` invites a username or email address |
@@ -757,7 +791,8 @@ backend/
   config/        settings (env-driven), test settings, urls, Celery app,
                  request ids and log context (observability.py)
   tenancy/       Tenant, Membership, TenantTheme, scoped manager, context,
-                 resolution middleware, permissions, members rules, onboarding task,
+                 resolution middleware, permissions, members rules, plans and limits,
+                 onboarding task,
                  seed_demo, row-level security (rls.py, db/postgresql/, checks.py)
   accounts/      JWT issuing (tenant claim), tenant-aware authentication, login/refresh/me
   audit/         audit log: model, record() (sends event_recorded), admin-only API,
@@ -773,7 +808,7 @@ frontend/
   src/auth/      session store (tokens, tenant switching, theme loading)
   src/views/     Login, Sign-up, Projects (CRUD, search, paging), Members, Tenants,
                  Branding (live theme editor), Activity (audit log), Account,
-                 API keys, Webhooks,
+                 API keys, Webhooks, Plan,
                  password reset and email confirmation pages
   tests/         vitest
 ```

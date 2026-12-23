@@ -23,6 +23,7 @@ from rest_framework.exceptions import NotFound, PermissionDenied, ValidationErro
 
 from audit.log import Action, record
 
+from . import plans
 from .models import Invitation, Membership, Tenant
 
 Role = Membership.Role
@@ -97,6 +98,8 @@ def invite(actor: Membership, identifier: str, role: str) -> Invitation:
     if previous is not None and previous.role == Role.OWNER and not _is_owner(actor):
         # Replacing it would be a way around revoke()'s rule.
         raise PermissionDenied("Only owners can replace an owner invitation.")
+    # Replacing an invitation takes no new seat.
+    plans.enforce(actor.tenant, "members", adding=0 if previous is not None else 1)
     if previous is not None:
         previous.delete()
     invitation = Invitation.objects.create(
@@ -198,6 +201,10 @@ def _own_invitation(user, invitation_id: int) -> Invitation:
 @transaction.atomic
 def accept(user, invitation_id: int) -> Membership:
     invitation = _own_invitation(user, invitation_id)
+    # Its seat was counted when it was sent, but the plan may have shrunk since.
+    tenant_members = Membership.objects.filter(tenant=invitation.tenant)
+    if not tenant_members.filter(user=user).exists():
+        plans.enforce(invitation.tenant, "members", used=tenant_members.count())
     membership, _ = Membership.objects.get_or_create(
         user=user, tenant=invitation.tenant, defaults={"role": invitation.role}
     )

@@ -59,3 +59,30 @@ def check_row_level_security(app_configs=None, databases=None, **kwargs):
                 )
             )
     return errors
+
+
+@register()
+def check_plans(app_configs=None, **kwargs):
+    from django.conf import settings
+
+    from .plans import COUNTERS
+
+    errors = []
+    if settings.DEFAULT_PLAN not in settings.PLANS:
+        errors.append(
+            Error(
+                f"DEFAULT_PLAN {settings.DEFAULT_PLAN!r} is not one of PLANS.",
+                id="tenancy.E010",
+            )
+        )
+    for name, plan in settings.PLANS.items():
+        unknown = set(plan.get("limits", {})) - set(COUNTERS)
+        if unknown:
+            errors.append(
+                Error(
+                    f"Plan {name!r} limits unknown resources: {', '.join(sorted(unknown))}.",
+                    hint=f"Known: {', '.join(COUNTERS)}.",
+                    id="tenancy.E011",
+                )
+            )
+    return errors

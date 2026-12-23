@@ -512,3 +512,26 @@ select:focus,
   gap: 0.5rem;
   font-weight: 400;
 }
+
+.usage {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 1rem;
+}
+
+.usage__head {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.usage progress {
+  width: 100%;
+  height: 0.6rem;
+  accent-color: var(--tk-color-primary);
+}
+
+.usage p {
+  margin: 0.25rem 0 0;
+}

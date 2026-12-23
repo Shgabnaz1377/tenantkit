@@ -229,9 +229,18 @@ AUDIT_RETENTION_DAYS = env_int("AUDIT_RETENTION_DAYS", 365)
 # API keys a user may hold in one tenant.
 API_KEYS_PER_USER = env_int("API_KEYS_PER_USER", 10)
 
+# Plans (tenancy/plans.py): limits per tenant. A missing or None limit is
+# unlimited. Edit these to match what you sell; Tenant.plan holds the name.
+PLANS = {
+    "free": {"label": "Free", "limits": {"members": 5, "projects": 50, "webhooks": 1}},
+    "team": {"label": "Team", "limits": {"members": 50, "projects": 1000, "webhooks": 10}},
+    "unlimited": {"label": "Unlimited", "limits": {}},
+}
+# The plan new tenants start on.
+DEFAULT_PLAN = os.environ.get("DEFAULT_PLAN", "free")
+
 # Outgoing webhooks (webhooks/). Endpoints must be public https URLs; the two
 # ALLOW_ settings are for local development and tests, never production.
-WEBHOOKS_PER_TENANT = env_int("WEBHOOKS_PER_TENANT", 10)
 WEBHOOK_TIMEOUT = env_int("WEBHOOK_TIMEOUT", 5)
 WEBHOOK_DISABLE_AFTER_FAILURES = env_int("WEBHOOK_DISABLE_AFTER_FAILURES", 30)
 WEBHOOK_DELIVERY_RETENTION_DAYS = env_int("WEBHOOK_DELIVERY_RETENTION_DAYS", 30)

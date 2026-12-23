@@ -109,12 +109,13 @@ class TestEndpoints:
         response = owner.post(HOOKS, {"url": URL, "events": ["nope"]}, format="json")
         assert response.status_code == 400
 
-    def test_limit_per_tenant(self, owner, settings):
-        settings.WEBHOOKS_PER_TENANT = 1
+    def test_limit_comes_from_the_plan(self, owner, acme):
+        acme.plan = "free"  # One webhook.
+        acme.save()
         add(owner)
         response = owner.post(HOOKS, {"url": URL}, format="json")
-        assert response.status_code == 400
-        assert "1 webhooks" in response.json()["detail"]
+        assert response.status_code == 403
+        assert response.json()["code"] == "plan_limit"
 
     def test_update_is_audited_and_turning_on_resets_failures(self, owner, acme):
         hook = add(owner)

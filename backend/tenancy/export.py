@@ -55,6 +55,7 @@ def export_tenant(tenant: Tenant) -> dict:
             "tenant": {
                 "slug": tenant.slug,
                 "name": tenant.name,
+                "plan": tenant.plan,
                 "created_at": _when(tenant.created_at),
             },
             "theme": None

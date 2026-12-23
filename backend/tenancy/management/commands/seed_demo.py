@@ -13,6 +13,7 @@ DEMO_TENANTS = [
     {
         "slug": "acme",
         "name": "Acme Robotics",
+        "plan": "team",
         "theme": {
             "primary_color": "#E11D48",
             "secondary_color": "#F59E0B",
@@ -67,9 +68,10 @@ class Command(BaseCommand):
         user_model = get_user_model()
         tenants = {}
         for spec in DEMO_TENANTS:
-            tenant, _ = Tenant.objects.update_or_create(
-                slug=spec["slug"], defaults={"name": spec["name"]}
-            )
+            defaults = {"name": spec["name"]}
+            if "plan" in spec:
+                defaults["plan"] = spec["plan"]
+            tenant, _ = Tenant.objects.update_or_create(slug=spec["slug"], defaults=defaults)
             TenantTheme.objects.update_or_create(tenant=tenant, defaults=spec["theme"])
             tenants[tenant.slug] = tenant
 

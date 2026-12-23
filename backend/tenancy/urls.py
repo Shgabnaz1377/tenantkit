@@ -8,6 +8,7 @@ from .views import (
     InvitationViewSet,
     MemberViewSet,
     MyInvitationViewSet,
+    PlanView,
     TenantListCreateView,
     TenantThemeView,
 )
@@ -23,5 +24,6 @@ urlpatterns = [
     path("tenant/current/", CurrentTenantView.as_view(), name="tenant-current"),
     path("tenant/close/", CloseTenantView.as_view(), name="tenant-close"),
     path("tenant/export/", ExportTenantView.as_view(), name="tenant-export"),
+    path("tenant/plan/", PlanView.as_view(), name="tenant-plan"),
     *router.urls,
 ]

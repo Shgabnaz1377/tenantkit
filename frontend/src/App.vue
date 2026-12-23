@@ -60,6 +60,7 @@ async function onLogout() {
       <RouterLink v-if="canManageTenant()" :to="{ name: 'activity' }">Activity</RouterLink>
       <RouterLink v-if="hasTenant()" :to="{ name: 'api-keys' }">API keys</RouterLink>
       <RouterLink v-if="canManageTenant()" :to="{ name: 'webhooks' }">Webhooks</RouterLink>
+      <RouterLink v-if="hasTenant()" :to="{ name: 'plan' }">Plan</RouterLink>
     </nav>
     <div v-if="isAuthenticated()" class="topbar__right">
       <TenantSwitcher

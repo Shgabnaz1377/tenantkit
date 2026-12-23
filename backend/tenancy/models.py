@@ -10,6 +10,10 @@ from .validators import (
 )
 
 
+def default_plan() -> str:
+    return settings.DEFAULT_PLAN
+
+
 class Tenant(models.Model):
     slug = models.SlugField(max_length=50, unique=True, validators=[validate_tenant_slug])
     name = models.CharField(max_length=120)
@@ -18,6 +22,9 @@ class Tenant(models.Model):
     onboarded_at = models.DateTimeField(null=True, blank=True)
     # Set when an owner closes the tenant; its data is purged TENANT_PURGE_AFTER_DAYS later.
     closed_at = models.DateTimeField(null=True, blank=True)
+    # A key of settings.PLANS (see tenancy/plans.py). Not a choices field, so
+    # editing the plans needs no migration.
+    plan = models.CharField(max_length=30, default=default_plan)
 
     class Meta:
         ordering = ["name"]

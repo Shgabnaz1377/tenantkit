@@ -62,6 +62,7 @@ def _session_payload(user, membership) -> dict:
             "username": user.username,
             "email": user.email,
             "email_verified": verification_status(user),
+            "two_factor": two_factor.is_enabled(user),
         },
         "tenant": MembershipTenantSerializer(membership).data if membership else None,
         "tenants": MembershipTenantSerializer(active_memberships(user), many=True).data,
@@ -233,9 +234,13 @@ class MeSerializer(serializers.Serializer):
     username = serializers.CharField()
     email = serializers.EmailField()
     email_verified = serializers.SerializerMethodField()
+    two_factor = serializers.SerializerMethodField()
 
     def get_email_verified(self, user) -> bool | None:
         return verification_status(user)
+
+    def get_two_factor(self, user) -> bool:
+        return two_factor.is_enabled(user)
 
 
 class PasswordResetRequestSerializer(serializers.Serializer):
@@ -257,13 +262,21 @@ class ChangePasswordSerializer(serializers.Serializer):
     new_password = serializers.CharField(write_only=True, trim_whitespace=False)
 
 
+def _code_field():
+    return serializers.CharField(
+        max_length=32, required=False, allow_blank=True, help_text="Needed when two-factor is on."
+    )
+
+
 class ChangeEmailSerializer(serializers.Serializer):
     password = serializers.CharField(write_only=True, trim_whitespace=False)
     email = serializers.EmailField(max_length=254)
+    code = _code_field()
 
 
 class DeleteAccountSerializer(serializers.Serializer):
     password = serializers.CharField(write_only=True, trim_whitespace=False)
+    code = _code_field()
 
 
 class DeleteAccountResponseSerializer(serializers.Serializer):
@@ -292,6 +305,7 @@ class SessionUserSerializer(serializers.Serializer):
     email_verified = serializers.BooleanField(
         allow_null=True, help_text="null when the account has no email address."
     )
+    two_factor = serializers.BooleanField(help_text="Two-factor sign-in is on.")
 
 
 class SessionResponseSerializer(serializers.Serializer):

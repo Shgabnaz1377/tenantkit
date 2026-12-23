@@ -323,8 +323,8 @@ export async function changePassword(currentPassword, newPassword) {
 }
 
 /** Ask to move the account to `email`; it changes once that address confirms. */
-export async function requestEmailChange(email, password) {
-  await api.post('/auth/email/', { email, password })
+export async function requestEmailChange(email, password, code) {
+  await api.post('/auth/email/', { email, password, ...(code ? { code } : {}) })
 }
 
 /** Confirm the new address from its link; refreshes the session if signed in here. */
@@ -348,8 +348,9 @@ export async function closeTenant(slug, password) {
 }
 
 /** Delete the account. Returns the slugs of tenants closed with it. */
-export async function deleteAccount(password) {
-  const { closed_tenants: closed } = await api.post('/auth/account/delete/', { password })
+export async function deleteAccount(password, code) {
+  const body = { password, ...(code ? { code } : {}) }
+  const { closed_tenants: closed } = await api.post('/auth/account/delete/', body)
   clearSession()
   return closed
 }
@@ -385,8 +386,12 @@ export async function confirmTwoFactor(code) {
   return codes
 }
 
-export function disableTwoFactor(password, code) {
-  return api.post('/auth/2fa/disable/', { password, code })
+export async function disableTwoFactor(password, code) {
+  await api.post('/auth/2fa/disable/', { password, code })
+  if (state.user) {
+    state.user = { ...state.user, two_factor: false }
+    persist()
+  }
 }
 
 export async function newRecoveryCodes(password, code) {

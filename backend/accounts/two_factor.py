@@ -16,7 +16,10 @@ Flow:
 
 A code is accepted for the current step or one step either side (clock
 drift), and never twice. Wrong codes count against their own per-user limit
-(``THROTTLE_TWO_FACTOR_FAILURES``), separate from the password one.
+(``THROTTLE_TWO_FACTOR_FAILURES``, default 20 a day), separate from the
+password one. Someone who has the password could otherwise keep guessing: at
+20 a day, three codes accepted per guess, the chance of a hit is about 2% a
+year. Lower it for accounts that matter more.
 """
 
 from __future__ import annotations
@@ -104,14 +107,19 @@ def is_enabled(user) -> bool:
 def begin_setup(user) -> dict:
     """Start (or restart) setup with a new secret. Refused while two-factor is on:
     turning it off first needs a code, so a stolen session can't swap the app."""
-    if is_enabled(user):
-        raise exceptions.ValidationError(
-            {"detail": "Two-factor sign-in is already on.", "code": "already_enabled"}
-        )
     secret = new_secret()
-    TwoFactor.objects.update_or_create(
-        user=user, defaults={"secret": secret, "confirmed_at": None, "last_step": 0}
-    )
+    with transaction.atomic():
+        # Locked, so a confirm running at the same time can't be overwritten.
+        device = TwoFactor.objects.select_for_update().filter(user=user).first()
+        if device is not None and device.confirmed_at is not None:
+            raise exceptions.ValidationError(
+                {"detail": "Two-factor sign-in is already on.", "code": "already_enabled"}
+            )
+        if device is None:
+            TwoFactor.objects.create(user=user, secret=secret)
+        else:
+            device.secret, device.last_step = secret, 0
+            device.save(update_fields=["secret", "last_step"])
     return {"secret": secret, "otpauth_uri": provisioning_uri(secret, user.get_username())}
 
 
@@ -139,9 +147,12 @@ def disable(user) -> None:
 # --- Recovery codes -----------------------------------------------------------------
 
 
-def _hash_recovery(code: str) -> str:
+def _hash_recovery(user, code: str) -> str:
+    # Keyed by user, so two users who draw the same code never collide.
     normal = "".join(code.split()).replace("-", "").lower()
-    return salted_hmac("tenantkit.recovery-code", normal, algorithm="sha256").hexdigest()
+    return salted_hmac(
+        "tenantkit.recovery-code", f"{user.pk}:{normal}", algorithm="sha256"
+    ).hexdigest()
 
 
 def new_recovery_codes(user) -> list[str]:
@@ -153,7 +164,7 @@ def new_recovery_codes(user) -> list[str]:
     with transaction.atomic():
         RecoveryCode.objects.filter(user=user).delete()
         RecoveryCode.objects.bulk_create(
-            RecoveryCode(user=user, code_hash=_hash_recovery(c)) for c in codes
+            RecoveryCode(user=user, code_hash=_hash_recovery(user, c)) for c in codes
         )
     return codes
 
@@ -184,7 +195,7 @@ def verify(user, code: str) -> str | None:
             device.save(update_fields=["last_step"])
             return "totp"
         updated = RecoveryCode.objects.filter(
-            user=user, code_hash=_hash_recovery(code), used_at__isnull=True
+            user=user, code_hash=_hash_recovery(user, code), used_at__isnull=True
         ).update(used_at=timezone.now())
         return "recovery" if updated else None
 
@@ -201,19 +212,30 @@ def check_code(user, code: str, field: str = "code") -> str:
     return kind
 
 
+def require_code_if_enabled(user, code: str | None) -> None:
+    """For actions a stolen session plus password must not be able to do alone
+    (deleting the account, changing the email address): with two-factor on,
+    they need a code too."""
+    if not is_enabled(user):
+        return
+    if not code:
+        raise exceptions.ValidationError({"code": ["Enter a code from your authenticator app."]})
+    check_code(user, code)
+
+
 # --- Login challenge ---------------------------------------------------------------
 
 
-def _password_stamp(user) -> str:
-    # A challenge dies when the password changes (or 2FA is reset): it stands
-    # for "this password was right a moment ago".
-    return salted_hmac(CHALLENGE_SALT, user.password, algorithm="sha256").hexdigest()[:16]
+def _stamp(user) -> str:
+    # A challenge dies when the password changes or two-factor is reset: it stands
+    # for "this password was right a moment ago, for this authenticator".
+    device = TwoFactor.objects.filter(user=user).values_list("confirmed_at", flat=True).first()
+    value = f"{user.password}:{device.isoformat() if device else ''}"
+    return salted_hmac(CHALLENGE_SALT, value, algorithm="sha256").hexdigest()[:16]
 
 
 def login_challenge(user, tenant: str | None) -> str:
-    return signing.dumps(
-        {"u": user.pk, "t": tenant or "", "pw": _password_stamp(user)}, salt=CHALLENGE_SALT
-    )
+    return signing.dumps({"u": user.pk, "t": tenant or "", "pw": _stamp(user)}, salt=CHALLENGE_SALT)
 
 
 def read_challenge(challenge: str):
@@ -224,6 +246,6 @@ def read_challenge(challenge: str):
     except signing.BadSignature as exc:
         raise failed from exc
     user = get_user_model().objects.filter(pk=data.get("u"), is_active=True).first()
-    if user is None or not hmac.compare_digest(data.get("pw", ""), _password_stamp(user)):
+    if user is None or not hmac.compare_digest(data.get("pw", ""), _stamp(user)):
         raise failed
     return user, data.get("t") or None

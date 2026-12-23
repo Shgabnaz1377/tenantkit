@@ -207,4 +207,15 @@ test('turns on two-factor sign-in and signs in with a code, then a recovery code
     await page.getByRole('button', { name: 'Continue' }).click()
     await expect(page).toHaveURL(/\/projects$/)
   })
+
+  await test.step('deleting the account needs a code too', async () => {
+    await page.getByRole('link', { name: 'Account' }).click()
+    const zone = page.getByTestId('delete-account')
+    await zone.getByRole('button', { name: 'Delete my account…' }).click()
+    await zone.locator('input[name=delete_password]').fill(password)
+    await zone.locator('input[name=delete_code]').fill('000000')
+    await zone.locator('input[name=delete_sure]').check()
+    await zone.getByRole('button', { name: 'Delete account' }).click()
+    await expect(zone.locator('.field-error')).toContainText("doesn't match")
+  })
 })

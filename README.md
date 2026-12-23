@@ -290,7 +290,7 @@ important case, which is removing a user from a tenant.
 | `THROTTLE_AUTH_USER_FAILURES` | login | failed attempts only, per username | 10/min |
 | `THROTTLE_AUTH_REFRESH` | refresh, logout | every call, per client IP | 300/min |
 | `THROTTLE_EXPORT` | tenant and account export | every call, per user | 10/hour |
-| `THROTTLE_TWO_FACTOR_FAILURES` | two-factor codes | wrong codes only, per username | 20/hour |
+| `THROTTLE_TWO_FACTOR_FAILURES` | two-factor codes | wrong codes only, per username | 20/day |
 
 The per-username limit is what stops many IPs guessing one account's password. Each
 attempt reserves a slot with an atomic cache increment before the password is checked,
@@ -372,9 +372,13 @@ later would need that account's address confirmed first, and is left as an exten
   is signed, lasts five minutes and dies if the password changes.
 - A code is accepted one step either side of now (clock drift) and never twice. Wrong
   codes count against their own per-user limit (`THROTTLE_TWO_FACTOR_FAILURES`,
-  default 20/hour), on top of the IP limit.
+  default 20 a day), on top of the IP limit. Someone who already has the password then
+  has about a 2% chance a year of guessing a code; lower it for accounts that matter
+  more.
 - Turning it off, or making new recovery codes, needs the password and a code.
   Restarting setup while it is on is refused, so a stolen session can't swap the app.
+  Deleting the account and changing the email address also need a code while it is on.
+  The session payload's `user.two_factor` says whether it is.
 - Someone who lost both their phone and their recovery codes needs an operator: delete
   their row under **Two-factor** in the Django admin (after checking who is asking).
 - The secret is stored as is, because checking a code needs it. Keep database backups

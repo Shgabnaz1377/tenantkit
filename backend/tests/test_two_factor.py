@@ -265,3 +265,58 @@ class TestManaging:
         url = f"/admin/accounts/twofactor/{alice.pk}/delete/"
         assert admin_client.post(url, {"post": "yes"}).status_code == 302
         assert not two_factor.is_enabled(alice) and not RecoveryCode.objects.exists()
+
+
+@pytest.mark.django_db
+class TestHardening:
+    def test_two_users_can_hold_the_same_recovery_code(self, alice, bob, monkeypatch):
+        enable(alice)
+        enable(bob)
+
+        def same_codes_for(user):
+            draws = iter(f"abcde{i:05d}" for i in range(10))
+            monkeypatch.setattr(two_factor.secrets, "token_hex", lambda n: next(draws))
+            return two_factor.new_recovery_codes(user)
+
+        assert same_codes_for(alice) == same_codes_for(bob)  # No IntegrityError.
+        assert two_factor.verify(alice, "abcde-00000") == "recovery"
+        assert two_factor.verify(bob, "abcde-00000") == "recovery"
+
+    def test_challenge_dies_when_two_factor_is_reset(self, alice, api):
+        enable(alice)
+        response = api.post(LOGIN, {"username": "alice", "password": PASSWORD}, format="json")
+        challenge = response.json()["challenge"]
+        two_factor.disable(alice)
+        secret, _ = enable(alice)
+        response = api.post(
+            LOGIN_2FA, {"challenge": challenge, "code": code_now(secret)}, format="json"
+        )
+        assert response.status_code == 401
+
+    def test_session_says_whether_it_is_on(self, alice, client_for):
+        session = client_for("alice", "acme")
+        assert session.get("/api/auth/me/").json()["user"]["two_factor"] is False
+        enable(alice)
+        assert session.get("/api/auth/me/").json()["user"]["two_factor"] is True
+
+    @pytest.mark.parametrize(
+        ("path", "body"),
+        [
+            ("/api/auth/account/delete/", {}),
+            ("/api/auth/email/", {"email": "new@example.com"}),
+        ],
+    )
+    def test_sensitive_actions_need_a_code_when_on(self, alice, client_for, path, body):
+        session = client_for("alice", "acme")
+        secret, _ = enable(alice)
+        response = session.post(path, {"password": PASSWORD, **body}, format="json")
+        assert response.status_code == 400
+        assert "code" in response.json()
+        response = session.post(
+            path, {"password": PASSWORD, "code": "000000", **body}, format="json"
+        )
+        assert response.status_code == 400
+        response = session.post(
+            path, {"password": PASSWORD, "code": code_now(secret), **body}, format="json"
+        )
+        assert response.status_code in (200, 202)

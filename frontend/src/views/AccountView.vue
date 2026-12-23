@@ -17,7 +17,7 @@ const router = useRouter()
 const pw = reactive({ current: '', next: '', confirm: '' })
 const pwState = reactive({ busy: false, done: false, errors: {}, error: '' })
 
-const mail = reactive({ email: '', password: '' })
+const mail = reactive({ email: '', password: '', code: '' })
 const mailState = reactive({ busy: false, sentTo: '', errors: {}, error: '' })
 
 function failed(target, e) {
@@ -43,13 +43,13 @@ async function submitPassword() {
   }
 }
 
-const del = reactive({ open: false, password: '', sure: false })
+const del = reactive({ open: false, password: '', code: '', sure: false })
 const delState = reactive({ busy: false, errors: {}, error: '' })
 
 async function submitDelete() {
   Object.assign(delState, { busy: true, errors: {}, error: '' })
   try {
-    const closed = await deleteAccount(del.password)
+    const closed = await deleteAccount(del.password, del.code.trim())
     router.push({ name: 'login', query: { deleted: closed.length ? closed.join(',') : '1' } })
   } catch (e) {
     failed(delState, e)
@@ -63,8 +63,8 @@ async function submitEmail() {
   mailState.busy = true
   try {
     const email = mail.email.trim()
-    await requestEmailChange(email, mail.password)
-    Object.assign(mail, { email: '', password: '' })
+    await requestEmailChange(email, mail.password, mail.code.trim())
+    Object.assign(mail, { email: '', password: '', code: '' })
     mailState.sentTo = email
   } catch (e) {
     failed(mailState, e)
@@ -156,6 +156,13 @@ async function submitEmail() {
         />
       </label>
       <p v-if="mailState.errors.password" class="field-error">{{ mailState.errors.password }}</p>
+      <template v-if="session.user?.two_factor">
+        <label>
+          Code from your authenticator app
+          <input v-model="mail.code" name="email_code" autocomplete="one-time-code" required />
+        </label>
+        <p v-if="mailState.errors.code" class="field-error">{{ mailState.errors.code }}</p>
+      </template>
       <p v-if="mailState.error" class="alert" role="alert">{{ mailState.error }}</p>
       <p v-if="mailState.sentTo" class="notice" role="status" data-testid="email-change-sent">
         Check {{ mailState.sentTo }} for the confirmation link.
@@ -198,6 +205,13 @@ async function submitEmail() {
           />
         </label>
         <p v-if="delState.errors.password" class="field-error">{{ delState.errors.password }}</p>
+        <template v-if="session.user?.two_factor">
+          <label>
+            Code from your authenticator app
+            <input v-model="del.code" name="delete_code" autocomplete="one-time-code" required />
+          </label>
+          <p v-if="delState.errors.code" class="field-error">{{ delState.errors.code }}</p>
+        </template>
         <label class="checkbox">
           <input v-model="del.sure" type="checkbox" name="delete_sure" />
           I understand this deletes my account for good.

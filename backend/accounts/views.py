@@ -302,6 +302,7 @@ class ChangeEmailView(AccountView):
         serializer = ChangeEmailSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         self.check_password(request.user, serializer.validated_data["password"], "password")
+        two_factor.require_code_if_enabled(request.user, serializer.validated_data.get("code"))
         try:
             emails.request_email_change(request.user, serializer.validated_data["email"])
         except emails.Cooldown as exc:
@@ -344,6 +345,7 @@ class DeleteAccountView(AccountView):
         serializer = DeleteAccountSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         self.check_password(request.user, serializer.validated_data["password"], "password")
+        two_factor.require_code_if_enabled(request.user, serializer.validated_data.get("code"))
         closed = delete_account(request.user)
         return Response({"closed_tenants": closed})
 

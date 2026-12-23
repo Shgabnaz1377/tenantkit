@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { afterLeavingTenant, api, currentMembership, session } from '../auth/session.js'
+import InviteLinks from '../components/InviteLinks.vue'
 
 const ROLES = ['member', 'admin', 'owner']
 
@@ -185,6 +186,8 @@ watch(() => session.tenant, load)
           </li>
         </ul>
       </template>
+
+      <InviteLinks :is-owner="isOwner" />
     </template>
   </section>
 </template>

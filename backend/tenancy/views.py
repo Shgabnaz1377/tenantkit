@@ -8,20 +8,24 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 
-from accounts.throttles import confirm_password
+from accounts.throttles import AuthIPThrottle, confirm_password
 from audit.log import Action, record
 
-from . import members, plans
+from . import invite_links, members, plans
 from .export import attachment, export_tenant
 from .lifecycle import close_tenant
 from .mixins import TenantScopedViewMixin
-from .models import Invitation, Membership, TenantTheme
+from .models import Invitation, InviteLink, Membership, TenantTheme
 from .permissions import IsTenantAdmin, IsTenantMember, ReadOnlyOrTenantAdmin
 from .serializers import (
     CloseTenantSerializer,
+    CreatedInviteLinkSerializer,
     CurrentTenantSerializer,
     InvitationCreateSerializer,
     InvitationSerializer,
+    InviteLinkCreateSerializer,
+    InviteLinkSerializer,
+    JoinPreviewSerializer,
     MemberRoleSerializer,
     MemberSerializer,
     MembershipTenantSerializer,
@@ -286,3 +290,71 @@ class PlanView(TenantScopedViewMixin, generics.GenericAPIView):
         tenant = request.tenant
         body = {"plan": tenant.plan, "label": plans.label(tenant), "usage": plans.usage(tenant)}
         return Response(self.get_serializer(body).data)
+
+
+class InviteLinkViewSet(
+    TenantScopedViewMixin,
+    mixins.ListModelMixin,
+    mixins.DestroyModelMixin,
+    viewsets.GenericViewSet,
+):
+    """Invite links to the current tenant. Owners and admins only."""
+
+    serializer_class = InviteLinkSerializer
+    permission_classes = [*TenantScopedViewMixin.permission_classes, IsTenantAdmin]
+    pagination_class = None
+    lookup_value_converter = "int"
+
+    def get_queryset(self):
+        return InviteLink.objects.select_related("created_by")
+
+    @extend_schema(request=InviteLinkCreateSerializer, responses={201: CreatedInviteLinkSerializer})
+    @transaction.atomic
+    def create(self, request):
+        from accounts.emails import app_link
+
+        body = InviteLinkCreateSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        data = body.validated_data
+        link, token = invite_links.create(
+            request.membership,
+            role=data["role"],
+            days=data["expires_in_days"],
+            max_uses=data.get("max_uses"),
+            allowed_domain=data.get("allowed_domain", ""),
+        )
+        link.url = app_link("/join", token=token)
+        return Response(CreatedInviteLinkSerializer(link).data, status=status.HTTP_201_CREATED)
+
+    @transaction.atomic
+    def perform_destroy(self, instance):
+        invite_links.revoke(self.request.membership, instance)
+
+
+class JoinView(generics.GenericAPIView):
+    """Use an invite link. ``GET`` shows where it leads (no sign-in needed, so the
+    page can say what you'd join); ``POST`` joins, signed in, with or without a
+    tenant. Unknown, expired and used-up links all answer 404 alike."""
+
+    allow_without_tenant = True
+    serializer_class = JoinPreviewSerializer
+    throttle_classes = [AuthIPThrottle]
+
+    def get_permissions(self):
+        return [AllowAny()] if self.request.method == "GET" else [IsAuthenticated()]
+
+    def get(self, request, token):
+        link = invite_links.find(token)
+        return Response(
+            {
+                "tenant": link.tenant.slug,
+                "tenant_name": link.tenant.name,
+                "role": link.role,
+                "allowed_domain": link.allowed_domain,
+            }
+        )
+
+    @extend_schema(request=None, responses={200: MembershipTenantSerializer})
+    def post(self, request, token):
+        membership, _ = invite_links.join(request.user, token)
+        return Response(MembershipTenantSerializer(membership).data)

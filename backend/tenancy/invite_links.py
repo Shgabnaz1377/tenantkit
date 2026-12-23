@@ -1,0 +1,116 @@
+"""Invite links: make them, look one up from its token, and join through one."""
+
+from __future__ import annotations
+
+import hashlib
+import secrets
+from datetime import timedelta
+
+from django.db import transaction
+from django.utils import timezone
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
+
+from audit.log import Action, record
+
+from . import plans
+from .models import InviteLink, Membership
+
+GONE = "This invite link has expired or been used up. Ask for a new one."
+
+
+def _hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def create(actor: Membership, *, role: str, days: int, max_uses, allowed_domain: str):
+    """Return ``(link, token)``. Owners and admins only; only owners can hand out admin."""
+    if not actor.can_manage:
+        raise PermissionDenied("Only tenant owners and admins can make invite links.")
+    if role == Membership.Role.ADMIN and actor.role != Membership.Role.OWNER:
+        raise PermissionDenied("Only owners can make links that join as admin.")
+    token = secrets.token_urlsafe(24)
+    link = InviteLink.objects.create(
+        token_hash=_hash(token),
+        role=role,
+        max_uses=max_uses,
+        allowed_domain=allowed_domain.lower().lstrip("@"),
+        created_by=actor.user,
+        expires_at=timezone.now() + timedelta(days=days),
+    )
+    record(
+        actor.tenant,
+        Action.INVITE_LINK_CREATED,
+        actor=actor.user,
+        target=link,
+        data={
+            "role": role,
+            "max_uses": max_uses,
+            "allowed_domain": link.allowed_domain,
+            "days": days,
+        },
+    )
+    return link, token
+
+
+def revoke(actor: Membership, link: InviteLink) -> None:
+    if not actor.can_manage:
+        raise PermissionDenied("Only tenant owners and admins can revoke invite links.")
+    if link.role == Membership.Role.ADMIN and actor.role != Membership.Role.OWNER:
+        raise PermissionDenied("Only owners can revoke links that join as admin.")
+    record(
+        actor.tenant,
+        Action.INVITE_LINK_REVOKED,
+        actor=actor.user,
+        data={"role": link.role, "uses": link.uses},
+    )
+    link.delete()
+
+
+def find(token: str, *, lock: bool = False) -> InviteLink:
+    """The usable link for ``token``, across tenants. 404 if unknown, used up or expired."""
+    if not isinstance(token, str) or not 16 <= len(token) <= 64:
+        raise NotFound(GONE)
+    links = InviteLink.all_tenants.select_related("tenant")
+    if lock:
+        links = links.select_for_update(of=("self",))
+    link = links.filter(token_hash=_hash(token), tenant__is_active=True).first()
+    if link is None or not link.is_usable:
+        raise NotFound(GONE)
+    return link
+
+
+def domain_ok(link: InviteLink, user) -> bool:
+    if not link.allowed_domain:
+        return True
+    from accounts.emails import is_verified
+
+    email = (user.email or "").lower()
+    return is_verified(user) and email.rsplit("@", 1)[-1] == link.allowed_domain
+
+
+@transaction.atomic
+def join(user, token: str) -> tuple[Membership, bool]:
+    """Join the link's tenant. Returns ``(membership, joined_now)``; already a member is fine."""
+    link = find(token, lock=True)
+    existing = Membership.objects.filter(user=user, tenant=link.tenant).first()
+    if existing is not None:
+        return existing, False
+    if not domain_ok(link, user):
+        raise ValidationError(
+            {
+                "detail": f"This link is for people with a confirmed @{link.allowed_domain} "
+                "email address. Confirm yours on the Account page first.",
+                "code": "domain_mismatch",
+            }
+        )
+    plans.enforce(link.tenant, "members")
+    membership = Membership.objects.create(user=user, tenant=link.tenant, role=link.role)
+    InviteLink.all_tenants.filter(pk=link.pk).update(uses=link.uses + 1)
+    record(
+        link.tenant,
+        Action.MEMBER_JOINED,
+        actor=user,
+        target=user,
+        data={"role": membership.role, "via": "invite_link"},
+    )
+    return membership, True

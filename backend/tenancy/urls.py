@@ -6,6 +6,8 @@ from .views import (
     CurrentTenantView,
     ExportTenantView,
     InvitationViewSet,
+    InviteLinkViewSet,
+    JoinView,
     MemberViewSet,
     MyInvitationViewSet,
     PlanView,
@@ -16,6 +18,7 @@ from .views import (
 router = SimpleRouter(trailing_slash=True, use_regex_path=False)
 router.register("members", MemberViewSet, basename="member")
 router.register("invitations", InvitationViewSet, basename="invitation")
+router.register("invite-links", InviteLinkViewSet, basename="invite-link")
 router.register("me/invitations", MyInvitationViewSet, basename="my-invitation")
 
 urlpatterns = [
@@ -25,5 +28,6 @@ urlpatterns = [
     path("tenant/close/", CloseTenantView.as_view(), name="tenant-close"),
     path("tenant/export/", ExportTenantView.as_view(), name="tenant-export"),
     path("tenant/plan/", PlanView.as_view(), name="tenant-plan"),
+    path("join/<str:token>/", JoinView.as_view(), name="join"),
     *router.urls,
 ]

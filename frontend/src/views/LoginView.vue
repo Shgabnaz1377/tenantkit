@@ -1,6 +1,7 @@
 <script setup>
 import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { safeNext } from '../util/next.js'
 import { login, loginWithCode, session } from '../auth/session.js'
 
 const route = useRoute()
@@ -25,8 +26,8 @@ function done(data) {
 }
 
 function goOn() {
-  const next = typeof route.query.next === 'string' && route.query.next.startsWith('/')
-  router.push(next ? route.query.next : { name: 'projects' })
+  const next = safeNext(route.query.next)
+  router.push(next ?? { name: 'projects' })
 }
 
 async function run(step) {

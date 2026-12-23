@@ -206,6 +206,8 @@ SPECTACULAR_SETTINGS = {
     "ENUM_NAME_OVERRIDES": {
         "ProjectStatusEnum": "projects.models.Project.Status",
         "DeliveryStatusEnum": "webhooks.models.Delivery.Status",
+        "RoleEnum": "tenancy.models.Membership.Role",
+        "InviteLinkRoleEnum": "tenancy.models.INVITE_LINK_ROLES",
     },
 }
 

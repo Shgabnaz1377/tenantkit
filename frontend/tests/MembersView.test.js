@@ -39,6 +39,7 @@ async function mountAs(role, you) {
       return jsonResponse(200, INVITATIONS)
     }
     if (key === 'POST /api/invitations/') return jsonResponse(201, INVITATIONS[0])
+    if (key === 'GET /api/invite-links/') return jsonResponse(200, [])
     if (key === 'PATCH /api/members/3/') return jsonResponse(200, { ...members[2], role: 'admin' })
     throw new Error(`Unexpected request: ${key}`)
   })

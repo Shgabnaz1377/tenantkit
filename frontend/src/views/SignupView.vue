@@ -1,10 +1,12 @@
 <script setup>
 import { computed, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
+import { safeNext } from '../util/next.js'
 import { session, signup } from '../auth/session.js'
 import { fieldErrors } from '../api/client.js'
 
 const router = useRouter()
+const route = useRoute()
 
 const form = reactive({ username: '', email: '', password: '', tenantName: '', tenantSlug: '' })
 const busy = ref(false)
@@ -38,7 +40,8 @@ async function submit() {
       tenantSlug: form.tenantSlug.trim(),
       tenantName: form.tenantName.trim(),
     })
-    router.push({ name: 'projects' })
+    // Back to where they came from (an invite link, say), else their new tenant.
+    router.push(safeNext(route.query.next) ?? { name: 'projects' })
   } catch (e) {
     errors.value = fieldErrors(e)
     error.value = Object.keys(errors.value).length ? '' : e.message

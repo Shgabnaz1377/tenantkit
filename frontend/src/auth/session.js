@@ -481,3 +481,38 @@ export function redeliverWebhook(id, deliveryId) {
 export function getPlan() {
   return api.get('/tenant/plan/')
 }
+
+// --- Invite links -----------------------------------------------------------
+
+export function listInviteLinks() {
+  return api.get('/invite-links/')
+}
+
+/** Returns the new link with `url` set: the only time it is shown. */
+export function createInviteLink({ role, expiresInDays, maxUses, allowedDomain }) {
+  return api.post('/invite-links/', {
+    role,
+    expires_in_days: expiresInDays,
+    max_uses: maxUses || null,
+    allowed_domain: allowedDomain || '',
+  })
+}
+
+export function revokeInviteLink(id) {
+  return api.delete(`/invite-links/${id}/`)
+}
+
+/** `{ tenant, tenant_name, role, allowed_domain }`; needs no sign-in. Throws 404 when unusable. */
+export function previewInviteLink(token) {
+  return api.get(`/join/${encodeURIComponent(token)}/`, { auth: false, tenant: false })
+}
+
+/** Join through a link, then move into that tenant. Returns its slug. */
+export async function joinWithLink(token) {
+  const membership = await api.post(`/join/${encodeURIComponent(token)}/`, undefined, {
+    tenant: false,
+  })
+  await loadTenants()
+  await switchTenant(membership.slug)
+  return membership.slug
+}

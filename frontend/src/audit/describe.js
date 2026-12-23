@@ -10,7 +10,13 @@ export function describeEvent(event) {
     case 'invitation.revoked':
       return `${who} withdrew the invitation for ${event.data.identifier}`
     case 'member.joined':
-      return `${who} joined as ${event.data.role}`
+      return event.data.via === 'invite_link'
+        ? `${who} joined as ${event.data.role} through an invite link`
+        : `${who} joined as ${event.data.role}`
+    case 'invite_link.created':
+      return `${who} made an invite link for ${event.data.role}s`
+    case 'invite_link.revoked':
+      return `${who} revoked an invite link for ${event.data.role}s, used ${event.data.uses} times`
     case 'member.role_changed':
       return `${who} changed ${what} from ${event.data.from} to ${event.data.to}`
     case 'member.removed':

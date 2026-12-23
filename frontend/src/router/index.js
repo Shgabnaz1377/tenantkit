@@ -15,6 +15,7 @@ import ConfirmEmailChangeView from '../views/ConfirmEmailChangeView.vue'
 import ApiKeysView from '../views/ApiKeysView.vue'
 import WebhooksView from '../views/WebhooksView.vue'
 import PlanView from '../views/PlanView.vue'
+import JoinView from '../views/JoinView.vue'
 
 const routes = [
   { path: '/', redirect: { name: 'projects' } },
@@ -49,6 +50,8 @@ const routes = [
   { path: '/api-keys', name: 'api-keys', component: ApiKeysView, meta: { tenant: true } },
   { path: '/webhooks', name: 'webhooks', component: WebhooksView, meta: { tenant: true } },
   { path: '/plan', name: 'plan', component: PlanView, meta: { tenant: true } },
+  // An invite link: shows where it leads whether or not someone is signed in.
+  { path: '/join', name: 'join', component: JoinView, meta: { open: true } },
   { path: '/:pathMatch(.*)*', redirect: { name: 'projects' } },
 ]
 

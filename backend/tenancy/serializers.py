@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from .models import Invitation, Membership, Tenant, TenantTheme
+from .models import INVITE_LINK_ROLES, Invitation, InviteLink, Membership, Tenant, TenantTheme
 from .validators import http_url_validator
 
 
@@ -130,3 +130,57 @@ class PlanSerializer(serializers.Serializer):
     plan = serializers.CharField()
     label = serializers.CharField()
     usage = UsageSerializer()
+
+
+class InviteLinkSerializer(serializers.ModelSerializer):
+    created_by = serializers.CharField(source="created_by.username", default=None, read_only=True)
+    usable = serializers.BooleanField(source="is_usable", read_only=True)
+
+    class Meta:
+        model = InviteLink
+        fields = [
+            "id",
+            "role",
+            "max_uses",
+            "uses",
+            "allowed_domain",
+            "created_by",
+            "created_at",
+            "expires_at",
+            "usable",
+        ]
+        read_only_fields = fields
+
+
+class CreatedInviteLinkSerializer(InviteLinkSerializer):
+    url = serializers.CharField(read_only=True, help_text="The link to share. Shown only now.")
+
+    class Meta(InviteLinkSerializer.Meta):
+        fields = [*InviteLinkSerializer.Meta.fields, "url"]
+        read_only_fields = fields
+
+
+DOMAIN_RE = r"^@?(?=.{1,253}$)([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}$"
+
+
+class InviteLinkCreateSerializer(serializers.Serializer):
+    role = serializers.ChoiceField(choices=INVITE_LINK_ROLES, default=Membership.Role.MEMBER)
+    expires_in_days = serializers.IntegerField(min_value=1, max_value=90, default=7)
+    max_uses = serializers.IntegerField(
+        min_value=1, max_value=1000, required=False, allow_null=True
+    )
+    allowed_domain = serializers.RegexField(
+        DOMAIN_RE,
+        required=False,
+        allow_blank=True,
+        default="",
+        help_text="Only people with a confirmed email at this domain can join (e.g. acme.com).",
+        error_messages={"invalid": "Enter a domain such as example.com."},
+    )
+
+
+class JoinPreviewSerializer(serializers.Serializer):
+    tenant = serializers.CharField()
+    tenant_name = serializers.CharField()
+    role = serializers.CharField()
+    allowed_domain = serializers.CharField()

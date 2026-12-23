@@ -4,6 +4,7 @@ from rest_framework.routers import SimpleRouter
 from .views import (
     CloseTenantView,
     CurrentTenantView,
+    ExportTenantView,
     InvitationViewSet,
     MemberViewSet,
     MyInvitationViewSet,
@@ -21,5 +22,6 @@ urlpatterns = [
     path("tenant/theme/", TenantThemeView.as_view(), name="tenant-theme"),
     path("tenant/current/", CurrentTenantView.as_view(), name="tenant-current"),
     path("tenant/close/", CloseTenantView.as_view(), name="tenant-close"),
+    path("tenant/export/", ExportTenantView.as_view(), name="tenant-export"),
     *router.urls,
 ]

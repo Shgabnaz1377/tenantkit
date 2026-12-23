@@ -6,11 +6,13 @@ from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 
 from accounts.throttles import confirm_password
 from audit.log import Action, record
 
 from . import members
+from .export import attachment, export_tenant
 from .lifecycle import close_tenant
 from .mixins import TenantScopedViewMixin
 from .models import Invitation, Membership, TenantTheme
@@ -242,3 +244,29 @@ class CloseTenantView(generics.GenericAPIView):
         confirm_password(request.user, serializer.validated_data["password"])
         close_tenant(request.membership)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class ExportTenantView(generics.GenericAPIView):
+    """Download everything the tenant holds as one JSON document (owners only)."""
+
+    permission_classes = [IsTenantMember]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "export"
+
+    @extend_schema(
+        tags=["tenancy"],
+        responses={
+            200: OpenApiResponse(
+                description="A `tenantkit.tenant-export` JSON document: tenant, theme, "
+                "members, invitations, projects and the audit log."
+            ),
+            403: OpenApiResponse(description="Only owners can export a tenant."),
+        },
+    )
+    def get(self, request):
+        if request.membership.role != Membership.Role.OWNER:
+            raise PermissionDenied("Only owners can export a tenant.")
+        document = export_tenant(request.tenant)
+        # Recorded after building, so the export doesn't contain its own event.
+        record(request.tenant, Action.TENANT_EXPORTED, actor=request.user)
+        return attachment(document, f"{request.tenant.slug}-export")

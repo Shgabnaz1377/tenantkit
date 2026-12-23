@@ -1,7 +1,14 @@
 <script setup>
 import { reactive } from 'vue'
 import { useRouter } from 'vue-router'
-import { changePassword, deleteAccount, requestEmailChange, session } from '../auth/session.js'
+import {
+  changePassword,
+  deleteAccount,
+  exportAccount,
+  requestEmailChange,
+  session,
+} from '../auth/session.js'
+import ExportData from '../components/ExportData.vue'
 import { fieldErrors } from '../api/client.js'
 
 const router = useRouter()
@@ -154,6 +161,18 @@ async function submitEmail() {
       </p>
       <button class="button" type="submit" :disabled="mailState.busy">Send link</button>
     </form>
+
+    <h2>Your data</h2>
+    <p class="muted small">
+      Download your profile, memberships, the projects you own and what you did, in every tenant, as
+      JSON.
+    </p>
+    <ExportData
+      :load="exportAccount"
+      :filename="`${session.user.username}-data`"
+      label="Download my data"
+      data-testid="export-account"
+    />
 
     <div class="danger" data-testid="delete-account">
       <h2>Delete your account</h2>

@@ -18,6 +18,7 @@ class AuditEvent(TenantScopedModel):
         PROJECT_CREATED = "project.created", "Project created"
         PROJECT_DELETED = "project.deleted", "Project deleted"
         TENANT_CLOSED = "tenant.closed", "Tenant closed"
+        TENANT_EXPORTED = "tenant.exported", "Tenant data exported"
 
     actor = models.ForeignKey(
         settings.AUTH_USER_MODEL,

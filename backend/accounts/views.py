@@ -7,8 +7,10 @@ from rest_framework import status
 from rest_framework.exceptions import AuthenticationFailed, NotFound, Throttled, ValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
+from tenancy.export import attachment, export_account
 from tenancy.lifecycle import delete_account
 from tenancy.permissions import IsTenantMember
 from tenancy.serializers import MembershipTenantSerializer
@@ -310,6 +312,25 @@ class DeleteAccountView(AccountView):
         self.check_password(request.user, serializer.validated_data["password"], "password")
         closed = delete_account(request.user)
         return Response({"closed_tenants": closed})
+
+
+class ExportAccountView(AccountView):
+    """Download what the app holds about you, across every tenant, as JSON."""
+
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "export"
+
+    @extend_schema(
+        tags=["account"],
+        responses={
+            200: OpenApiResponse(
+                description="A `tenantkit.account-export` JSON document: profile, "
+                "memberships, invitations sent, projects owned and your activity."
+            )
+        },
+    )
+    def get(self, request):
+        return attachment(export_account(request.user), f"{request.user.get_username()}-data")
 
 
 class MeView(APIView):

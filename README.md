@@ -289,6 +289,7 @@ important case, which is removing a user from a tenant.
 | `THROTTLE_AUTH_IP` | login, sign-up | every attempt, per client IP | 30/min |
 | `THROTTLE_AUTH_USER_FAILURES` | login | failed attempts only, per username | 10/min |
 | `THROTTLE_AUTH_REFRESH` | refresh, logout | every call, per client IP | 300/min |
+| `THROTTLE_EXPORT` | tenant and account export | every call, per user | 10/hour |
 
 The per-username limit is what stops many IPs guessing one account's password. Each
 attempt reserves a slot with an atomic cache increment before the password is checked,
@@ -418,6 +419,23 @@ later would need that account's address confirmed first, and is left as an exten
 - Both actions check the password under the same failed-sign-in limit as login, so a
   stolen access token can't be used to guess it.
 
+### Data export
+
+- An owner downloads everything the tenant holds at `GET /api/tenant/export/`: members
+  (with email), invitations, theme, projects and the full audit log, as one JSON
+  document with `format: "tenantkit.tenant-export"` and a `version`. The download is
+  logged as `tenant.exported`.
+- Anyone downloads what the app holds about them at `GET /api/auth/account/export/`:
+  profile, memberships, invitations they sent, projects they own and everything they
+  did, in every tenant (`format: "tenantkit.account-export"`). Only their own rows are
+  included, never other members' projects.
+- Apps add sections through the `tenant_export` and `account_export` signals and return
+  `(section_name, data)`. `projects/export.py` and `audit/export.py` are the examples,
+  so `tenancy` never imports them. A new app that stores tenant data should add one.
+- Both are rate-limited (`THROTTLE_EXPORT`, default `10/hour` per user) and built
+  during the request, which is fine at a starter's data sizes. For very large tenants,
+  move the build to a Celery task that emails a link.
+
 ### Audit log
 
 `audit.AuditEvent` records who did what in a tenant: invitations sent, withdrawn and
@@ -495,12 +513,14 @@ All endpoints are under `/api/`. "Tenant" means the one resolved from the subdom
 | `POST` | `/auth/email/` | user | `{email, password}` → 202; sends a confirmation link to the new address |
 | `POST` | `/auth/email/confirm/` | none | `{token}` from that link → 204; the address changes |
 | `POST` | `/auth/account/delete/` | user | `{password}` → `{closed_tenants}`; the account is gone |
+| `GET` | `/auth/account/export/` | user | Your data in every tenant, as a JSON download |
 | `GET` | `/tenants/` | user | Tenants the user belongs to (with role) |
 | `POST` | `/tenants/` | user | `{slug, name}` creates a tenant; the caller becomes owner; onboarding is queued |
 | `GET` | `/tenant/current/` | none | `{tenant, name}` for this host or `X-Tenant`; `null` on the main site |
 | `GET` | `/tenant/theme/` | none | The tenant's theme |
 | `PATCH`/`PUT` | `/tenant/theme/` | owner/admin | Update colours, `logo_url`, `font_family` |
 | `POST` | `/tenant/close/` | owner | `{slug, password}` → 204; closes the tenant for everyone |
+| `GET` | `/tenant/export/` | owner | All of the tenant's data as a JSON download |
 | `GET` | `/members/` | member | Members of the tenant, with roles |
 | `GET` | `/invitations/` | owner/admin | Pending invitations to this tenant |
 | `POST` | `/invitations/` | owner/admin | `{user, role?}` invites a username or email address |

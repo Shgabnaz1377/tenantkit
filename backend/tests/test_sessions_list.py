@@ -53,7 +53,10 @@ class TestSessions:
         phone = sign_in("alice", "phone")
         laptop = sign_in("alice", "laptop")
         phone_row = next(r for r in laptop.get(SESSIONS).json() if r["user_agent"] == "phone")
-        assert laptop.delete(f"{SESSIONS}{phone_row['id']}/").status_code == 204
+        url = f"{SESSIONS}{phone_row['id']}/"
+        assert laptop.delete(url, {"password": "wrong"}, format="json").status_code == 400
+        assert refresh_works(phone)
+        assert laptop.delete(url, {"password": PASSWORD}, format="json").status_code == 204
         assert not refresh_works(phone)
         assert refresh_works(laptop)
         assert [r["user_agent"] for r in laptop.get(SESSIONS).json()] == ["laptop"]
@@ -61,15 +64,40 @@ class TestSessions:
     def test_cannot_end_someone_elses(self, alice, bob):
         bobs = sign_in("bob")
         bob_id = bobs.get(SESSIONS).json()[0]["id"]
-        assert sign_in("alice").delete(f"{SESSIONS}{bob_id}/").status_code == 404
+        response = sign_in("alice").delete(
+            f"{SESSIONS}{bob_id}/", {"password": PASSWORD}, format="json"
+        )
+        assert response.status_code == 404
         assert refresh_works(bobs)
 
     def test_end_others_keeps_this_one(self, alice):
         others = [sign_in("alice", f"device {i}") for i in range(3)]
         here = sign_in("alice", "here")
-        assert here.post(END_OTHERS).json() == {"ended": 3}
+        assert here.post(END_OTHERS, {"password": "wrong"}, format="json").status_code == 400
+        assert all(refresh_works(c) for c in others)
+        assert here.post(END_OTHERS, {"password": PASSWORD}, format="json").json() == {"ended": 3}
         assert not any(refresh_works(c) for c in others)
         assert refresh_works(here)
+
+    def test_end_others_refuses_a_token_without_a_session(self, alice):
+        from rest_framework_simplejwt.tokens import RefreshToken
+
+        other = sign_in("alice")
+        # Not through access_token_for: no sid, as tokens issued before sessions were tracked.
+        access = RefreshToken.for_user(alice).access_token
+        assert "sid" not in access
+        client = APIClient()
+        client.credentials(HTTP_AUTHORIZATION=f"Bearer {access}")
+        response = client.post(END_OTHERS, {"password": PASSWORD}, format="json")
+        assert response.status_code == 409
+        assert refresh_works(other)
+
+    def test_deleting_the_account_removes_its_session_details(self, alice):
+        client = sign_in("alice", "laptop")
+        assert SessionDetail.objects.exists()
+        response = client.post("/api/auth/account/delete/", {"password": PASSWORD}, format="json")
+        assert response.status_code == 200
+        assert not SessionDetail.objects.exists()
 
     def test_sign_out_everywhere_empties_the_list(self, alice):
         old = sign_in("alice")

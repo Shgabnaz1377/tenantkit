@@ -404,11 +404,12 @@ export function listSessions() {
   return api.get('/auth/sessions/')
 }
 
-export function endSession(id) {
-  return api.delete(`/auth/sessions/${id}/`)
+/** Signing a device out needs the password: a leaked access token alone can't. */
+export function endSession(id, password) {
+  return api.request('DELETE', `/auth/sessions/${id}/`, { password })
 }
 
 /** Signs out every other device; returns how many were ended. */
-export async function endOtherSessions() {
-  return (await api.post('/auth/sessions/end-others/')).ended
+export async function endOtherSessions(password) {
+  return (await api.post('/auth/sessions/end-others/', { password })).ended
 }

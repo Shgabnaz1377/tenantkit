@@ -2,10 +2,14 @@
 import { onMounted, ref } from 'vue'
 import { endOtherSessions, endSession, listSessions } from '../auth/session.js'
 import { describeAgent } from '../util/userAgent.js'
+import { fieldErrors } from '../api/client.js'
 
 const rows = ref(null)
 const error = ref('')
 const notice = ref('')
+const password = ref('')
+const passwordError = ref('')
+const others = () => rows.value?.some((r) => !r.current)
 
 const when = (value) => (value ? new Date(value).toLocaleString() : 'never')
 
@@ -16,18 +20,26 @@ async function load() {
 async function act(action) {
   error.value = ''
   notice.value = ''
+  passwordError.value = ''
   try {
     await action()
     await load()
   } catch (e) {
-    error.value = e.message
+    const errors = fieldErrors(e)
+    if (errors.password) passwordError.value = errors.password
+    else error.value = e.message
   }
 }
 
-const end = (row) => act(() => endSession(row.id))
+const end = (row) =>
+  act(async () => {
+    await endSession(row.id, password.value)
+    password.value = ''
+  })
 const endOthers = () =>
   act(async () => {
-    const ended = await endOtherSessions()
+    const ended = await endOtherSessions(password.value)
+    password.value = ''
     notice.value = ended === 1 ? 'Signed out 1 other device.' : `Signed out ${ended} other devices.`
   })
 
@@ -41,6 +53,16 @@ onMounted(() => act(async () => {}))
       Sign out a device you don't recognise, then change your password. A device you sign out here
       can keep its current page open for up to 15 minutes.
     </p>
+    <label v-if="others()" class="form">
+      Your password, to sign a device out
+      <input
+        v-model="password"
+        name="sessions_password"
+        type="password"
+        autocomplete="current-password"
+      />
+    </label>
+    <p v-if="passwordError" class="field-error">{{ passwordError }}</p>
     <ul v-if="rows" class="list">
       <li v-for="row in rows" :key="row.id" class="list__item" data-testid="session">
         <div class="list__main">
@@ -52,14 +74,22 @@ onMounted(() => act(async () => {}))
           </span>
         </div>
         <div v-if="!row.current" class="list__actions">
-          <button class="button button--ghost" type="button" @click="end(row)">Sign out</button>
+          <button
+            class="button button--ghost"
+            type="button"
+            :disabled="!password"
+            @click="end(row)"
+          >
+            Sign out
+          </button>
         </div>
       </li>
     </ul>
     <button
-      v-if="rows && rows.some((r) => !r.current)"
+      v-if="others()"
       class="button button--ghost"
       type="button"
+      :disabled="!password"
       @click="endOthers"
     >
       Sign out all other devices

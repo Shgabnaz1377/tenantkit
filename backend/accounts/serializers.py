@@ -205,6 +205,10 @@ class SignupSerializer(serializers.Serializer):
         return {**issue_token_pair(user, membership), **_session_payload(user, membership)}
 
 
+class PasswordSerializer(serializers.Serializer):
+    password = serializers.CharField(write_only=True, trim_whitespace=False)
+
+
 class SessionSerializer(serializers.Serializer):
     id = serializers.IntegerField()
     created_at = serializers.DateTimeField()

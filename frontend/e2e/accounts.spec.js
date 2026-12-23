@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
-import { mailTo, signIn } from './helpers.js'
+import { PASSWORD, mailTo, signIn } from './helpers.js'
 import { totp } from './totp.js'
 
 // One new person, from sign-up to a forgotten password. Serial: each step
@@ -230,6 +230,7 @@ test('sees another device and signs it out', async ({ page, browser }) => {
   const list = page.getByTestId('sessions')
   await expect(list.getByTestId('session')).toHaveCount(2)
   await expect(list.getByTestId('session').filter({ hasText: 'this device' })).toHaveCount(1)
+  await list.locator('input[name=sessions_password]').fill(PASSWORD)
   await list
     .getByTestId('session')
     .filter({ hasNotText: 'this device' })

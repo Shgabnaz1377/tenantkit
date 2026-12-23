@@ -12,7 +12,6 @@ from datetime import timedelta
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_ipv46_address
 from django.db import transaction
-from django.db.models import Q
 from django.utils import timezone
 from rest_framework.throttling import BaseThrottle
 from rest_framework_simplejwt.settings import api_settings
@@ -78,8 +77,8 @@ def end_session(user, session_id: int) -> bool:
     return True
 
 
-def end_other_sessions(user, keep_jti: str | None) -> int:
-    others = live_sessions(user).filter(~Q(jti=keep_jti) if keep_jti else Q())
+def end_other_sessions(user, keep_jti: str) -> int:
+    others = live_sessions(user).exclude(jti=keep_jti)
     revoked = [BlacklistedToken(token=token) for token in others]
     BlacklistedToken.objects.bulk_create(revoked, ignore_conflicts=True)
     return len(revoked)

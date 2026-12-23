@@ -58,6 +58,30 @@ class TestCursorPaging:
             page = follow(owner, url).json()
         assert sorted(seen) == [f"p{i}" for i in range(6)]
 
+    def test_more_ties_than_an_offset_can_reach(self, owner, acme, alice):
+        """A cursor on created_at breaks ties by offset, capped at 1000 rows: past
+        that, pages repeat. The cursor is on id, so even 1,400 tied rows all come."""
+        moment = AuditEvent.all_tenants.create(
+            tenant=acme, action="project.created", actor=alice, data={"name": "first"}
+        ).created_at
+        AuditEvent.all_tenants.bulk_create(
+            AuditEvent(tenant=acme, action="project.created", actor=alice, data={"name": f"p{i}"})
+            for i in range(1399)
+        )
+        AuditEvent.all_tenants.update(created_at=moment)
+        seen = []
+        page = owner.get(AUDIT, {"page_size": 200, "action": "project.created"}).json()
+        for _ in range(10):  # 7 pages are enough; a cursor that repeats would loop forever.
+            seen += [e["id"] for e in page["results"]]
+            if not page["next"]:
+                break
+            page = follow(owner, page["next"]).json()
+        assert len(seen) == len(set(seen)) == 1400
+
+    def test_page_numbers_are_refused_not_ignored(self, owner):
+        response = owner.get(AUDIT, {"page": 2})
+        assert response.status_code == 400 and "cursor" in response.json()["page"][0]
+
     def test_filters_stay_on_the_next_link(self, owner, acme, alice):
         log(acme, alice, 3)
         record(acme, Action.MEMBER_JOINED, actor=alice, data={"role": "member"})

@@ -676,7 +676,10 @@ deleted. Owners and admins read it at `GET /api/audit/` (and on the Activity pag
   one, so "next page" repeats or skips events. A cursor names a place in the log, so
   reading `next` until it is null sees every event once, and no page counts the whole
   log. The answer has `next` and `previous` links and no `count`. `page_size` goes up
-  to 200 (default 50). This replaced `?page=`: API clients follow `next` instead.
+  to 200 (default 50). This replaced `?page=`, which now answers 400 rather than
+  quietly returning the first page again: API clients follow `next` instead. The
+  cursor sits on the unique `id` (with an index per list), so even thousands of rows
+  sharing one timestamp page without repeats.
 - `GET /api/audit/export/` takes the same filters and streams the matching events as
   CSV (UTF-8 with a byte-order mark, so Excel reads it), newest first, up to
   `AUDIT_EXPORT_MAX_ROWS` (100,000). Cells that would start a spreadsheet formula

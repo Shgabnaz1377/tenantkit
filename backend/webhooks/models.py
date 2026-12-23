@@ -74,6 +74,8 @@ class Delivery(TenantScopedModel):
     class Meta(TenantScopedModel.Meta):
         ordering = ["-created_at", "-id"]
         verbose_name_plural = "deliveries"
+        # The deliveries list pages by id within an endpoint (config.pagination).
+        indexes = [models.Index(fields=["endpoint", "-id"], name="delivery_endpoint_id_idx")]
 
     def __str__(self) -> str:
         return f"{self.event_type} → {self.endpoint.url} ({self.status})"

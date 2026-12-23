@@ -4,11 +4,13 @@ import { flushPromises, mount } from '@vue/test-utils'
 const downloads = vi.hoisted(() => ({ downloadBlob: vi.fn(), today: () => '2026-12-23' }))
 vi.mock('../src/util/download.js', () => downloads)
 
-const api = { get: vi.fn() }
-const session = { tenant: 'acme' }
-let manager = true
-vi.mock('../src/auth/session.js', () => ({ api, session, canManageTenant: () => manager }))
+vi.mock('../src/auth/session.js', async () => {
+  const { reactive } = await import('vue')
+  const session = reactive({ tenant: 'acme', manager: true })
+  return { api: { get: vi.fn() }, session, canManageTenant: () => session.manager }
+})
 
+const { api, session } = await import('../src/auth/session.js')
 const { default: ActivityView } = await import('../src/views/ActivityView.vue')
 
 const event = {
@@ -39,7 +41,7 @@ const lastListQuery = () => {
 
 beforeEach(() => {
   vi.clearAllMocks()
-  manager = true
+  Object.assign(session, { tenant: 'acme', manager: true })
 })
 
 describe('ActivityView', () => {
@@ -121,8 +123,23 @@ describe('ActivityView', () => {
     expect(wrapper.find('[role=alert]').text()).toBe('Too many requests.')
   })
 
+  it('loads the menu once a switch makes the log visible', async () => {
+    respond()
+    session.manager = false
+    const wrapper = mount(ActivityView)
+    await flushPromises()
+    expect(api.get).not.toHaveBeenCalled()
+    Object.assign(session, { tenant: 'globex', manager: true })
+    await flushPromises()
+    expect(api.get.mock.calls.filter(([p]) => p === '/audit/actions/')).toHaveLength(1)
+    expect(wrapper.findAll('select[name=action] option')).toHaveLength(2)
+    session.tenant = 'acme' // Already loaded: not fetched again.
+    await flushPromises()
+    expect(api.get.mock.calls.filter(([p]) => p === '/audit/actions/')).toHaveLength(1)
+  })
+
   it('is only for owners and admins', async () => {
-    manager = false
+    session.manager = false
     const wrapper = mount(ActivityView)
     await flushPromises()
     expect(wrapper.text()).toContain('Only tenant owners and admins')

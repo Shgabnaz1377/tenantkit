@@ -71,18 +71,23 @@ function clear() {
   load()
 }
 
-onMounted(async () => {
-  if (!allowed.value) return
+async function loadActions() {
+  if (!allowed.value || actions.value.length) return
   try {
     actions.value = await api.get('/audit/actions/')
   } catch {
-    // The menu just stays at "All activity".
+    // The menu just stays at "All activity"; the next tenant switch tries again.
   }
-  await load()
-})
-watch([() => session.tenant, () => filters.action, () => filters.from, () => filters.to], () =>
-  load(),
-)
+}
+
+async function refresh() {
+  await Promise.all([loadActions(), load()])
+}
+
+onMounted(refresh)
+// Switching tenants (or the membership arriving) can make the log visible.
+watch([() => session.tenant, allowed], refresh)
+watch([() => filters.action, () => filters.from, () => filters.to], () => load())
 </script>
 
 <template>

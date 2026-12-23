@@ -286,6 +286,20 @@ select:focus,
   border-top: 1px solid var(--tk-color-border);
 }
 
+.list__check {
+  flex: none;
+  margin: 0.35rem 0.25rem 0 0;
+}
+
+.bulk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  margin: 0.75rem 0 0.25rem;
+  min-height: 2.25rem;
+}
+
 .list__main {
   display: flex;
   flex: 1 1 20rem;

@@ -60,3 +60,32 @@ class RestoreSerializer(serializers.Serializer):
         if not value:
             raise serializers.ValidationError("Name cannot be blank.")
         return value
+
+
+BULK_MAX = 100
+
+
+class BulkSerializer(serializers.Serializer):
+    """One change to many projects: all of them, or none."""
+
+    ACTIONS = ["set_status", "trash", "restore"]
+
+    ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1), min_length=1, max_length=BULK_MAX
+    )
+    action = serializers.ChoiceField(choices=ACTIONS)
+    status = serializers.ChoiceField(
+        choices=Project.Status.choices, required=False, help_text="For set_status."
+    )
+
+    def validate_ids(self, value: list[int]) -> list[int]:
+        return sorted(set(value))
+
+    def validate(self, attrs):
+        if attrs["action"] == "set_status" and "status" not in attrs:
+            raise serializers.ValidationError({"status": ["Say which status to set."]})
+        return attrs
+
+
+class BulkResultSerializer(serializers.Serializer):
+    results = ProjectSerializer(many=True)

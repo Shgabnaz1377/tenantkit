@@ -424,7 +424,11 @@ The theme endpoint is public, because the login page must be branded before anyo
 in. Only owners and admins can change it. The backend validates colours (`#RRGGBB`),
 logo URLs (http/https only) and font stacks (a strict character set, so no CSS
 injection). The frontend's `applyTheme()` validates again, derives contrast and shade
-colours, and writes `--tk-*` variables on `:root`. Every style in the SPA reads those
+colours, and writes `--tk-*` variables on `:root`. Tenants pick brand colours for
+their look, not their contrast, so the colours used *as text* (links, the current menu
+item, muted text) are derived from the theme and nudged toward the text colour just far
+enough to reach WCAG AA (4.5:1) on every background they appear on. The Branding
+editor also shows the contrast of the pairs a tenant picks directly, live. Every style in the SPA reads those
 variables, so a tenant switch re-skins the whole app without a reload or a rebuild.
 
 ### Async work
@@ -586,7 +590,8 @@ a project made in one tenant never shows in the other, that a token for one tena
 refused for another, and that an invited person can accept and join, with the join
 showing in the inviting tenant's activity log. CI runs them on PostgreSQL as an ordinary
 role (created by the same init script docker compose uses), so row-level security is
-on.
+on. An accessibility suite runs axe-core on every page, in two tenants' themes, and
+fails on any WCAG 2.1 A or AA violation.
 
 The backend suite covers:
 

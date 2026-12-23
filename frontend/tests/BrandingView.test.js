@@ -1,0 +1,40 @@
+import { describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+
+vi.mock('../src/auth/session.js', () => ({
+  api: { patch: vi.fn() },
+  canManageTenant: () => true,
+  loadTheme: vi.fn(async () => {}),
+  setTheme: vi.fn(),
+  session: {
+    tenant: 'acme',
+    theme: {
+      primary_color: '#4F46E5',
+      secondary_color: '#0EA5E9',
+      background_color: '#FFFFFF',
+      text_color: '#111827',
+      logo_url: '',
+      font_family: 'Inter, sans-serif',
+    },
+  },
+}))
+
+const { default: BrandingView } = await import('../src/views/BrandingView.vue')
+
+const checks = (wrapper) =>
+  wrapper.findAll('[data-testid=contrast-check]').map((li) => li.classes('contrast--ok'))
+
+describe('BrandingView contrast check', () => {
+  it('passes the default theme', () => {
+    expect(checks(mount(BrandingView))).toEqual([true, true, true])
+  })
+
+  it('flags light grey text on white as it is typed', async () => {
+    const wrapper = mount(BrandingView)
+    await flushPromises() // Let the page load the saved theme first.
+    await wrapper.find('input[name=text_color]').setValue('#BBBBBB')
+    const first = wrapper.findAll('[data-testid=contrast-check]')[0]
+    expect(first.classes()).toContain('contrast--low')
+    expect(first.text()).toContain('needs 4.5:1')
+  })
+})

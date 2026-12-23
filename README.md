@@ -846,7 +846,8 @@ Every project has a thread of comments: the **Comments** button on its row opens
   comments are in their account export.
 - `projects_comment` has row-level security like every tenant table, and an index on
   (project, id) for the paging.
-- **Mentions.** Writing `@name` in a comment mails that member: "alice mentioned you on
+- **Mentions.** Typing `@` in a comment box lists the tenant's members to pick from
+  (arrow keys and Enter or Tab, or a click). Writing `@name` mails that member: "alice mentioned you on
   Apollo", with the comment and a link that opens the project's comments in the right
   tenant (`/projects?tenant=acme&comments=7`). Only active members of the tenant, never
   the author, at most 20 people a comment, and only to a confirmed address. Each person

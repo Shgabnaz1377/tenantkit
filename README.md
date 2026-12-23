@@ -753,6 +753,8 @@ project send it as a strong ETag: `ETag: "7"` (`projects/preconditions.py`).
   lists of tags work. Weak tags (`W/"7"`) never match, as the HTTP spec says for
   `If-Match`. Permission checks come first, so a 412 tells nobody more than a 403
   would.
+- The nightly archive task bumps the version too, since a bulk `update()` skips
+  `save()`. Any new bulk update of projects must do the same.
 - **Without `If-Match`** a write goes through as before, so existing API clients
   keep working. Send it from any client that edits from a copy it read earlier.
 - **`If-None-Match` on `GET /projects/{id}/`** answers `304` with no body when the

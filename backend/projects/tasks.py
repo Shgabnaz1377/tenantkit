@@ -4,6 +4,7 @@ from datetime import timedelta
 from celery import shared_task
 from django.conf import settings
 from django.db import transaction
+from django.db.models import F
 from django.utils import timezone
 
 from tenancy.context import tenant_context
@@ -29,7 +30,12 @@ def archive_stale_projects(days: int | None = None) -> dict[str, int]:
         with tenant_context(tenant):
             count = Project.objects.filter(
                 status=Project.Status.DONE, updated_at__lt=cutoff, deleted_at__isnull=True
-            ).update(status=Project.Status.ARCHIVED, updated_at=now)
+            ).update(
+                status=Project.Status.ARCHIVED,
+                updated_at=now,
+                # A bulk update skips Project.save(), so bump the ETag here too.
+                version=F("version") + 1,
+            )
         if count:
             archived[tenant.slug] = count
     logger.info("Archived stale projects: %s", archived or "none")

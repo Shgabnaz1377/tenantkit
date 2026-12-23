@@ -30,9 +30,15 @@ export function createApiClient({
     method,
     path,
     body,
-    { retry = true, auth = true, tenant: withTenant = true, blob = false } = {},
+    {
+      retry = true,
+      auth = true,
+      tenant: withTenant = true,
+      blob = false,
+      headers: extraHeaders = {},
+    } = {},
   ) {
-    const headers = { Accept: blob ? '*/*' : 'application/json' }
+    const headers = { Accept: blob ? '*/*' : 'application/json', ...extraHeaders }
     if (body !== undefined) headers['Content-Type'] = 'application/json'
     const token = auth ? getAccessToken() : null
     if (token) headers.Authorization = `Bearer ${token}`
@@ -47,7 +53,13 @@ export function createApiClient({
 
     if (response.status === 401 && token && retry && onUnauthorized) {
       if (await onUnauthorized()) {
-        return request(method, path, body, { retry: false, auth, tenant: withTenant, blob })
+        return request(method, path, body, {
+          retry: false,
+          auth,
+          tenant: withTenant,
+          blob,
+          headers: extraHeaders,
+        })
       }
     }
 

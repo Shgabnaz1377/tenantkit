@@ -740,6 +740,27 @@ or delete for good, and the Projects page offers Undo right after a delete.
   seeding ignores trashed copies of the welcome and demo projects.
 - Both exports include trashed projects, with their `deleted_at`.
 
+### Edits that cross: ETags on projects
+
+Two people editing the same project shouldn't silently overwrite each other. Every
+project has a `version` that goes up by one on each save, counted in the database
+(`version = version + 1`), so even saves that race both count. Answers that carry one
+project send it as a strong ETag: `ETag: "7"` (`projects/preconditions.py`).
+
+- **`If-Match` on `PATCH`, `PUT` and `DELETE`**: the row is locked and the version
+  compared before writing. If it changed, nothing is written and the answer is
+  `412` with `code: "stale"` and the project as it is now, under `current`. `*` and
+  lists of tags work. Weak tags (`W/"7"`) never match, as the HTTP spec says for
+  `If-Match`. Permission checks come first, so a 412 tells nobody more than a 403
+  would.
+- **Without `If-Match`** a write goes through as before, so existing API clients
+  keep working. Send it from any client that edits from a copy it read earlier.
+- **`If-None-Match` on `GET /projects/{id}/`** answers `304` with no body when the
+  copy you have is current.
+- The Projects page sends `If-Match` with every edit and status change. When an edit
+  crosses someone else's, it shows what they saved and offers "Save mine over it" or
+  "Start from theirs". A stale status change reloads the list and says why.
+
 ## API overview
 
 All endpoints are under `/api/`. "Tenant" means the one resolved from the subdomain or
@@ -808,8 +829,8 @@ All endpoints are under `/api/`. "Tenant" means the one resolved from the subdom
 | `POST` | `/webhooks/{id}/deliveries/{delivery_id}/redeliver/` | owner/admin | Send a finished delivery again → 202 |
 | `GET` | `/projects/?status=&search=&ordering=&page=` | member | Paginated list of the tenant's projects |
 | `POST` | `/projects/` | member | Create (`name` is unique per tenant, case-insensitive) |
-| `GET`/`PATCH`/`PUT` | `/projects/{id}/` | member | Read or update; another tenant's id returns 404 |
-| `DELETE` | `/projects/{id}/` | owner of project or tenant admin | Move to the trash |
+| `GET`/`PATCH`/`PUT` | `/projects/{id}/` | member | Read or update; another tenant's id returns 404. Sends an `ETag`; honours `If-Match` (412 when stale) and `If-None-Match` (304) |
+| `DELETE` | `/projects/{id}/` | owner of project or tenant admin | Move to the trash; honours `If-Match` |
 | `GET` | `/projects/trash/?page=` | member | Projects in the trash, with `deleted_by` and `purge_at` |
 | `POST` | `/projects/{id}/restore/` · `purge/` | owner of project or tenant admin | `{name?}` takes it out of the trash (409 if the name is taken) · delete it for good |
 

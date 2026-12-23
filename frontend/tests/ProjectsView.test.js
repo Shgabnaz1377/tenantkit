@@ -6,8 +6,12 @@ function jsonResponse(status, body) {
 }
 
 function project(id, name, owner, status = 'active') {
-  return { id, name, owner, status, description: '', created_at: '', updated_at: '' }
+  return { id, name, owner, status, description: '', created_at: '', updated_at: '', version: 3 }
 }
+
+// PATCHes the test sees, and how it answers them (default: accept).
+let patches = []
+let answerPatch = () => jsonResponse(200, {})
 
 async function mountAs(role, { pages = 1 } = {}) {
   vi.resetModules()
@@ -28,6 +32,10 @@ async function mountAs(role, { pages = 1 } = {}) {
         })
       }
       if (url === '/api/tenant/theme/') return jsonResponse(200, { tenant: 'acme' })
+      if (init.method === 'PATCH') {
+        patches.push({ url, ifMatch: init.headers['If-Match'], body: JSON.parse(init.body) })
+        return answerPatch(patches.length)
+      }
       if (init.method === 'DELETE' && url.startsWith('/api/projects/')) {
         return { ok: true, status: 204, json: async () => null }
       }
@@ -153,5 +161,67 @@ describe('ProjectsView', () => {
     await flushPromises()
     expect(confirm).toHaveBeenCalled()
     expect(requests).toContain('POST /api/projects/3/purge/')
+  })
+
+  describe('edits that cross someone else’s', () => {
+    const theirs = { ...project(1, 'Renamed', 'alice'), description: 'By bob', version: 4 }
+    const stale = () =>
+      jsonResponse(412, { detail: 'Someone changed this project.', code: 'stale', current: theirs })
+
+    async function editMine() {
+      patches = []
+      answerPatch = (n) => (n === 1 ? stale() : jsonResponse(200, theirs))
+      const { wrapper } = await mountAs('member')
+      const edit = rowOf(wrapper, 'Mine')
+        .findAll('button')
+        .find((b) => b.text() === 'Edit')
+      await edit.trigger('click')
+      await wrapper.find('input[aria-label="Project name"]').setValue('My name')
+      await wrapper.find('li form').trigger('submit')
+      await flushPromises()
+      return wrapper
+    }
+
+    it('sends the version it saw, and shows theirs when it changed', async () => {
+      const wrapper = await editMine()
+      expect(patches[0]).toMatchObject({ url: '/api/projects/1/', ifMatch: '"3"' })
+      const notice = wrapper.find('[data-testid=edit-conflict]')
+      expect(notice.text()).toContain('“Renamed”')
+      expect(notice.text()).toContain('“By bob”')
+    })
+
+    it('saves mine over theirs once seen', async () => {
+      const wrapper = await editMine()
+      await wrapper
+        .findAll('button')
+        .find((b) => b.text() === 'Save mine over it')
+        .trigger('click')
+      await flushPromises()
+      expect(patches[1]).toMatchObject({ ifMatch: '"4"', body: { name: 'My name' } })
+      expect(wrapper.find('[data-testid=edit-conflict]').exists()).toBe(false)
+      expect(wrapper.find('input[aria-label="Project name"]').exists()).toBe(false)
+    })
+
+    it('or starts again from theirs', async () => {
+      const wrapper = await editMine()
+      await wrapper
+        .findAll('button')
+        .find((b) => b.text() === 'Start from theirs')
+        .trigger('click')
+      expect(wrapper.find('input[aria-label="Project name"]').element.value).toBe('Renamed')
+      expect(patches).toHaveLength(1)
+    })
+
+    it('a stale status change says so and reloads', async () => {
+      patches = []
+      answerPatch = stale
+      const { wrapper, requests } = await mountAs('member')
+      const before = requests.filter((r) => r.startsWith('GET /api/projects/?')).length
+      await rowOf(wrapper, 'Mine').find('select').setValue('done')
+      await flushPromises()
+      expect(patches[0]).toMatchObject({ ifMatch: '"3"', body: { status: 'done' } })
+      expect(wrapper.find('[role=alert]').text()).toContain('now shows it as it is')
+      expect(requests.filter((r) => r.startsWith('GET /api/projects/?')).length).toBe(before + 1)
+    })
   })
 })

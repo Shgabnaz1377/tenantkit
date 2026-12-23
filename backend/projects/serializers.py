@@ -17,8 +17,9 @@ class ProjectSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
             "deleted_at",
+            "version",
         ]
-        read_only_fields = ["id", "owner", "created_at", "updated_at", "deleted_at"]
+        read_only_fields = ["id", "owner", "created_at", "updated_at", "deleted_at", "version"]
 
     def validate_name(self, value: str) -> str:
         value = value.strip()

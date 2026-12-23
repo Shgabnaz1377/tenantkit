@@ -269,3 +269,34 @@ test.describe('invite links', () => {
     await expect(page.locator('.brand__name')).toHaveText('Acme Robotics')
   })
 })
+
+test.describe('edits that cross', () => {
+  test('a second window sees the first one’s change instead of overwriting it', async ({
+    page,
+    browser,
+  }) => {
+    await signIn(page, 'alice')
+    const name = `Shared ${Date.now()}`
+    await page.fill('input[name=name]', name)
+    await page.getByRole('button', { name: 'Add', exact: true }).click()
+    const row = page.locator('li', { hasText: name })
+    await row.getByRole('button', { name: 'Edit' }).click()
+
+    // Meanwhile, alice in another window renames it.
+    const other = await browser.newContext()
+    const otherPage = await other.newPage()
+    await signIn(otherPage, 'alice')
+    await otherPage.locator('li', { hasText: name }).getByRole('button', { name: 'Edit' }).click()
+    await otherPage.getByLabel('Project name', { exact: true }).fill(`${name} (theirs)`)
+    await otherPage.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(otherPage.getByText(`${name} (theirs)`)).toBeVisible()
+    await other.close()
+
+    await page.getByLabel('Project name', { exact: true }).fill(`${name} (mine)`)
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(page.getByTestId('edit-conflict')).toContainText(`“${name} (theirs)”`)
+    await page.getByRole('button', { name: 'Save mine over it' }).click()
+    await expect(page.getByText(`${name} (mine)`)).toBeVisible()
+    await expect(page.getByTestId('edit-conflict')).toHaveCount(0)
+  })
+})

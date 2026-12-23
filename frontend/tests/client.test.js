@@ -31,6 +31,20 @@ describe('createApiClient', () => {
     })
   })
 
+  it('adds extra headers, and keeps them on the retry after a refresh', async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(401, {}))
+      .mockResolvedValueOnce(jsonResponse(200, { id: 1 }))
+    const api = createApiClient({
+      getAccessToken: () => 'tok',
+      onUnauthorized: async () => true,
+      fetchImpl,
+    })
+    await api.patch('/projects/1/', { name: 'x' }, { headers: { 'If-Match': '"3"' } })
+    expect(fetchImpl.mock.calls.map(([, init]) => init.headers['If-Match'])).toEqual(['"3"', '"3"'])
+  })
+
   it('returns a Blob for downloads, but still throws JSON errors', async () => {
     const file = new Blob(['a,b\n'])
     const fetchImpl = vi

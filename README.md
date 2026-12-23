@@ -21,6 +21,8 @@ It covers the parts every B2B SaaS app has to get right from the start:
   everywhere"), rate limits per IP and per username on sign-in, and hardened security
   settings driven by environment variables.
 - **OpenAPI 3 schema and Swagger UI** at `/api/docs/`, checked in CI.
+- **Audit log** per tenant (members, roles, theme, projects), readable by owners and
+  admins, with a retention job. Every log line carries a request id and the tenant.
 - **Background work** with Celery and Redis: tenant onboarding and a periodic cleanup
   job.
 
@@ -257,6 +259,36 @@ People are added by username or email and must already have an account. Sending
 invitation emails is left out on purpose: it needs an email provider, and the place to
 add it is `members.add_member`.
 
+### Audit log
+
+`audit.AuditEvent` is a tenant-scoped model like any other, so it gets the scoped
+manager, the `tenant_id` index and row-level security for free. That makes it a worked
+example of the [Extending it](#extending-it) recipe. Events are written by
+`audit.log.record()` from the code that makes the change, in the same transaction, so a
+refused or rolled-back change never leaves an event behind:
+
+| Action | Written by | `data` |
+|---|---|---|
+| `member.added`, `member.role_changed`, `member.removed`, `member.left` | `tenancy/members.py` | role, or `{from, to}` |
+| `theme.updated` | theme view | only the fields that changed, `{from, to}` |
+| `project.created`, `project.deleted` | projects view | name and status on delete |
+
+The actor's username is copied into the event, so the log still reads correctly after a
+user is deleted. `GET /api/audit/?action=` is for owners and admins. A daily beat task
+deletes events older than `AUDIT_RETENTION_DAYS` (default 365). The SPA shows the log on
+an Activity page.
+
+### Request ids and logs
+
+`config.observability.RequestIdMiddleware` gives every request an id. It keeps an
+incoming `X-Request-ID` if it is 8-64 safe characters, so ids from a load balancer carry
+through, and otherwise generates one. The id is returned in the `X-Request-ID` response
+header, and a logging filter adds it and the tenant slug to every log line:
+
+```
+2026-12-23 15:52:01 INFO projects.tasks [req=3f9c... tenant=acme] ...
+```
+
 ### Theming via CSS variables
 
 The theme endpoint is public, because the login page must be branded before anyone signs
@@ -301,6 +333,7 @@ All endpoints are under `/api/`. "Tenant" means the one resolved from the subdom
 | `POST` | `/members/` | owner/admin | `{user, role?}` adds an existing user (username or email) |
 | `PATCH` | `/members/{id}/` | owner/admin | `{role}` changes a role |
 | `DELETE` | `/members/{id}/` | owner/admin, or self | Removes a member, or leaves the tenant |
+| `GET` | `/audit/?action=&page=` | owner/admin | The tenant's audit log, newest first |
 | `GET` | `/projects/?status=&search=&ordering=&page=` | member | Paginated list of the tenant's projects |
 | `POST` | `/projects/` | member | Create (`name` is unique per tenant, case-insensitive) |
 | `GET`/`PATCH`/`PUT` | `/projects/{id}/` | member | Read or update; another tenant's id returns 404 |
@@ -362,13 +395,14 @@ backend/
                  seed_demo, row-level security (rls.py, db/postgresql/, checks.py)
   accounts/      JWT issuing (tenant claim), tenant-aware authentication, login/refresh/me
   projects/      example tenant-scoped resource: model, API, periodic task
+  audit/         tenant-scoped audit log: model, record(), read-only API, retention task
   tests/         pytest suite
 frontend/
   src/theme/     applyTheme.js: theme → validated CSS variables
   src/api/       fetch client (bearer, X-Tenant, refresh-and-retry once)
   src/auth/      session store (tokens, tenant switching, theme loading)
-  src/views/     Login, Sign-up, Projects (CRUD, search, paging), Members, Tenants,
-                 Branding (live theme editor)
+  src/views/     Login, Sign-up, Projects (CRUD, search, paging), Members, Activity,
+                 Tenants, Branding (live theme editor)
   tests/         vitest
 ```
 
@@ -402,6 +436,10 @@ The backend suite covers:
   active tenant, cross-tenant inserts and updates fail, the setting follows tenant
   switches and survives savepoint rollbacks, and the system checks report a superuser
   connection or a table without a policy.
+- **Audit log**: each action is recorded once, refused changes leave nothing, only
+  changed theme fields are logged, admins-only reads, retention.
+- **Query counts**: every list endpoint runs the same number of queries for 2 rows as for
+  30, which catches N+1 regressions without hard-coding totals.
 - **Tasks**: onboarding enqueued on commit, idempotency, seeding only the target
   tenant, the periodic archive job, the beat schedule, and `seed_demo`.
 

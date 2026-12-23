@@ -13,6 +13,7 @@ const SIGNED_IN_PAGES = [
   '/account',
   '/api-keys',
   '/webhooks',
+  '/plan',
 ]
 
 async function violations(page) {

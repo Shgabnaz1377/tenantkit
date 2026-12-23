@@ -113,3 +113,20 @@ class CurrentTenantSerializer(serializers.Serializer):
 class CloseTenantSerializer(serializers.Serializer):
     slug = serializers.CharField(help_text="The tenant's slug, typed again to confirm.")
     password = serializers.CharField(write_only=True, trim_whitespace=False)
+
+
+class ResourceUsageSerializer(serializers.Serializer):
+    used = serializers.IntegerField()
+    limit = serializers.IntegerField(allow_null=True, help_text="Null: unlimited.")
+
+
+class UsageSerializer(serializers.Serializer):
+    members = ResourceUsageSerializer(help_text="Members plus pending invitations.")
+    projects = ResourceUsageSerializer()
+    webhooks = ResourceUsageSerializer()
+
+
+class PlanSerializer(serializers.Serializer):
+    plan = serializers.CharField()
+    label = serializers.CharField()
+    usage = UsageSerializer()

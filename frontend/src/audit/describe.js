@@ -41,6 +41,8 @@ export function describeEvent(event) {
       return `${who} rotated the secret of the webhook to ${what}`
     case 'webhook.disabled':
       return `The webhook to ${event.data.url} turned off after ${event.data.failures} failed attempts`
+    case 'tenant.plan_changed':
+      return `${who} moved the tenant from the ${event.data.from} plan to ${event.data.to}`
     case 'tenant.exported':
       return `${who} downloaded the tenant's data`
     case 'tenant.closed':

@@ -11,7 +11,7 @@ from rest_framework.throttling import ScopedRateThrottle
 from accounts.throttles import confirm_password
 from audit.log import Action, record
 
-from . import members
+from . import members, plans
 from .export import attachment, export_tenant
 from .lifecycle import close_tenant
 from .mixins import TenantScopedViewMixin
@@ -26,6 +26,7 @@ from .serializers import (
     MemberSerializer,
     MembershipTenantSerializer,
     MyInvitationSerializer,
+    PlanSerializer,
     TenantCreateSerializer,
     TenantThemeSerializer,
 )
@@ -270,3 +271,18 @@ class ExportTenantView(generics.GenericAPIView):
         # Recorded after building, so the export doesn't contain its own event.
         record(request.tenant, Action.TENANT_EXPORTED, actor=request.user)
         return attachment(document, f"{request.tenant.slug}-export")
+
+
+class PlanView(TenantScopedViewMixin, generics.GenericAPIView):
+    """The tenant's plan, its limits and how much of each it uses. Any member.
+
+    Plans are changed by the operator (Django admin or ``manage.py set_plan``).
+    """
+
+    serializer_class = PlanSerializer
+    allow_api_keys = True  # Read-only, and handy for monitoring usage.
+
+    def get(self, request):
+        tenant = request.tenant
+        body = {"plan": tenant.plan, "label": plans.label(tenant), "usage": plans.usage(tenant)}
+        return Response(self.get_serializer(body).data)

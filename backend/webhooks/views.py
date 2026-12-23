@@ -1,16 +1,15 @@
-from django.conf import settings
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import ValidationError
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 
 from audit.log import Action, record
 from audit.models import AuditEvent
+from tenancy import plans
 from tenancy.mixins import TenantScopedViewMixin
 from tenancy.permissions import IsTenantAdmin
 
@@ -48,16 +47,15 @@ class EndpointViewSet(TenantScopedViewMixin, viewsets.ModelViewSet):
     @extend_schema(
         responses={
             201: CreatedEndpointSerializer,
-            400: OpenApiResponse(description="Invalid input, or too many endpoints."),
+            400: OpenApiResponse(description="Invalid input."),
+            403: OpenApiResponse(description="The plan's webhook limit is reached."),
         }
     )
     @transaction.atomic
     def create(self, request):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        if Endpoint.objects.count() >= settings.WEBHOOKS_PER_TENANT:
-            limit = settings.WEBHOOKS_PER_TENANT
-            raise ValidationError({"detail": f"A tenant can have {limit} webhooks."})
+        plans.enforce(request.tenant, "webhooks")
         endpoint = serializer.save(created_by=request.user, secret=signing.new_secret())
         record(
             request.tenant,

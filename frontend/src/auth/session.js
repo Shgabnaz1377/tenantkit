@@ -474,3 +474,10 @@ export function listWebhookDeliveries(id, page = 1) {
 export function redeliverWebhook(id, deliveryId) {
   return api.post(`/webhooks/${id}/deliveries/${deliveryId}/redeliver/`)
 }
+
+// --- Plan --------------------------------------------------------------------
+
+/** `{ plan, label, usage: { members|projects|webhooks: { used, limit } } }`; limit null = unlimited. */
+export function getPlan() {
+  return api.get('/tenant/plan/')
+}

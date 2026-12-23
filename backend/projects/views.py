@@ -4,6 +4,7 @@ from rest_framework import filters, viewsets
 from rest_framework.permissions import BasePermission
 
 from audit.log import Action, record
+from tenancy import plans
 from tenancy.mixins import TenantScopedViewMixin
 
 from .models import Project
@@ -53,6 +54,7 @@ class ProjectViewSet(TenantScopedViewMixin, viewsets.ModelViewSet):
     @transaction.atomic
     def perform_create(self, serializer):
         # The tenant comes from the active context, never from the request body.
+        plans.enforce(self.request.tenant, "projects")
         project = serializer.save(owner=self.request.user)
         record(project.tenant, Action.PROJECT_CREATED, actor=self.request.user, target=project)
 

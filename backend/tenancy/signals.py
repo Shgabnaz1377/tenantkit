@@ -21,3 +21,8 @@ tenant_export = Signal()
 # tenant_ids=<ids of the tenants the user still belongs to>; rows in any other
 # tenant must stay out.
 account_export = Signal()
+
+# Sent by ``tenancy.plans.change_plan`` (used by the Django admin and
+# ``manage.py set_plan``; call it from billing code too) after a plan changes.
+# Receivers get: sender=Tenant, tenant=<Tenant>, old=<plan name>, new=<plan name>.
+plan_changed = Signal()

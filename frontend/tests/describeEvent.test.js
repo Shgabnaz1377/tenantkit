@@ -26,6 +26,11 @@ describe('describeEvent', () => {
     ['member.left', { account_deleted: true }, 'alice deleted their account and left the tenant'],
     ['tenant.closed', {}, 'alice closed the tenant'],
     ['tenant.exported', {}, "alice downloaded the tenant's data"],
+    [
+      'tenant.plan_changed',
+      { from: 'free', to: 'team' },
+      'alice moved the tenant from the free plan to team',
+    ],
     ['api_key.created', { name: 'CI', read_only: true }, 'alice created API key “CI” (read only)'],
     ['api_key.revoked', { name: 'CI', owner: 'bob' }, "alice revoked bob's API key “CI”"],
     ['webhook.created', { url: 'https://x.test/' }, 'alice added a webhook to https://x.test/'],

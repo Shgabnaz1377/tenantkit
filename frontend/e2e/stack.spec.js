@@ -144,3 +144,18 @@ test.describe('webhooks', () => {
     }
   })
 })
+
+test.describe('plans', () => {
+  test("shows the tenant's plan and usage", async ({ page }) => {
+    await signIn(page, 'alice') // acme is seeded on the Team plan
+    await page.getByRole('link', { name: 'Plan' }).click()
+    await expect(page.getByText('Acme Robotics is on the Team plan')).toBeVisible()
+    const usage = page.getByTestId('usage')
+    await expect(usage.locator('li', { hasText: 'Members' })).toContainText(/\d+ of 50/)
+    await expect(usage.locator('li', { hasText: 'Projects' })).toContainText(/\d+ of 1000/)
+
+    await switchTenant(page, 'globex', 'Globex Logistics') // on the default Free plan
+    await page.goto('/plan')
+    await expect(page.getByText('Globex Logistics is on the Free plan')).toBeVisible()
+  })
+})

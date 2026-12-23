@@ -124,19 +124,16 @@ export function setTheme(theme) {
 }
 
 /** Create an account and its first tenant; the response signs the user straight in. */
-export async function signup({ username, email, password, tenantSlug, tenantName }) {
+/** With `inviteToken` (from an invite link) no tenant is created: the account joins on /join. */
+export async function signup({ username, email, password, tenantSlug, tenantName, inviteToken }) {
   if (state.hostTenant) {
     // Every later request would send X-Tenant: <new tenant> to a host that names
     // another tenant, and the API rejects that combination.
     throw new Error(`Sign up on the main site, not on ${state.hostTenant}'s address.`)
   }
-  const body = {
-    username,
-    email,
-    password,
-    tenant_slug: tenantSlug,
-    tenant_name: tenantName,
-  }
+  const body = inviteToken
+    ? { username, email, password, invite_token: inviteToken }
+    : { username, email, password, tenant_slug: tenantSlug, tenant_name: tenantName }
   const data = await api.post('/auth/signup/', body, { auth: false, tenant: false })
   applySession(data)
   await loadTheme()

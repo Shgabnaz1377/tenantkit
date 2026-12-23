@@ -1,6 +1,6 @@
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
-import { createInviteLink, listInviteLinks, revokeInviteLink } from '../auth/session.js'
+import { onMounted, reactive, ref, watch } from 'vue'
+import { createInviteLink, listInviteLinks, revokeInviteLink, session } from '../auth/session.js'
 import { fieldErrors } from '../api/client.js'
 
 // Owners and admins: links anyone can use to join, within limits.
@@ -23,6 +23,16 @@ async function load() {
 }
 
 onMounted(load)
+// The Members page stays mounted across a tenant switch: forget the old tenant's links.
+watch(
+  () => session.tenant,
+  () => {
+    created.value = null
+    links.value = []
+    Object.assign(state, { errors: {}, error: '' })
+    load()
+  },
+)
 
 async function create() {
   Object.assign(state, { busy: true, errors: {}, error: '' })

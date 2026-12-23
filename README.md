@@ -290,6 +290,7 @@ important case, which is removing a user from a tenant.
 | `THROTTLE_AUTH_IP` | login, sign-up | every attempt, per client IP | 30/min |
 | `THROTTLE_AUTH_USER_FAILURES` | login | failed attempts only, per username | 10/min |
 | `THROTTLE_AUTH_REFRESH` | refresh, logout | every call, per client IP | 300/min |
+| `THROTTLE_JOIN_IP` | invite-link preview and join | every call, per client IP | 120/min |
 | `THROTTLE_EXPORT` | tenant and account export | every call, per user | 10/hour |
 | `THROTTLE_TWO_FACTOR_FAILURES` | two-factor codes | wrong codes only, per username | 20/day |
 
@@ -366,8 +367,14 @@ opens it and signs in, or signs up, joins with the link's role.
 - Joining locks the link row, so its last use can't be taken twice, and takes a seat
   on the plan like an accepted invitation. Someone already in the tenant uses nothing.
 - The preview (`GET /api/join/{token}/`) needs no sign-in and shows only the tenant's
-  name, the role and the domain. Both preview and join share the per-IP sign-in limit,
-  so tokens can't be guessed quickly, and every unusable link gets the same answer.
+  name, the role and the domain. Preview and join have their own per-IP limit
+  (`THROTTLE_JOIN_IP`), so a team joining from one office address doesn't use up its
+  sign-ins. Every unusable link gets the same answer.
+- A link is only as good as its maker's authority when it is used: if the maker is no
+  longer an owner (or an admin, for a member link), the link stops working.
+- Joining spends any pending invitation the person had to that tenant.
+- Sign-up from a link (`invite_token` instead of `tenant_slug` and `tenant_name`)
+  creates the account without a tenant of its own, then the Join page finishes.
 - After signing in or signing up from a link, the app comes back to it: `?next=` only
   takes paths in the app, never `//host` or a full URL.
 

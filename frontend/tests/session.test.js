@@ -62,6 +62,25 @@ describe('signup', () => {
   })
 })
 
+describe('signup from an invite link', () => {
+  it('sends the token instead of a tenant and starts tenantless', async () => {
+    const s = await freshSession({
+      'POST /api/auth/signup/': jsonResponse(201, { ...SESSION, tenant: null, tenants: [] }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+    })
+    await s.signup({ username: 'erin', email: 'e@example.com', password: 'pw', inviteToken: 't' })
+    const [, init] = s.fetchMock.mock.calls[0]
+    expect(JSON.parse(init.body)).toEqual({
+      username: 'erin',
+      email: 'e@example.com',
+      password: 'pw',
+      invite_token: 't',
+    })
+    expect(s.isAuthenticated()).toBe(true)
+    expect(s.session.tenant).toBeNull()
+  })
+})
+
 describe('start-up on the main site', () => {
   it('asks which tenant the host is, and skips the theme when there is none', async () => {
     const s = await freshSession({

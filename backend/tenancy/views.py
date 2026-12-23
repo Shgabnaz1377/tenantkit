@@ -8,7 +8,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 
-from accounts.throttles import AuthIPThrottle, confirm_password
+from accounts.throttles import JoinIPThrottle, confirm_password
 from audit.log import Action, record
 
 from . import invite_links, members, plans
@@ -338,7 +338,7 @@ class JoinView(generics.GenericAPIView):
 
     allow_without_tenant = True
     serializer_class = JoinPreviewSerializer
-    throttle_classes = [AuthIPThrottle]
+    throttle_classes = [JoinIPThrottle]
 
     def get_permissions(self):
         return [AllowAny()] if self.request.method == "GET" else [IsAuthenticated()]

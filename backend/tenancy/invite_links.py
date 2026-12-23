@@ -7,13 +7,14 @@ import secrets
 from datetime import timedelta
 
 from django.db import transaction
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 
 from audit.log import Action, record
 
 from . import plans
-from .models import InviteLink, Membership
+from .models import Invitation, InviteLink, Membership
 
 GONE = "This invite link has expired or been used up. Ask for a new one."
 
@@ -66,6 +67,16 @@ def revoke(actor: Membership, link: InviteLink) -> None:
     link.delete()
 
 
+def _creator_still_entitled():
+    """Whoever made the link may still make it: an owner, or an admin for a member
+    link. Like an invitation, a link is only as good as its maker's authority when
+    it is used, so a demoted, removed or deleted maker's links stop working."""
+    maker = Membership.objects.filter(tenant=OuterRef("tenant"), user=OuterRef("created_by"))
+    return Exists(maker.filter(role=Membership.Role.OWNER)) | (
+        Q(role=Membership.Role.MEMBER) & Exists(maker.filter(role=Membership.Role.ADMIN))
+    )
+
+
 def find(token: str, *, lock: bool = False) -> InviteLink:
     """The usable link for ``token``, across tenants. 404 if unknown, used up or expired."""
     if not isinstance(token, str) or not 16 <= len(token) <= 64:
@@ -73,7 +84,11 @@ def find(token: str, *, lock: bool = False) -> InviteLink:
     links = InviteLink.all_tenants.select_related("tenant")
     if lock:
         links = links.select_for_update(of=("self",))
-    link = links.filter(token_hash=_hash(token), tenant__is_active=True).first()
+    link = (
+        links.filter(token_hash=_hash(token), tenant__is_active=True)
+        .filter(_creator_still_entitled())
+        .first()
+    )
     if link is None or not link.is_usable:
         raise NotFound(GONE)
     return link
@@ -103,8 +118,13 @@ def join(user, token: str) -> tuple[Membership, bool]:
                 "code": "domain_mismatch",
             }
         )
-    plans.enforce(link.tenant, "members")
+    # Count members only, as accepting an invitation does: a pending invitation to
+    # this same person already holds the seat they are about to fill.
+    tenant_members = Membership.objects.filter(tenant=link.tenant)
+    plans.enforce(link.tenant, "members", used=tenant_members.count)
     membership = Membership.objects.create(user=user, tenant=link.tenant, role=link.role)
+    # They're in, so their pending invitations here are spent and free their seats.
+    Invitation.all_tenants.filter(tenant=link.tenant, invitee=user).delete()
     InviteLink.all_tenants.filter(pk=link.pk).update(uses=link.uses + 1)
     record(
         link.tenant,

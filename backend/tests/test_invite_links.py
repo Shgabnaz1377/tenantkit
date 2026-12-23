@@ -7,10 +7,11 @@ import pytest
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 from rest_framework.test import APIClient
+from rest_framework.throttling import SimpleRateThrottle
 
 from accounts.models import VerifiedEmail
 from audit.models import AuditEvent
-from tenancy.models import InviteLink, Membership
+from tenancy.models import Invitation, InviteLink, Membership
 
 from .conftest import PASSWORD
 
@@ -180,3 +181,83 @@ class TestJoining:
     def test_join_needs_sign_in(self, owner):
         token = token_of(make_link(owner))
         assert APIClient().post(f"/api/join/{token}/").status_code == 401
+
+
+@pytest.mark.django_db
+class TestReviewRules:
+    def test_a_link_stops_when_its_maker_loses_the_right(self, owner, bob, acme, client_for):
+        admin_membership = Membership.objects.create(user=bob, tenant=acme, role="admin")
+        token = token_of(make_link(client_for("bob", "acme")))
+        assert APIClient().get(f"/api/join/{token}/").status_code == 200
+        admin_membership.role = "member"
+        admin_membership.save()
+        assert APIClient().get(f"/api/join/{token}/").status_code == 404
+        admin_membership.role = "admin"
+        admin_membership.save()
+        assert APIClient().get(f"/api/join/{token}/").status_code == 200
+        admin_membership.delete()
+        assert APIClient().get(f"/api/join/{token}/").status_code == 404
+
+    def test_an_admin_link_needs_its_maker_to_stay_owner(self, owner, alice, bob, acme):
+        token = token_of(make_link(owner, role="admin"))
+        Membership.objects.create(user=bob, tenant=acme, role="owner")
+        Membership.objects.filter(user=alice, tenant=acme).update(role="admin")
+        assert APIClient().get(f"/api/join/{token}/").status_code == 404
+
+    def test_a_pending_invitation_does_not_block_its_own_seat(self, owner, acme, login, settings):
+        settings.PLANS = {"duo": {"label": "Duo", "limits": {"members": 2}}}
+        acme.plan = "duo"
+        acme.save()
+        nina = newcomer()
+        assert owner.post("/api/invitations/", {"user": "nina"}, format="json").status_code == 201
+        assert Invitation.all_tenants.filter(tenant=acme, invitee=nina).exists()
+        token = token_of(make_link(owner))
+        assert signed_in(login, "nina").post(f"/api/join/{token}/").status_code == 200
+        assert not Invitation.all_tenants.filter(tenant=acme, invitee=nina).exists()
+
+    def test_join_has_its_own_rate_limit(self, owner, alice, api, monkeypatch):
+        monkeypatch.setattr(
+            SimpleRateThrottle,
+            "THROTTLE_RATES",
+            {**SimpleRateThrottle.THROTTLE_RATES, "join_ip": "2/min", "auth_ip": "2/min"},
+        )
+        token = token_of(make_link(owner))
+        anyone = APIClient()
+        assert [anyone.get(f"/api/join/{token}/").status_code for _ in range(3)] == [
+            200,
+            200,
+            429,
+        ]
+        # Sign-ins from the same address still have their own budget.
+        body = {"username": "alice", "password": PASSWORD}
+        assert api.post("/api/auth/login/", body, format="json").status_code == 200
+
+
+SIGNUP = "/api/auth/signup/"
+
+
+@pytest.mark.django_db
+class TestSignupFromALink:
+    def body(self, **extra):
+        return {"username": "nina", "email": "nina@example.com", "password": PASSWORD, **extra}
+
+    def test_signs_up_without_a_tenant_then_joins(self, owner, acme, api):
+        token = token_of(make_link(owner))
+        response = api.post(SIGNUP, self.body(invite_token=token), format="json")
+        assert response.status_code == 201, response.content
+        assert response.json()["tenant"] is None and response.json()["tenants"] == []
+        nina = get_user_model().objects.get(username="nina")
+        assert not Membership.objects.filter(user=nina).exists()
+        client = APIClient()
+        client.credentials(HTTP_AUTHORIZATION=f"Bearer {response.json()['access']}")
+        assert client.post(f"/api/join/{token}/").json()["slug"] == "acme"
+
+    def test_a_dead_link_is_refused_before_the_account_exists(self, api):
+        response = api.post(SIGNUP, self.body(invite_token="x" * 32), format="json")
+        assert response.status_code == 400 and "invite_token" in response.json()
+        assert not get_user_model().objects.filter(username="nina").exists()
+
+    def test_without_a_link_the_tenant_is_still_required(self, api):
+        response = api.post(SIGNUP, self.body(), format="json")
+        assert response.status_code == 400
+        assert set(response.json()) >= {"tenant_slug", "tenant_name"}

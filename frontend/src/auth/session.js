@@ -419,6 +419,12 @@ export async function resetPassword({ uid, token, password }) {
 }
 
 /** Confirm an email address from its link; refreshes the session's flag if signed in. */
+/** Turn off one kind of optional mail from the link in it; returns the kind. */
+export async function unsubscribe(token) {
+  const { kind } = await api.post('/auth/unsubscribe/', { token }, { auth: false, tenant: false })
+  return kind
+}
+
 export async function verifyEmail(token) {
   await api.post('/auth/verify-email/', { token }, { auth: false, tenant: false })
   if (state.refresh) await refreshAccess()

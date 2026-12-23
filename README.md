@@ -857,6 +857,13 @@ Every project has a thread of comments: the **Comments** button on its row opens
 - Anyone can turn these mails off on their Account page under **Email**
   (`GET`/`PATCH /api/auth/preferences/` with `{mentions}`). Security notices and
   links people ask for always come.
+- Or straight from the mail, without signing in: its last line links to
+  `/unsubscribe?token=…`, which asks before turning mentions off. The mail also carries
+  `List-Unsubscribe` and `List-Unsubscribe-Post: List-Unsubscribe=One-Click` (RFC 8058),
+  so the mail app's own Unsubscribe button works in one step. Both end at
+  `POST /api/auth/unsubscribe/` (token in the JSON body or the URL); a `GET` does
+  nothing, so link scanners can't unsubscribe anyone. The links are signed, don't
+  expire, and can only turn a kind of mail off.
 
 ### Notifications
 
@@ -1002,6 +1009,7 @@ All endpoints are under `/api/`. "Tenant" means the one resolved from the subdom
 | `GET` · `POST` | `/projects/{id}/comments/` | member | Comments, oldest first (cursor) · `{body}` → 201 |
 | `PATCH` · `DELETE` | `/projects/{id}/comments/{cid}/` | author (delete: also admin) | `{body}` · 204; an admin's delete is logged |
 | `GET` · `PATCH` | `/auth/preferences/` | user | `{mentions}`: which optional mails I get |
+| `POST` | `/auth/unsubscribe/` | — | `{token}` from the mail (or `?token=`): turn that kind off |
 | `GET` | `/me/notifications/` · `/me/notifications/unread/` | user | My inbox, newest first (cursor) · `{unread}` |
 | `POST` | `/me/notifications/read/` | user | `{ids?}` → `{unread}`; no ids marks all read |
 | `GET` | `/projects/trash/?page=` | member | Projects in the trash, with `deleted_by` and `purge_at` |

@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test'
 import { signIn } from './helpers.js'
 
 // Every page, checked with axe-core against WCAG 2.1 A and AA.
-const PUBLIC_PAGES = ['/login', '/signup', '/forgot-password']
+const PUBLIC_PAGES = ['/login', '/signup', '/forgot-password', '/unsubscribe?token=x']
 const SIGNED_IN_PAGES = [
   '/projects',
   '/members',

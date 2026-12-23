@@ -4,7 +4,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from accounts.emails import mark_verified
+from accounts.emails import UNSUBSCRIBE_SALT, mark_verified
 from projects.mentions import names_in
 from tenancy.models import Membership
 
@@ -155,10 +155,10 @@ class TestAtSendTime:
         comment = say(owner, project, "@dave @erin", lambda: _nothing())
         real = emails.send_template_mail
 
-        def flaky(to, template, context):
+        def flaky(to, template, context, **kwargs):
             if to == "dave@example.com":
                 raise OSError("mail server said no")
-            return real(to, template, context)
+            return real(to, template, context, **kwargs)
 
         monkeypatch.setattr(emails, "send_template_mail", flaky)
         assert send_mention_emails(comment["id"], [dave.pk, erin.pk]) == 1
@@ -194,3 +194,81 @@ class TestPreferences:
         session.patch(PREFS, {"mentions": False}, format="json")
         export = session.get("/api/auth/account/export/").json()
         assert export["email_verification"]["mail_on_mentions"] is False
+
+
+UNSUBSCRIBE = "/api/auth/unsubscribe/"
+
+
+@pytest.mark.django_db
+class TestUnsubscribe:
+    @pytest.fixture
+    def mail(self, owner, dave, project, commit, mailoutbox):
+        say(owner, project, "@dave look", commit)
+        (message,) = mailoutbox
+        return message
+
+    def test_the_mail_has_a_link_and_one_click_headers(self, mail):
+        page = next(w for w in mail.body.split() if "/unsubscribe?" in w)
+        assert urlsplit(page).path == "/unsubscribe"
+        header = mail.extra_headers["List-Unsubscribe"]
+        assert header.startswith("<") and header.endswith(">")
+        one_click = urlsplit(header[1:-1])
+        assert one_click.path == UNSUBSCRIBE
+        assert parse_qs(one_click.query)["token"] == parse_qs(urlsplit(page).query)["token"]
+        assert mail.extra_headers["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
+
+    def test_the_page_turns_mentions_off_without_signing_in(self, mail, api, dave, client_for):
+        page = next(w for w in mail.body.split() if "/unsubscribe?" in w)
+        token = parse_qs(urlsplit(page).query)["token"][0]
+        response = api.post(UNSUBSCRIBE, {"token": token}, format="json")
+        assert response.status_code == 200
+        assert response.json() == {"kind": "mentions"}
+        assert client_for("dave", "acme").get(PREFS).json() == {"mentions": False}
+
+    def test_a_mail_apps_one_click_post(self, mail, api, dave, client_for):
+        url = mail.extra_headers["List-Unsubscribe"][1:-1]
+        one_click = urlsplit(url)
+        response = api.post(
+            f"{one_click.path}?{one_click.query}",
+            "List-Unsubscribe=One-Click",
+            content_type="application/x-www-form-urlencoded",
+        )
+        assert response.status_code == 200
+        assert client_for("dave", "acme").get(PREFS).json() == {"mentions": False}
+
+    def test_then_no_more_mentions(self, mail, api, owner, project, commit, mailoutbox):
+        url = urlsplit(mail.extra_headers["List-Unsubscribe"][1:-1])
+        api.post(f"{url.path}?{url.query}", {}, format="json")
+        mailoutbox.clear()
+        from django.core.cache import cache
+
+        cache.clear()  # Past the ten-minute cooldown.
+        say(owner, project, "@dave again", commit)
+        assert mailoutbox == []
+
+    def test_a_get_does_nothing(self, mail, api, dave, client_for):
+        url = urlsplit(mail.extra_headers["List-Unsubscribe"][1:-1])
+        assert api.get(f"{url.path}?{url.query}").status_code == 405
+        assert client_for("dave", "acme").get(PREFS).json() == {"mentions": True}
+
+    @pytest.mark.parametrize("token", ["", "nonsense", None])
+    def test_a_bad_link_is_400(self, db, api, token):
+        body = {} if token is None else {"token": token}
+        response = api.post(UNSUBSCRIBE, body, format="json")
+        assert response.status_code == 400
+        assert "token" in response.json()
+
+    def test_a_token_for_someone_gone_is_400(self, dave, api):
+        from accounts.emails import unsubscribe_token
+
+        token = unsubscribe_token(dave, "mentions")
+        dave.delete()
+        assert api.post(UNSUBSCRIBE, {"token": token}, format="json").status_code == 400
+
+    def test_another_signed_value_is_not_a_token(self, dave, api):
+        from django.core import signing
+
+        forged = signing.dumps({"u": dave.pk, "k": "mentions"}, salt="something else")
+        assert api.post(UNSUBSCRIBE, {"token": forged}, format="json").status_code == 400
+        unknown = signing.dumps({"u": dave.pk, "k": "security"}, salt=UNSUBSCRIBE_SALT)
+        assert api.post(UNSUBSCRIBE, {"token": unknown}, format="json").status_code == 400

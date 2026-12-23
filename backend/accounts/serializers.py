@@ -391,6 +391,18 @@ class VerifyEmailSerializer(serializers.Serializer):
     token = serializers.CharField(max_length=512)
 
 
+class UnsubscribeSerializer(serializers.Serializer):
+    token = serializers.CharField(
+        max_length=512,
+        required=False,
+        help_text="From the link in the mail. A mail app's one-click POST puts it in the URL.",
+    )
+
+
+class UnsubscribedSerializer(serializers.Serializer):
+    kind = serializers.ChoiceField(choices=["mentions"], help_text="The kind turned off.")
+
+
 class ChangePasswordSerializer(serializers.Serializer):
     current_password = serializers.CharField(write_only=True, trim_whitespace=False)
     new_password = serializers.CharField(write_only=True, trim_whitespace=False)

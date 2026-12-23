@@ -26,6 +26,7 @@ from .views import (
     TwoFactorLoginView,
     TwoFactorSetupView,
     TwoFactorStatusView,
+    UnsubscribeView,
     VerifyEmailView,
 )
 
@@ -49,6 +50,7 @@ urlpatterns = [
     path("password/", ChangePasswordView.as_view(), name="account-password"),
     path("email/", ChangeEmailView.as_view(), name="account-email"),
     path("preferences/", EmailPreferencesView.as_view(), name="account-preferences"),
+    path("unsubscribe/", UnsubscribeView.as_view(), name="auth-unsubscribe"),
     path("email/confirm/", ConfirmEmailChangeView.as_view(), name="account-email-confirm"),
     path("account/delete/", DeleteAccountView.as_view(), name="account-delete"),
     path("account/export/", ExportAccountView.as_view(), name="account-export"),

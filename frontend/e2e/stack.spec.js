@@ -425,11 +425,20 @@ test.describe('mentions', () => {
     await expect(linked).toContainText(`Comments on ${name}`)
     await expect(linked.locator('.comments__body')).toHaveText('Can you review this, @bob?')
 
-    await page.getByRole('link', { name: 'Account' }).click()
+    await test.step('the link at the foot of the mail unsubscribes, after asking', async () => {
+      expect(mail.raw).toMatch(/^List-Unsubscribe-Post: List-Unsubscribe=One-Click$/m)
+      const unsubscribe = mail.body.match(/https?:\/\/\S+\/unsubscribe\?\S+/)[0]
+      await page.goto(unsubscribe)
+      await page.getByTestId('unsubscribe').click()
+      await expect(page.getByTestId('unsubscribed')).toContainText('no more mention emails')
+    })
+
+    await page.goto('/account')
     const prefs = page.getByTestId('mail-preferences')
-    await prefs.locator('input[name=mail_mentions]').uncheck()
+    await expect(prefs.locator('input[name=mail_mentions]')).not.toBeChecked()
+    await prefs.locator('input[name=mail_mentions]').check()
     await expect(prefs).toContainText('Saved.')
     await page.reload()
-    await expect(prefs.locator('input[name=mail_mentions]')).not.toBeChecked()
+    await expect(prefs.locator('input[name=mail_mentions]')).toBeChecked()
   })
 })

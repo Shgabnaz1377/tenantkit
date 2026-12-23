@@ -17,6 +17,7 @@ import WebhooksView from '../views/WebhooksView.vue'
 import PlanView from '../views/PlanView.vue'
 import JoinView from '../views/JoinView.vue'
 import NotificationsView from '../views/NotificationsView.vue'
+import UnsubscribeView from '../views/UnsubscribeView.vue'
 
 const routes = [
   { path: '/', redirect: { name: 'projects' } },
@@ -54,6 +55,12 @@ const routes = [
   { path: '/plan', name: 'plan', component: PlanView, meta: { tenant: true } },
   // An invite link: shows where it leads whether or not someone is signed in.
   { path: '/join', name: 'join', component: JoinView, meta: { open: true } },
+  {
+    path: '/unsubscribe',
+    name: 'unsubscribe',
+    component: UnsubscribeView,
+    meta: { open: true },
+  },
   { path: '/:pathMatch(.*)*', redirect: { name: 'projects' } },
 ]
 

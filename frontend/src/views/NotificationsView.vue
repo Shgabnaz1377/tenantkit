@@ -1,7 +1,13 @@
 <script setup>
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { listNotifications, markNotificationsRead, session, switchTenant } from '../auth/session.js'
+import {
+  listNotifications,
+  loadTenants,
+  markNotificationsRead,
+  session,
+  switchTenant,
+} from '../auth/session.js'
 import { cursorOf } from '../util/cursor.js'
 import { describeNotification, needsTenant, targetOf } from '../util/describeNotification.js'
 
@@ -45,7 +51,10 @@ async function open(item) {
     const target = targetOf(item)
     if (!target) return
     if (needsTenant(item) && item.tenant.slug !== session.tenant) {
-      if (!session.tenants.some((t) => t.slug === item.tenant.slug)) {
+      const known = () => session.tenants.some((t) => t.slug === item.tenant.slug)
+      // Joined in another tab since this one loaded its list? Ask again first.
+      if (!known()) await loadTenants()
+      if (!known()) {
         error.value = `You are no longer in ${item.tenant.name}.`
         return
       }

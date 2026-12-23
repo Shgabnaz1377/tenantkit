@@ -6,6 +6,7 @@ const s = vi.hoisted(() => ({
   listNotifications: vi.fn(),
   markNotificationsRead: vi.fn(),
   switchTenant: vi.fn(),
+  loadTenants: vi.fn(),
 }))
 const session = reactive({ tenant: 'globex', unread: 2, tenants: [] })
 const push = vi.fn()
@@ -68,6 +69,18 @@ describe('NotificationsView', () => {
     expect(s.markNotificationsRead).not.toHaveBeenCalled() // Already read.
     expect(s.switchTenant).not.toHaveBeenCalled()
     expect(push).toHaveBeenCalledWith({ name: 'tenants' })
+  })
+
+  it('a tenant joined since the list loaded: asks again, then goes in', async () => {
+    session.tenants = [{ slug: 'globex' }]
+    s.loadTenants.mockImplementationOnce(async () => {
+      session.tenants = [{ slug: 'globex' }, { slug: 'acme' }]
+    })
+    const wrapper = await mountWith([mention])
+    await wrapper.get('.notification__text').trigger('click')
+    await flushPromises()
+    expect(s.switchTenant).toHaveBeenCalledWith('acme')
+    expect(push).toHaveBeenCalled()
   })
 
   it('says so for a tenant they left', async () => {

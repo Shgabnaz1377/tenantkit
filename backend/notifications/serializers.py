@@ -12,6 +12,7 @@ class NotificationSerializer(serializers.ModelSerializer):
     tenant = NotificationTenantSerializer(allow_null=True, read_only=True)
     actor = serializers.CharField(source="actor_username", read_only=True)
     read = serializers.SerializerMethodField()
+    data = serializers.SerializerMethodField()
 
     class Meta:
         model = Notification
@@ -20,6 +21,18 @@ class NotificationSerializer(serializers.ModelSerializer):
 
     def get_read(self, obj) -> bool:
         return obj.read_at is not None
+
+    def get_data(self, obj) -> dict:
+        data = dict(obj.data)
+        comment = obj.comment
+        if comment is not None:  # As it is now: renamed, edited.
+            body = comment.body
+            data.update(
+                project=comment.project_id,
+                project_name=comment.project.name,
+                excerpt=body if len(body) <= 140 else body[:140] + "…",
+            )
+        return data
 
 
 class UnreadSerializer(serializers.Serializer):

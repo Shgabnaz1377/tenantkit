@@ -5,12 +5,27 @@ from __future__ import annotations
 from .models import Notification
 
 
-def notify(users, kind: str, *, tenant=None, actor=None, data: dict | None = None) -> int:
+def notify(
+    users,
+    kind: str,
+    *,
+    tenant=None,
+    actor=None,
+    data: dict | None = None,
+    comment=None,
+    invitation=None,
+) -> int:
     """One notification each for ``users`` (never the actor); returns how many."""
     actor_name = actor.get_username() if actor is not None else ""
     rows = [
         Notification(
-            user=user, tenant=tenant, kind=kind, actor_username=actor_name, data=data or {}
+            user=user,
+            tenant=tenant,
+            kind=kind,
+            actor_username=actor_name,
+            data=data or {},
+            comment=comment,
+            invitation=invitation,
         )
         for user in users
         if actor is None or user.pk != actor.pk
@@ -23,10 +38,20 @@ def visible_to(user):
     """``user``'s notifications that still make sense: from tenants they are still in,
     plus invitations (to tenants they aren't in yet) and ones with no tenant."""
     from django.db.models import Q
+    from django.utils import timezone
 
     from tenancy.models import Membership
 
     tenants = Membership.objects.filter(user=user, tenant__is_active=True).values("tenant_id")
-    return Notification.objects.filter(user=user).filter(
-        Q(tenant__isnull=True) | Q(kind=Notification.Kind.INVITATION) | Q(tenant_id__in=tenants)
+    invitation = Q(
+        kind=Notification.Kind.INVITATION,
+        tenant__is_active=True,
+        invitation__declined_at__isnull=True,
+        invitation__expires_at__gt=timezone.now(),
     )
+    # A mention hides while its project is in the trash (and goes when it's purged).
+    in_my_tenants = ~Q(kind=Notification.Kind.INVITATION) & (
+        Q(tenant__isnull=True) | Q(tenant_id__in=tenants)
+    )
+    live = Q(comment__isnull=True) | Q(comment__project__deleted_at__isnull=True)
+    return Notification.objects.filter(user=user).filter((invitation | in_my_tenants) & live)

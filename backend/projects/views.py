@@ -478,9 +478,18 @@ class CommentViewSet(
         tenant, user = self.request.tenant, self.request.user
         before = {u.pk for u in mentions.mentioned_members(tenant, serializer.instance.body, user)}
         comment = serializer.save(edited_at=timezone.now())
+        now = {u.pk for u in mentions.mentioned_members(tenant, comment.body, user)}
         # Only people the edit newly mentions: fixing a typo doesn't mail everyone again.
+        # People it no longer names lose the line in their inbox.
+        from notifications.models import Notification
+
+        Notification.objects.filter(comment=comment, kind="mention").exclude(
+            user_id__in=now
+        ).delete()
         added = [
-            u for u in mentions.mentioned_members(tenant, comment.body, user) if u.pk not in before
+            u
+            for u in mentions.mentioned_members(tenant, comment.body, user)
+            if u.pk in now - before
         ]
         self._tell(comment, added)
 
@@ -492,14 +501,8 @@ class CommentViewSet(
 
         from .tasks import send_mention_emails
 
-        project = self.project()
-        excerpt = comment.body if len(comment.body) <= 140 else comment.body[:140] + "…"
         notify(
-            users,
-            "mention",
-            tenant=self.request.tenant,
-            actor=self.request.user,
-            data={"project": project.pk, "project_name": project.name, "excerpt": excerpt},
+            users, "mention", tenant=self.request.tenant, actor=self.request.user, comment=comment
         )
         queue(send_mention_emails, comment.pk, [u.pk for u in users])
 

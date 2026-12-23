@@ -105,8 +105,8 @@ class TestReading:
     def test_hides_a_tenant_they_left(self, owner, daves, dave, acme):
         pk = project(owner)
         owner.post(f"/api/projects/{pk}/comments/", {"body": "@dave"}, format="json")
-        Notification.objects.create(user=dave, kind="invitation", tenant=acme)
         Membership.objects.filter(user=dave).delete()
+        owner.post("/api/invitations/", {"user": "dave"}, format="json")  # Asked back in.
         from rest_framework.test import APIClient
 
         from .conftest import PASSWORD
@@ -140,3 +140,80 @@ def test_old_ones_are_pruned(dave, settings):
     Notification.objects.filter(pk=old.pk).update(created_at=timezone.now() - timedelta(days=91))
     assert prune_notifications() == 1
     assert list(Notification.objects.values_list("pk", flat=True)) == [new.pk]
+
+
+@pytest.mark.django_db
+class TestLinesFollowWhatTheyAreAbout:
+    def mention(self, owner, pk, body="@dave look"):
+        return owner.post(f"/api/projects/{pk}/comments/", {"body": body}, format="json").json()
+
+    def test_show_the_project_and_comment_as_they_are_now(self, owner, daves, dave):
+        pk = project(owner)
+        comment = self.mention(owner, pk)
+        owner.patch(f"/api/projects/{pk}/", {"name": "Apollo 2"}, format="json")
+        owner.patch(
+            f"/api/projects/{pk}/comments/{comment['id']}/",
+            {"body": "@dave look again"},
+            format="json",
+        )
+        (item,) = daves.get(INBOX).json()["results"]
+        assert item["data"] == {
+            "project": pk,
+            "project_name": "Apollo 2",
+            "excerpt": "@dave look again",
+        }
+
+    def test_a_deleted_comment_takes_its_line(self, owner, daves, dave):
+        pk = project(owner)
+        comment = self.mention(owner, pk, "@dave something regrettable")
+        owner.delete(f"/api/projects/{pk}/comments/{comment['id']}/")
+        assert daves.get(INBOX).json()["results"] == []
+        assert not Notification.objects.exists()
+
+    def test_an_edit_that_drops_someone_drops_their_line(self, owner, daves, dave):
+        pk = project(owner)
+        comment = self.mention(owner, pk)
+        owner.patch(
+            f"/api/projects/{pk}/comments/{comment['id']}/", {"body": "never mind"}, format="json"
+        )
+        assert daves.get(UNREAD).json() == {"unread": 0}
+
+    def test_hidden_while_the_project_is_in_the_trash(self, owner, daves, dave):
+        pk = project(owner)
+        self.mention(owner, pk)
+        owner.delete(f"/api/projects/{pk}/")
+        assert daves.get(UNREAD).json() == {"unread": 0}
+        owner.post(f"/api/projects/{pk}/restore/")
+        assert daves.get(UNREAD).json() == {"unread": 1}
+
+    def test_a_withdrawn_or_replaced_invitation_takes_its_line(self, owner, bob, client_for):
+        bobs = client_for("bob", "globex")
+        owner.post("/api/invitations/", {"user": "bob"}, format="json")
+        owner.post("/api/invitations/", {"user": "bob", "role": "admin"}, format="json")
+        (item,) = bobs.get(INBOX).json()["results"]
+        assert item["data"]["role"] == "admin"  # The first one was replaced.
+        invitation = owner.get("/api/invitations/").json()[0]
+        owner.delete(f"/api/invitations/{invitation['id']}/")
+        assert bobs.get(INBOX).json()["results"] == []
+
+    def test_a_declined_or_expired_invitation_hides(self, owner, bob, client_for, acme):
+        from tenancy.models import Invitation
+
+        bobs = client_for("bob", "globex")
+        owner.post("/api/invitations/", {"user": "bob"}, format="json")
+        invitation = Invitation.all_tenants.get(tenant=acme)
+        Invitation.all_tenants.filter(pk=invitation.pk).update(
+            expires_at=timezone.now() - timedelta(minutes=1)
+        )
+        assert bobs.get(UNREAD).json() == {"unread": 0}
+        Invitation.all_tenants.filter(pk=invitation.pk).update(
+            expires_at=timezone.now() + timedelta(days=1), declined_at=timezone.now()
+        )
+        assert bobs.get(UNREAD).json() == {"unread": 0}
+
+    def test_a_closed_tenant_hides_its_invitation(self, owner, bob, client_for, acme):
+        bobs = client_for("bob", "globex")
+        owner.post("/api/invitations/", {"user": "bob"}, format="json")
+        acme.is_active = False
+        acme.save()
+        assert bobs.get(UNREAD).json() == {"unread": 0}

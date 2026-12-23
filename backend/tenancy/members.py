@@ -130,7 +130,8 @@ def invite(actor: Membership, identifier: str, role: str) -> Invitation:
             "invitation",
             tenant=actor.tenant,
             actor=actor.user,
-            data={"role": role, "invitation": invitation.pk},
+            data={"role": role},
+            invitation=invitation,  # Withdrawn, accepted or replaced: the line goes too.
         )
     return invitation
 

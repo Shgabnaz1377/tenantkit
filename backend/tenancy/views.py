@@ -17,7 +17,7 @@ from .serializers import (
     TenantCreateSerializer,
     TenantThemeSerializer,
 )
-from .tasks import onboard_tenant
+from .services import create_tenant
 
 
 class TenantListCreateView(generics.ListCreateAPIView):
@@ -43,12 +43,7 @@ class TenantListCreateView(generics.ListCreateAPIView):
         serializer = TenantCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         with transaction.atomic():
-            tenant = serializer.save()
-            membership = Membership.objects.create(
-                user=request.user, tenant=tenant, role=Membership.Role.OWNER
-            )
-            # Only enqueue once the rows are committed, or the worker may not see them.
-            transaction.on_commit(lambda: onboard_tenant.delay(tenant.pk))
+            membership = create_tenant(request.user, **serializer.validated_data)
         data = MembershipTenantSerializer(membership).data
         return Response(data, status=status.HTTP_201_CREATED)
 

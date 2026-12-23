@@ -1,5 +1,7 @@
+from django.conf import settings
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import status
+from rest_framework.exceptions import NotFound
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -14,6 +16,7 @@ from .serializers import (
     MeResponseSerializer,
     MeSerializer,
     SessionResponseSerializer,
+    SignupSerializer,
     TenantRefreshSerializer,
 )
 from .throttles import AuthIPThrottle, AuthUsernameThrottle
@@ -50,6 +53,26 @@ class LoginView(PublicAuthView):
         serializer = LoginSerializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)
         return Response(serializer.validated_data)
+
+
+class SignupView(PublicAuthView):
+    """Self-service sign-up: a new user plus their first tenant, already signed in."""
+
+    @extend_schema(
+        tags=["auth"],
+        request=SignupSerializer,
+        responses={
+            201: LoginResponseSerializer,
+            400: OpenApiResponse(description="Validation errors, by field."),
+            404: OpenApiResponse(description="Sign-up is disabled (SIGNUP_ENABLED=0)."),
+        },
+    )
+    def post(self, request):
+        if not settings.SIGNUP_ENABLED:
+            raise NotFound("Sign-up is disabled.")
+        serializer = SignupSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        return Response(serializer.save(), status=status.HTTP_201_CREATED)
 
 
 class RefreshView(PublicAuthView):

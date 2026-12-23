@@ -199,6 +199,9 @@ TENANT_HEADER = "X-Tenant"
 # Subdomains that never name a tenant.
 TENANT_RESERVED_SLUGS = frozenset({"www", "api", "admin", "static", "app", "mail"})
 
+# Self-service sign-up (POST /api/auth/signup/). Turn off for invite-only products.
+SIGNUP_ENABLED = env_bool("SIGNUP_ENABLED", default=True)
+
 PROJECT_ARCHIVE_AFTER_DAYS = env_int("PROJECT_ARCHIVE_AFTER_DAYS", 30)
 
 # --- Celery ----------------------------------------------------------------

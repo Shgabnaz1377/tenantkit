@@ -1,12 +1,17 @@
-from django.contrib.auth import authenticate, get_user_model
+from django.contrib.auth import authenticate, get_user_model, password_validation
 from django.contrib.auth.models import update_last_login
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import IntegrityError, transaction
 from rest_framework import exceptions, serializers
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.settings import api_settings
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from tenancy.models import Tenant
 from tenancy.serializers import MembershipTenantSerializer
+from tenancy.services import create_tenant
+from tenancy.validators import validate_tenant_slug
 
 from .tokens import access_token_for, active_memberships, find_membership, issue_token_pair
 
@@ -73,6 +78,58 @@ class TenantRefreshSerializer(serializers.Serializer):
             "access": str(access_token_for(refresh, membership)),
             **_session_payload(user, membership),
         }
+
+
+class SignupSerializer(serializers.Serializer):
+    """Create a user and their first tenant in one step; the user becomes its owner."""
+
+    username = serializers.CharField(max_length=150)
+    email = serializers.EmailField()
+    password = serializers.CharField(write_only=True, trim_whitespace=False)
+    tenant_slug = serializers.CharField(max_length=50, validators=[validate_tenant_slug])
+    tenant_name = serializers.CharField(max_length=120)
+
+    def validate_username(self, value: str) -> str:
+        user_model = get_user_model()
+        user_model.username_validator(value)
+        if user_model.objects.filter(username__iexact=value).exists():
+            raise serializers.ValidationError("This username is taken.")
+        return value
+
+    def validate_email(self, value: str) -> str:
+        value = get_user_model().objects.normalize_email(value)
+        if get_user_model().objects.filter(email__iexact=value).exists():
+            raise serializers.ValidationError("An account with this email already exists.")
+        return value
+
+    def validate_tenant_slug(self, value: str) -> str:
+        if Tenant.objects.filter(slug=value).exists():
+            raise serializers.ValidationError("This tenant slug is taken.")
+        return value
+
+    def validate(self, attrs):
+        user = get_user_model()(username=attrs["username"], email=attrs["email"])
+        try:
+            password_validation.validate_password(attrs["password"], user)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError({"password": list(exc.messages)}) from exc
+        return attrs
+
+    def save(self) -> dict:
+        data = self.validated_data
+        try:
+            with transaction.atomic():
+                user = get_user_model().objects.create_user(
+                    username=data["username"], email=data["email"], password=data["password"]
+                )
+                membership = create_tenant(user, slug=data["tenant_slug"], name=data["tenant_name"])
+        except IntegrityError as exc:
+            # Lost a race with a concurrent sign-up for the same username or slug.
+            raise serializers.ValidationError(
+                {"detail": "That username or tenant was just taken. Try another."}
+            ) from exc
+        update_last_login(None, user)
+        return {**issue_token_pair(user, membership), **_session_payload(user, membership)}
 
 
 class LogoutSerializer(serializers.Serializer):

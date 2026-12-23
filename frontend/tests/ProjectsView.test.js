@@ -28,6 +28,27 @@ async function mountAs(role, { pages = 1 } = {}) {
         })
       }
       if (url === '/api/tenant/theme/') return jsonResponse(200, { tenant: 'acme' })
+      if (init.method === 'DELETE' && url.startsWith('/api/projects/')) {
+        return { ok: true, status: 204, json: async () => null }
+      }
+      if (url.match(/^\/api\/projects\/\d+\/(restore|purge)\/$/)) {
+        return jsonResponse(200, project(1, 'Mine', 'alice'))
+      }
+      if (url.startsWith('/api/projects/trash/')) {
+        return jsonResponse(200, {
+          count: 1,
+          next: null,
+          results: [
+            {
+              ...project(3, 'Old', 'alice'),
+              deleted_by: 'alice',
+              deleted_at: '2026-12-01T00:00:00Z',
+              purge_at: '2026-12-31T00:00:00Z',
+            },
+            { ...project(4, 'Bobs', 'bob'), deleted_by: 'bob', purge_at: '2026-12-31T00:00:00Z' },
+          ],
+        })
+      }
       if (url.startsWith('/api/projects/?')) {
         const page = Number(new URL(url, 'http://x').searchParams.get('page'))
         return jsonResponse(200, {
@@ -84,5 +105,53 @@ describe('ProjectsView', () => {
     expect(searches).toHaveLength(1)
     expect(searches[0]).toContain('search=rocket')
     expect(searches[0]).toContain('ordering=-created_at')
+  })
+
+  it('moves to the trash without asking, and Undo restores', async () => {
+    const confirm = vi.spyOn(window, 'confirm')
+    const { wrapper, requests } = await mountAs('member')
+    await rowOf(wrapper, 'Mine')
+      .findAll('button')
+      .find((b) => b.text() === 'Delete')
+      .trigger('click')
+    await flushPromises()
+    expect(confirm).not.toHaveBeenCalled()
+    expect(requests).toContain('DELETE /api/projects/1/')
+    expect(wrapper.find('[data-testid=trashed]').text()).toContain('Moved “Mine” to the trash.')
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text() === 'Undo')
+      .trigger('click')
+    await flushPromises()
+    expect(requests).toContain('POST /api/projects/1/restore/')
+    expect(wrapper.find('[data-testid=trashed]').exists()).toBe(false)
+  })
+
+  it('shows the trash, restores and deletes for good where allowed', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const { wrapper, requests } = await mountAs('member')
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text() === 'Show trash')
+      .trigger('click')
+    await flushPromises()
+    const trash = wrapper.find('[data-testid=trash]')
+    expect(trash.text()).toContain('Deleted by alice')
+    const rows = trash.findAll('li')
+    expect(rows[1].text()).not.toContain('Restore') // bob's, and alice is a plain member.
+    await rows[0]
+      .findAll('button')
+      .find((b) => b.text() === 'Restore')
+      .trigger('click')
+    await flushPromises()
+    expect(requests).toContain('POST /api/projects/3/restore/')
+    const again = wrapper.find('[data-testid=trash]').findAll('li')[0]
+    await again
+      .findAll('button')
+      .find((b) => b.text() === 'Delete for good')
+      .trigger('click')
+    await flushPromises()
+    expect(confirm).toHaveBeenCalled()
+    expect(requests).toContain('POST /api/projects/3/purge/')
   })
 })

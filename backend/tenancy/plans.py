@@ -77,7 +77,7 @@ def _members(tenant: Tenant) -> int:
 def _projects(tenant: Tenant) -> int:
     from projects.models import Project
 
-    return Project.all_tenants.filter(tenant=tenant).count()
+    return Project.all_tenants.filter(tenant=tenant, deleted_at__isnull=True).count()
 
 
 def _webhooks(tenant: Tenant) -> int:

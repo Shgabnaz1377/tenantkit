@@ -11,6 +11,7 @@ def _row(project):
         "owner": project.owner.get_username() if project.owner else None,
         "created_at": project.created_at.isoformat(),
         "updated_at": project.updated_at.isoformat(),
+        "deleted_at": project.deleted_at.isoformat() if project.deleted_at else None,
     }
 
 

@@ -97,8 +97,10 @@ class TestRecording:
         client = client_for("alice", "acme")
         project_id = client.post("/api/projects/", {"name": "Roadmap"}, format="json").json()["id"]
         client.delete(f"/api/projects/{project_id}/")
-        created, deleted = events(acme)
+        client.post(f"/api/projects/{project_id}/purge/")
+        created, trashed, deleted = events(acme)
         assert (created.action, created.target_id) == (Action.PROJECT_CREATED, str(project_id))
+        assert trashed.action == Action.PROJECT_TRASHED
         assert deleted.action == Action.PROJECT_DELETED
         assert deleted.data == {"name": "Roadmap", "status": "active"}
 

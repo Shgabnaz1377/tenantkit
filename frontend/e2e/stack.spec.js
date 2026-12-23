@@ -188,3 +188,34 @@ test.describe('activity log', () => {
     expect(text).not.toContain('theme.updated')
   })
 })
+
+test.describe('project trash', () => {
+  test('delete moves to the trash; undo and restore bring it back', async ({ page }) => {
+    await signIn(page, 'alice')
+    const name = `Trashable ${Date.now()}`
+    await page.fill('input[name=name]', name)
+    await page.getByRole('button', { name: 'Add', exact: true }).click()
+    const row = page.locator('li', { hasText: name })
+    await row.getByRole('button', { name: 'Delete' }).click()
+    await expect(page.getByTestId('trashed')).toContainText(`Moved “${name}” to the trash.`)
+    await expect(row).toHaveCount(0)
+    await page.getByRole('button', { name: 'Undo' }).click()
+    await expect(row).toBeVisible()
+
+    await row.getByRole('button', { name: 'Delete' }).click()
+    await page.getByRole('button', { name: 'Show trash' }).click()
+    const trashed = page.getByTestId('trash').locator('li', { hasText: name })
+    await expect(trashed).toContainText('Deleted by alice')
+    await trashed.getByRole('button', { name: 'Restore' }).click()
+    await expect(page.locator('.list').first().locator('li', { hasText: name })).toBeVisible()
+
+    await row.getByRole('button', { name: 'Delete' }).click()
+    page.once('dialog', (dialog) => dialog.accept())
+    await page
+      .getByTestId('trash')
+      .locator('li', { hasText: name })
+      .getByRole('button', { name: 'Delete for good' })
+      .click()
+    await expect(page.getByTestId('trash').locator('li', { hasText: name })).toHaveCount(0)
+  })
+})

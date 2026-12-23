@@ -202,6 +202,11 @@ SPECTACULAR_SETTINGS = {
     "VERSION": "0.2.0",
     "SERVE_INCLUDE_SCHEMA": False,
     "COMPONENT_SPLIT_REQUEST": True,
+    # Several models have a "status"; give each choice set its own schema name.
+    "ENUM_NAME_OVERRIDES": {
+        "ProjectStatusEnum": "projects.models.Project.Status",
+        "DeliveryStatusEnum": "webhooks.models.Delivery.Status",
+    },
 }
 
 SIMPLE_JWT = {
@@ -289,6 +294,8 @@ PASSWORD_RESET_TIMEOUT = env_int("PASSWORD_RESET_TIMEOUT", 3600)
 EMAIL_VERIFICATION_MAX_AGE = env_int("EMAIL_VERIFICATION_MAX_AGE", 7 * 24 * 3600)
 
 PROJECT_ARCHIVE_AFTER_DAYS = env_int("PROJECT_ARCHIVE_AFTER_DAYS", 30)
+# Days a deleted project stays in the trash, restorable, before it is purged.
+PROJECT_TRASH_DAYS = env_int("PROJECT_TRASH_DAYS", 30)
 
 # --- Celery ----------------------------------------------------------------
 
@@ -304,6 +311,10 @@ CELERY_BEAT_SCHEDULE = {
     "archive-stale-projects": {
         "task": "projects.tasks.archive_stale_projects",
         "schedule": crontab(hour=3, minute=0),
+    },
+    "purge-trashed-projects": {
+        "task": "projects.tasks.purge_trashed_projects",
+        "schedule": crontab(hour=4, minute=45),
     },
     "purge-closed-tenants": {
         "task": "tenancy.tasks.purge_closed_tenants",

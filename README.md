@@ -74,7 +74,7 @@ flowchart LR
 
     ORM -- "set_config('app.tenant_id')" --> PG[("PostgreSQL<br/>shared schema, tenant_id FK<br/>row-level security")]
     VIEWS -- "on_commit: onboard_tenant.delay()" --> REDIS[("Redis<br/>broker")]
-    REDIS --> WORKER["Celery worker<br/>onboard_tenant<br/>archive_stale_projects"]
+    REDIS --> WORKER["Celery worker<br/>onboard_tenant<br/>archive_stale_projects<br/>purge_trashed_projects"]
     BEAT["Celery beat"] -- "daily 03:00" --> REDIS
     WORKER --> PG
 ```
@@ -687,6 +687,27 @@ variables, so a tenant switch re-skins the whole app without a reload or a rebui
 - `archive_stale_projects` runs daily from Celery beat. It walks the tenants one at a
   time inside `tenant_context`, so it uses the same scoped manager as the API instead of
   a bulk query across tenants.
+- `purge_trashed_projects` runs daily and deletes projects that have been in the trash
+  for `PROJECT_TRASH_DAYS` (30). Each one is logged as `project.deleted` first.
+
+### Project trash
+
+Deleting a project moves it to the trash (`deleted_at` is set) instead of deleting it.
+The list, detail, edit and search endpoints see only live projects. The trash is at
+`GET /api/projects/trash/`, and `restore/` and `purge/` act only on trashed projects.
+The same people who may delete (the project's owner or a tenant admin) may restore
+or delete for good, and the Projects page offers Undo right after a delete.
+
+- Names are unique among live projects only: a partial unique constraint on
+  `(tenant, name) WHERE deleted_at IS NULL`. So a new project can reuse a trashed name.
+  Restoring then answers 409 `name_taken`, and the project has to be renamed first.
+- Trashed projects don't count against the plan's `projects` limit, and restoring
+  one checks it again.
+- The audit log tells the steps apart: `project.trashed`, `project.restored` and
+  `project.deleted`, which is now only the final deletion (by a person, or by the
+  purge with `from_trash: true`). Webhook receivers that treated `project.deleted`
+  as "gone from the list" should listen for `project.trashed` too.
+- Both exports include trashed projects, with their `deleted_at`.
 
 ## API overview
 
@@ -752,7 +773,9 @@ All endpoints are under `/api/`. "Tenant" means the one resolved from the subdom
 | `GET` | `/projects/?status=&search=&ordering=&page=` | member | Paginated list of the tenant's projects |
 | `POST` | `/projects/` | member | Create (`name` is unique per tenant, case-insensitive) |
 | `GET`/`PATCH`/`PUT` | `/projects/{id}/` | member | Read or update; another tenant's id returns 404 |
-| `DELETE` | `/projects/{id}/` | owner of project or tenant admin | Delete |
+| `DELETE` | `/projects/{id}/` | owner of project or tenant admin | Move to the trash |
+| `GET` | `/projects/trash/?page=` | member | Projects in the trash, with `deleted_by` and `purge_at` |
+| `POST` | `/projects/{id}/restore/` · `purge/` | owner of project or tenant admin | Take it out of the trash (409 if the name is taken) · delete it for good |
 
 Example:
 

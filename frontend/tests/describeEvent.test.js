@@ -52,7 +52,14 @@ describe('describeEvent', () => {
       { primary_color: {}, logo_url: {} },
       'alice changed the theme (primary_color, logo_url)',
     ],
-    ['project.deleted', { name: 'Roadmap' }, 'alice deleted project “Roadmap”'],
+    ['project.deleted', { name: 'Roadmap' }, 'alice deleted project “Roadmap” for good'],
+    [
+      'project.deleted',
+      { name: 'Roadmap', from_trash: true },
+      'Project “Roadmap” was emptied from the trash',
+    ],
+    ['project.trashed', { name: 'Roadmap' }, 'alice moved project “Roadmap” to the trash'],
+    ['project.restored', {}, 'alice restored project “dave” from the trash'],
   ])('%s', (action, data, expected) => {
     expect(describeEvent({ ...base, action, data })).toBe(expected)
   })

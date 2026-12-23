@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { api, canManageTenant, session } from '../auth/session.js'
+import ProjectTrash from '../components/ProjectTrash.vue'
 
 const STATUSES = ['active', 'done', 'archived']
 const ORDERINGS = [
@@ -23,6 +24,9 @@ const search = ref('')
 const ordering = ref('-created_at')
 const draft = reactive({ name: '', description: '' })
 const editing = ref(null)
+// The project just moved to the trash, for the "Undo" notice.
+const trashed = ref(null)
+const trashVersion = ref(0)
 
 // Mirrors the API rule, so nobody is offered a button that can only fail.
 function canDelete(project) {
@@ -115,20 +119,46 @@ async function setStatus(project, status) {
   }
 }
 
+// No confirmation: deleting only moves the project to the trash, and Undo is right there.
 async function remove(project) {
-  if (!window.confirm(`Delete “${project.name}”?`)) return
   error.value = ''
   try {
     await api.delete(`/projects/${project.id}/`)
+    trashed.value = project
+    trashVersion.value += 1
     await load()
   } catch (e) {
     error.value = e.message
   }
 }
 
+async function undo() {
+  const project = trashed.value
+  error.value = ''
+  try {
+    await api.post(`/projects/${project.id}/restore/`)
+    trashed.value = null
+    trashVersion.value += 1
+    await load()
+  } catch (e) {
+    error.value = e.message
+  }
+}
+
+function onRestored(project) {
+  if (trashed.value?.id === project.id) trashed.value = null
+  load()
+}
+
 onMounted(load)
 // Start from page 1 whenever the tenant, the filter or the order changes.
-watch(() => session.tenant, restart)
+watch(
+  () => session.tenant,
+  () => {
+    trashed.value = null
+    restart()
+  },
+)
 watch([filter, ordering], restart)
 </script>
 
@@ -182,6 +212,11 @@ watch([filter, ordering], restart)
     </form>
 
     <p v-if="error" class="alert" role="alert">{{ error }}</p>
+    <div v-if="trashed" class="notice inline" role="status" data-testid="trashed">
+      <span>Moved “{{ trashed.name }}” to the trash.</span>
+      <button class="button button--ghost" type="button" @click="undo">Undo</button>
+      <button class="button button--ghost" type="button" @click="trashed = null">Dismiss</button>
+    </div>
     <p v-if="loading" class="muted">Loading…</p>
     <p v-else-if="!projects.length" class="muted">
       {{ search || filter ? 'No projects match.' : 'No projects here yet.' }}
@@ -249,5 +284,7 @@ watch([filter, ordering], restart)
         Next
       </button>
     </nav>
+
+    <ProjectTrash :can-delete="canDelete" :version="trashVersion" @restored="onRestored" />
   </section>
 </template>

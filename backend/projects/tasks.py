@@ -3,6 +3,7 @@ from datetime import timedelta
 
 from celery import shared_task
 from django.conf import settings
+from django.db import transaction
 from django.utils import timezone
 
 from tenancy.context import tenant_context
@@ -27,9 +28,37 @@ def archive_stale_projects(days: int | None = None) -> dict[str, int]:
     for tenant in Tenant.objects.filter(is_active=True).order_by("pk"):
         with tenant_context(tenant):
             count = Project.objects.filter(
-                status=Project.Status.DONE, updated_at__lt=cutoff
+                status=Project.Status.DONE, updated_at__lt=cutoff, deleted_at__isnull=True
             ).update(status=Project.Status.ARCHIVED, updated_at=now)
         if count:
             archived[tenant.slug] = count
     logger.info("Archived stale projects: %s", archived or "none")
     return archived
+
+
+@shared_task
+def purge_trashed_projects(days: int | None = None) -> dict[str, int]:
+    """Periodic (Celery beat): delete projects that have been in the trash for ``days``.
+
+    Each one is logged as ``project.deleted`` (by no one) in its tenant first.
+    """
+    from audit.log import Action, record
+
+    days = settings.PROJECT_TRASH_DAYS if days is None else days
+    cutoff = timezone.now() - timedelta(days=days)
+    purged: dict[str, int] = {}
+    for tenant in Tenant.objects.order_by("pk"):
+        with tenant_context(tenant), transaction.atomic():
+            old = list(Project.objects.filter(deleted_at__lt=cutoff))
+            for project in old:
+                record(
+                    tenant,
+                    Action.PROJECT_DELETED,
+                    target=project,
+                    data={"name": project.name, "status": project.status, "from_trash": True},
+                )
+                project.delete()
+        if old:
+            purged[tenant.slug] = len(old)
+    logger.info("Purged trashed projects: %s", purged or "none")
+    return purged

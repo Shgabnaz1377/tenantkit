@@ -86,13 +86,23 @@ class TestVerification:
     def test_resend_is_limited_to_one_a_minute(self, alice, client_for, commit, mailoutbox):
         client = client_for("alice", "acme")
         with commit():
-            assert client.post(RESEND).status_code == 202
+            response = client.post(RESEND)
+        assert response.json() == {"sent": True, "email_verified": False}
         assert client.post(RESEND).status_code == 429
         assert len(mailoutbox) == 1
 
     def test_resend_when_already_verified_sends_nothing(self, alice, client_for, mailoutbox):
         mark_verified(alice)
-        assert client_for("alice", "acme").post(RESEND).status_code == 204
+        response = client_for("alice", "acme").post(RESEND)
+        assert response.json() == {"sent": False, "email_verified": True}
+        assert mailoutbox == []
+
+    def test_account_without_address_has_nothing_to_verify(self, db, api, login, mailoutbox):
+        get_user_model().objects.create_user("noemail", password=PASSWORD)
+        session = login("noemail")
+        assert session["user"]["email_verified"] is None
+        api.credentials(HTTP_AUTHORIZATION=f"Bearer {session['access']}")
+        assert api.post(RESEND).json() == {"sent": False, "email_verified": None}
         assert mailoutbox == []
 
     def test_resend_works_for_a_user_with_no_tenant(self, db, api, login, commit, mailoutbox):
@@ -100,7 +110,7 @@ class TestVerification:
         access = login("nina")["access"]
         api.credentials(HTTP_AUTHORIZATION=f"Bearer {access}")
         with commit():
-            assert api.post(RESEND).status_code == 202
+            assert api.post(RESEND).json()["sent"] is True
         assert len(mailoutbox) == 1
 
 
@@ -161,6 +171,23 @@ class TestPasswordReset:
         response = api.post(CONFIRM, {**mixed, "password": NEW_PASSWORD}, format="json")
         assert response.status_code == 400
 
+    def test_repeated_requests_send_one_mail_a_minute(self, alice, api, commit, mailoutbox):
+        with commit():
+            for _ in range(5):
+                assert api.post(RESET, {"user": "alice"}, format="json").status_code == 202
+        assert len(mailoutbox) == 1
+
+    def test_known_and_unknown_accounts_take_the_same_path(self, alice, api, commit, monkeypatch):
+        # The lookup happens in the task, so the request does the same work either way.
+        from accounts.tasks import send_password_reset_email
+
+        queued = []
+        monkeypatch.setattr(send_password_reset_email, "delay", lambda *a: queued.append(a))
+        with commit():
+            api.post(RESET, {"user": "alice"}, format="json")
+            api.post(RESET, {"user": "nobody"}, format="json")
+        assert queued == [("alice",), ("nobody",)]
+
     def test_garbage_uid_is_refused(self, db, api):
         body = {"uid": "!!!", "token": "x", "password": NEW_PASSWORD}
         assert api.post(CONFIRM, body, format="json").status_code == 400
@@ -196,3 +223,91 @@ class TestInvitationEmail:
             self.invite(client_for, "dave")  # Username matches, address unverified.
             self.invite(client_for, "stranger@example.com")
         assert mailoutbox == []
+
+
+@pytest.mark.django_db
+class TestMailFailures:
+    """A mail that can't be queued or sent never turns a saved change into a 500."""
+
+    @pytest.fixture
+    def broker_down(self, monkeypatch):
+        from accounts.tasks import send_password_reset_email, send_verification_email
+
+        def fail(*args):
+            raise ConnectionError("broker unreachable")
+
+        for task in (send_verification_email, send_password_reset_email):
+            monkeypatch.setattr(task, "delay", fail)
+
+    @pytest.mark.usefixtures("broker_down")
+    def test_sign_up_still_succeeds(self, api, commit):
+        with commit():
+            response = signup(api)
+        assert response.status_code == 201
+        assert response.json()["access"]
+
+    @pytest.mark.usefixtures("broker_down")
+    def test_reset_request_answers_the_same(self, alice, api, commit):
+        with commit():
+            known = api.post(RESET, {"user": "alice"}, format="json")
+            unknown = api.post(RESET, {"user": "nobody"}, format="json")
+        assert known.status_code == unknown.status_code == 202
+
+
+@pytest.mark.django_db
+class TestInvitationsAndConfirmation:
+    @pytest.fixture
+    def erin(self, globex):
+        user = get_user_model().objects.create_user("erin", "erin@example.com", PASSWORD)
+        Membership.objects.create(user=user, tenant=globex)
+        return user
+
+    def offers(self, client_for, username="erin"):
+        return client_for(username, "globex").get("/api/me/invitations/").json()
+
+    def test_confirming_an_address_claims_invitations_waiting_for_it(self, alice, erin, client_for):
+        client_for("alice", "acme").post(
+            "/api/invitations/", {"user": "erin@example.com"}, format="json"
+        )
+        assert self.offers(client_for) == []  # Not confirmed yet: not hers.
+        mark_verified(erin)
+        assert [o["tenant"] for o in self.offers(client_for)] == ["acme"]
+
+    def test_a_second_account_confirming_the_address_takes_nothing(
+        self, alice, erin, globex, client_for
+    ):
+        # Both accounts proved they read that inbox; the invitation stays with
+        # the one it was matched to, and erin's later confirmation claims nothing.
+        twin = get_user_model().objects.create_user("twin", "erin@example.com", PASSWORD)
+        Membership.objects.create(user=twin, tenant=globex)
+        mark_verified(twin)
+        client_for("alice", "acme").post(
+            "/api/invitations/", {"user": "erin@example.com"}, format="json"
+        )
+        mark_verified(erin)
+        assert self.offers(client_for) == []
+        assert len(self.offers(client_for, "twin")) == 1
+
+    def test_old_match_to_an_unconfirmed_address_is_not_offered(
+        self, alice, acme, erin, client_for
+    ):
+        # Matched before confirmation was required: the row names erin, but she
+        # never proved the address is hers.
+        from tenancy.context import tenant_context
+        from tenancy.models import Invitation
+
+        with tenant_context(acme):
+            Invitation.objects.create(identifier="erin@example.com", invitee=erin, invited_by=alice)
+        assert self.offers(client_for) == []
+        mark_verified(erin)
+        assert len(self.offers(client_for)) == 1
+
+    def test_re_inviting_sends_one_notice_an_hour(
+        self, alice, erin, client_for, commit, mailoutbox
+    ):
+        mark_verified(erin)
+        client = client_for("alice", "acme")
+        with commit():
+            for role in ("member", "admin", "member"):
+                client.post("/api/invitations/", {"user": "erin", "role": role}, format="json")
+        assert len(mailoutbox) == 1

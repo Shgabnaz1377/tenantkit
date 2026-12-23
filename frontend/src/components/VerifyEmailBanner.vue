@@ -8,8 +8,8 @@ const error = ref('')
 async function resend() {
   state.value = 'sending'
   try {
-    await resendVerification()
-    state.value = 'sent'
+    // When there was nothing to send, the session flag updates and the banner goes away.
+    state.value = (await resendVerification()) ? 'sent' : 'idle'
   } catch (e) {
     error.value = e.status === 429 ? 'We just sent one. Try again in a minute.' : e.message
     state.value = 'failed'

@@ -12,7 +12,7 @@ from tenancy.serializers import MembershipTenantSerializer
 from tenancy.services import create_tenant
 from tenancy.validators import validate_tenant_slug
 
-from .emails import is_verified, send_verification
+from .emails import send_verification, verification_status
 from .models import SessionCutoff
 from .sessions import end_all_sessions
 from .tokens import access_token_for, active_memberships, find_membership, issue_token_pair
@@ -56,7 +56,11 @@ def _membership_or_403(user, slug):
 
 def _session_payload(user, membership) -> dict:
     return {
-        "user": {"id": user.pk, "username": user.username, "email_verified": is_verified(user)},
+        "user": {
+            "id": user.pk,
+            "username": user.username,
+            "email_verified": verification_status(user),
+        },
         "tenant": MembershipTenantSerializer(membership).data if membership else None,
         "tenants": MembershipTenantSerializer(active_memberships(user), many=True).data,
     }
@@ -199,8 +203,8 @@ class MeSerializer(serializers.Serializer):
     email = serializers.EmailField()
     email_verified = serializers.SerializerMethodField()
 
-    def get_email_verified(self, user) -> bool:
-        return is_verified(user)
+    def get_email_verified(self, user) -> bool | None:
+        return verification_status(user)
 
 
 class PasswordResetRequestSerializer(serializers.Serializer):
@@ -217,13 +221,20 @@ class VerifyEmailSerializer(serializers.Serializer):
     token = serializers.CharField(max_length=512)
 
 
+class ResendVerificationResponseSerializer(serializers.Serializer):
+    sent = serializers.BooleanField()
+    email_verified = serializers.BooleanField(allow_null=True)
+
+
 # --- Response shapes (used for the OpenAPI schema) ---------------------------
 
 
 class SessionUserSerializer(serializers.Serializer):
     id = serializers.IntegerField()
     username = serializers.CharField()
-    email_verified = serializers.BooleanField()
+    email_verified = serializers.BooleanField(
+        allow_null=True, help_text="null when the account has no email address."
+    )
 
 
 class SessionResponseSerializer(serializers.Serializer):

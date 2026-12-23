@@ -283,6 +283,19 @@ export async function verifyEmail(token) {
   if (state.refresh) await refreshAccess()
 }
 
+/**
+ * Send the confirmation link again. Returns true if a mail went out; false if
+ * there was nothing to confirm (then the session's flag is brought up to date).
+ */
 export async function resendVerification() {
-  await api.post('/auth/verify-email/resend/', undefined, { tenant: false })
+  const { sent, email_verified: verified } = await api.post(
+    '/auth/verify-email/resend/',
+    undefined,
+    { tenant: false },
+  )
+  if (!sent && state.user) {
+    state.user = { ...state.user, email_verified: verified }
+    persist()
+  }
+  return sent
 }

@@ -8,7 +8,7 @@ const { default: VerifyEmailBanner } = await import('../src/components/VerifyEma
 
 describe('VerifyEmailBanner', () => {
   it('sends the link again and says so', async () => {
-    resendVerification.mockResolvedValueOnce(undefined)
+    resendVerification.mockResolvedValueOnce(true)
     const wrapper = mount(VerifyEmailBanner)
     await wrapper.find('button').trigger('click')
     await flushPromises()

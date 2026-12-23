@@ -287,3 +287,20 @@ describe('password reset and email verification', () => {
     expect(s.session.user.email_verified).toBe(true)
   })
 })
+
+describe('resendVerification', () => {
+  it('updates the flag when there was nothing to send', async () => {
+    const unverified = { ...SESSION, user: { id: 1, username: 'alice', email_verified: false } }
+    const s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, unverified),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/verify-email/resend/': jsonResponse(200, {
+        sent: false,
+        email_verified: true,
+      }),
+    })
+    await s.login('alice', 'pw')
+    expect(await s.resendVerification()).toBe(false)
+    expect(s.session.user.email_verified).toBe(true)
+  })
+})

@@ -27,13 +27,16 @@ def send_verification_email(user_id: int) -> bool:
 
 
 @shared_task
-def send_password_reset_email(user_id: int) -> bool:
+def send_password_reset_email(identifier: str) -> bool:
+    """Look the account up here, in the worker, so the request's timing reveals nothing."""
     from django.conf import settings
 
-    from .emails import password_reset_link, send_template_mail
+    from .emails import find_account, first_in_cooldown, password_reset_link, send_template_mail
 
-    user = _active_user(user_id)
-    if user is None or not user.email:
+    user = find_account(identifier)
+    if user is None or not user.email or not user.has_usable_password():
+        return False
+    if not first_in_cooldown("reset", user.pk):
         return False
     context = {
         "user": user,

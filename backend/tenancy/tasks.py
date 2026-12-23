@@ -34,7 +34,7 @@ def onboard_tenant(self, tenant_id: int) -> dict:
 def send_invitation_email(invitation_id: int) -> bool:
     """Tell the invited person, at their verified address. Runs with no tenant
     active: the invitation is read across tenants on purpose."""
-    from accounts.emails import app_link, is_verified, send_template_mail
+    from accounts.emails import app_link, first_in_cooldown, is_verified, send_template_mail
 
     from .models import Invitation
 
@@ -45,6 +45,9 @@ def send_invitation_email(invitation_id: int) -> bool:
     )
     invitee = invitation.invitee if invitation else None
     if invitee is None or not invitee.is_active or not is_verified(invitee):
+        return False
+    # One notice per person and tenant an hour, however often they are re-invited.
+    if not first_in_cooldown("invitation", f"{invitee.pk}_{invitation.tenant_id}", 3600):
         return False
     context = {
         "user": invitee,

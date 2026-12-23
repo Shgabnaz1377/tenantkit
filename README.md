@@ -368,9 +368,16 @@ later would need that account's address confirmed first, and is left as an exten
   (`PASSWORD_RESET_TIMEOUT`). Setting the new password signs the user out on every
   device, and also confirms the address, since the link was read there.
 - **Invitations** to an account with a confirmed address send it a short notice with a
-  link to the Tenants page.
-- Mail is sent by Celery tasks after the transaction commits, so a rolled-back change
-  sends nothing, and the time a request takes doesn't reveal whether an account exists.
+  link to the Tenants page. An invitation sent to an address before anyone confirmed it
+  is handed to the account that confirms it later. An invitation by email is only
+  offered while that address is confirmed on the account.
+- Mail is queued after the transaction commits, so a rolled-back change sends nothing,
+  and a failure to queue or send is logged instead of failing a change that was already
+  saved. A reset request always queues the same task and the account is looked up in
+  the worker, so the request's timing doesn't reveal whether an account exists.
+- Nobody can use these endpoints to flood an inbox: one reset or confirmation mail per
+  person a minute, and one invitation notice per person and tenant an hour (counted in
+  the shared cache).
   Texts are plain-text templates in `accounts/templates/accounts/email/`.
 - SMTP settings come from `EMAIL_HOST` and friends. With no `EMAIL_HOST`, mail is printed
   to the console.

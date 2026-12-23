@@ -1,5 +1,4 @@
 from django.conf import settings
-from django.core.cache import cache
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import status
 from rest_framework.exceptions import AuthenticationFailed, NotFound, Throttled
@@ -19,6 +18,7 @@ from .serializers import (
     MeSerializer,
     PasswordResetConfirmSerializer,
     PasswordResetRequestSerializer,
+    ResendVerificationResponseSerializer,
     SessionResponseSerializer,
     SignupSerializer,
     TenantRefreshSerializer,
@@ -26,8 +26,6 @@ from .serializers import (
 )
 from .throttles import AuthIPThrottle, AuthRefreshThrottle, FailedLoginLimit
 from .tokens import active_memberships
-
-RESEND_INTERVAL = 60  # seconds between verification mails
 
 
 class PublicAuthView(APIView):
@@ -187,18 +185,19 @@ class ResendVerificationView(APIView):
         tags=["auth"],
         request=None,
         responses={
-            202: None,
-            204: OpenApiResponse(description="Already verified, or no address on file."),
+            200: ResendVerificationResponseSerializer,
             429: OpenApiResponse(description="Sent less than a minute ago."),
         },
     )
     def post(self, request):
-        if not request.user.email or emails.is_verified(request.user):
-            return Response(status=status.HTTP_204_NO_CONTENT)
-        if not cache.add(f"verify_resend_{request.user.pk}", 1, RESEND_INTERVAL):
-            raise Throttled(wait=RESEND_INTERVAL)
-        emails.send_verification(request.user)
-        return Response(status=status.HTTP_202_ACCEPTED)
+        user = request.user
+        if not user.email or emails.is_verified(user):
+            return Response({"sent": False, "email_verified": emails.verification_status(user)})
+        try:
+            emails.send_verification(user)
+        except emails.Cooldown as exc:
+            raise Throttled(wait=emails.MAIL_COOLDOWN) from exc
+        return Response({"sent": True, "email_verified": False})
 
 
 class MeView(APIView):

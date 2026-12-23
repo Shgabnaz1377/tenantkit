@@ -12,19 +12,27 @@ Both send a link to the address on the account; the link goes to the SPA at
   ``PASSWORD_RESET_TIMEOUT``. A reset also signs the user out everywhere, and
   marks the address verified (the link was read there).
 
-Requests answer the same whether or not an account matches, and the mail is
-sent by a Celery task, so neither the response nor its timing says whether an
-account exists.
+Requests answer the same whether or not an account matches. A reset request
+always queues the same task, which looks the account up in the worker, so
+neither the response nor its timing says whether an account exists.
+
+Mail is queued after the transaction commits, and a failure to queue (broker
+down) or to send is logged, never turned into an error for a change that has
+already been saved. Each recipient gets at most one mail of a kind per
+cooldown, so nobody can use these endpoints to flood someone's inbox (the
+cooldown lives in the cache, which production shares via ``CACHE_URL``).
 """
 
 from __future__ import annotations
 
+import logging
 from urllib.parse import urlencode
 
 from django.conf import settings
 from django.contrib.auth import get_user_model, password_validation
 from django.contrib.auth.tokens import default_token_generator
 from django.core import signing
+from django.core.cache import cache
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.mail import send_mail
 from django.db import transaction
@@ -36,8 +44,33 @@ from rest_framework.exceptions import ValidationError
 from .models import VerifiedEmail
 from .sessions import end_all_sessions
 
+logger = logging.getLogger(__name__)
+
 VERIFY_SALT = "tenantkit.accounts.verify-email"
 BAD_LINK = "This link is invalid or has expired. Ask for a new one."
+# Seconds before the same person can be sent the same kind of mail again.
+MAIL_COOLDOWN = 60
+
+
+def queue(task, *args) -> None:
+    """Run ``task.delay(*args)`` once the current transaction commits.
+
+    The change is already saved by then: if queueing (or, in eager mode,
+    sending) fails, log it rather than answer 500 for a change that happened.
+    """
+
+    def send():
+        try:
+            task.delay(*args)
+        except Exception:
+            logger.exception("Could not queue %s%r", task.name, args)
+
+    transaction.on_commit(send)
+
+
+def first_in_cooldown(kind: str, key, seconds: int = MAIL_COOLDOWN) -> bool:
+    """True the first time in ``seconds`` for this kind of mail and recipient."""
+    return cache.add(f"mail_cooldown_{kind}_{key}", 1, seconds)
 
 
 def app_link(path: str, **params) -> str:
@@ -64,18 +97,37 @@ def verification_token(user) -> str:
     return signing.dumps({"u": user.pk, "e": user.email.lower()}, salt=VERIFY_SALT)
 
 
+def verification_status(user) -> bool | None:
+    """True or False, or None for an account with no address (nothing to verify)."""
+    return is_verified(user) if user.email else None
+
+
+class Cooldown(Exception):
+    """The same mail went to the same person less than ``MAIL_COOLDOWN`` ago."""
+
+
 def send_verification(user) -> bool:
-    """Queue a verification mail after the current transaction commits."""
+    """Queue a verification mail after the current transaction commits.
+
+    False if there is nothing to verify; raises ``Cooldown`` if one was sent
+    to this user less than a minute ago.
+    """
     if not user.email or is_verified(user):
         return False
+    if not first_in_cooldown("verify", user.pk):
+        raise Cooldown
     from .tasks import send_verification_email
 
-    transaction.on_commit(lambda: send_verification_email.delay(user.pk))
+    queue(send_verification_email, user.pk)
     return True
 
 
 def mark_verified(user) -> None:
+    """Record ``user.email`` as confirmed, and hand them invitations waiting for it."""
+    from tenancy.members import claim_invitations
+
     VerifiedEmail.objects.update_or_create(user=user, defaults={"email": user.email.lower()})
+    claim_invitations(user)
 
 
 def verify(token: str):
@@ -109,12 +161,10 @@ def find_account(identifier: str):
 
 
 def request_password_reset(identifier: str) -> None:
-    user = find_account(identifier)
-    if user is None or not user.email or not user.has_usable_password():
-        return
+    """Queue the lookup and the mail; the request itself does the same work either way."""
     from .tasks import send_password_reset_email
 
-    transaction.on_commit(lambda: send_password_reset_email.delay(user.pk))
+    queue(send_password_reset_email, identifier.strip()[:254])
 
 
 def password_reset_link(user) -> str:

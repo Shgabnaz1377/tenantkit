@@ -150,7 +150,19 @@ class TestAccepting:
         (offer,) = daves.get(MINE).json()
         assert daves.post(f"{MINE}{offer['id']}/decline/").status_code == 204
         assert not Membership.objects.filter(user=dave, tenant=acme).exists()
-        assert Invitation.all_tenants.count() == 0
+        assert daves.get(MINE).json() == []
+        assert daves.post(f"{MINE}{offer['id']}/accept/").status_code == 404
+
+    def test_decline_is_invisible_to_the_inviters(self, alice, dave, client_for):
+        # If a decline removed the invitation, admins could tell "dave" is a real
+        # account. It stays listed, exactly like one for an unknown identifier.
+        client = client_for("alice", "acme")
+        invite(client, "dave")
+        invite(client, "ghost")
+        daves = client_for("dave", "globex")
+        (offer,) = daves.get(MINE).json()
+        daves.post(f"{MINE}{offer['id']}/decline/")
+        assert {i["identifier"] for i in client.get(URL).json()} == {"dave", "ghost"}
 
     def test_cannot_accept_someone_elses_invitation(self, alice, bob, dave, acme, client_for):
         invite(client_for("alice", "acme"), "dave")

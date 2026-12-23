@@ -182,6 +182,10 @@ class Invitation(TenantScopedModel):
     )
     created_at = models.DateTimeField(auto_now_add=True)
     expires_at = models.DateTimeField(default=_default_invitation_expiry)
+    # Set when the invitee says no. The invitation then disappears for them but
+    # stays "pending" for the tenant until it expires: removing it would tell the
+    # inviters that the identifier belongs to a real account.
+    declined_at = models.DateTimeField(null=True, blank=True)
 
     class Meta(TenantScopedModel.Meta):
         ordering = ["-created_at", "-id"]

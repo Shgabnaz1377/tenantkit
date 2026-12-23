@@ -1,0 +1,68 @@
+import { expect, test } from '@playwright/test'
+import { cssVar, expectProjects, signIn, switchTenant } from './helpers.js'
+
+test.describe('one sign-in, many tenants', () => {
+  test('signs in, sees only its tenant, and re-themes on switch', async ({ page }) => {
+    await signIn(page, 'alice')
+    await expect(page).toHaveURL(/\/projects$/)
+    await expect(page.locator('.brand__name')).toHaveText('Acme Robotics')
+    await expectProjects(page, ['Giant magnet'])
+    await expect(page.getByText('Route planner')).toHaveCount(0) // a Globex project
+    const acmePrimary = await cssVar(page, '--tk-color-primary')
+
+    await switchTenant(page, 'globex', 'Globex Logistics')
+    await page.goto('/projects')
+    await expectProjects(page, ['Route planner'])
+    await expect(page.getByText('Giant magnet')).toHaveCount(0)
+    expect(await cssVar(page, '--tk-color-primary')).not.toBe(acmePrimary)
+  })
+
+  test('a project created in one tenant never shows in another', async ({ page }) => {
+    await signIn(page, 'alice')
+    const name = `E2E secret ${Date.now()}`
+    await page.fill('input[name=name]', name)
+    await page.getByRole('button', { name: 'Add' }).click()
+    await expect(page.getByText(name)).toBeVisible()
+
+    await switchTenant(page, 'globex', 'Globex Logistics')
+    await page.goto('/projects')
+    await expectProjects(page, ['Route planner'])
+    await expect(page.getByText(name)).toHaveCount(0)
+  })
+
+  test('the API refuses a token for one tenant used against another', async ({ page }) => {
+    await signIn(page, 'bob') // globex only
+    await expect(page).toHaveURL(/\/projects$/)
+    const status = await page.evaluate(async () => {
+      const { access } = JSON.parse(localStorage.getItem('tenantkit.session'))
+      const response = await fetch('/api/projects/', {
+        headers: { Authorization: `Bearer ${access}`, 'X-Tenant': 'acme' },
+      })
+      return response.status
+    })
+    expect(status).toBe(401)
+  })
+})
+
+test.describe('invitations', () => {
+  test('an invited person accepts and lands in the tenant', async ({ page }) => {
+    // carol owns initech and has a pending admin invitation to acme from alice.
+    await signIn(page, 'carol')
+    await page.goto('/tenants')
+    const offer = page.locator('.list__item', { hasText: 'Acme Robotics' }).filter({
+      has: page.getByRole('button', { name: 'Accept' }),
+    })
+    await offer.getByRole('button', { name: 'Accept' }).click()
+    await expect(page.getByText('You joined Acme Robotics.')).toBeVisible()
+
+    await switchTenant(page, 'acme', 'Acme Robotics')
+    await page.goto('/members')
+    await expect(page.locator('[data-testid=members]')).toContainText('carol')
+  })
+
+  test('the inviting tenant sees who joined in its activity log', async ({ page }) => {
+    await signIn(page, 'alice')
+    await page.goto('/activity')
+    await expect(page.getByText('carol joined as admin')).toBeVisible()
+  })
+})

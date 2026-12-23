@@ -178,6 +178,16 @@ class TestMembersWithoutIt:
         assert body["tenant"] == "acme"
         assert "Acme asks every member" in body["detail"]
 
+    def test_a_refresh_naming_no_tenant_on_its_address_goes_tenantless(
+        self, required, dave, login, api
+    ):
+        # On acme's own subdomain (or with X-Tenant) the request resolves to acme;
+        # the Account page must keep working there, so the refresh carries on without it.
+        refresh = login("dave")["refresh"]
+        response = api.post(REFRESH, {"refresh": refresh}, format="json", HTTP_X_TENANT="acme")
+        assert response.status_code == 200, response.content
+        assert response.json()["tenant"] is None
+
     def test_a_token_from_before_stops_working_in_the_tenant(self, owner, secret, dave, login):
         tokens = login("dave", "acme")
         session = bearer(tokens["access"], "acme")

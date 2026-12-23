@@ -110,7 +110,10 @@ export const api = createApiClient({
   getAccessToken: () => state.access,
   getTenant: () => state.tenant,
   onUnauthorized: () => refreshAccess(),
-  onError: (error) => (isTwoFactorRefusal(error) ? leaveBlockedTenant() : undefined),
+  onError: (error) =>
+    isTwoFactorRefusal(error) && error.data.tenant === state.tenant
+      ? leaveBlockedTenant()
+      : undefined,
 })
 
 /** The tenant asks every member for two-factor sign-in, and this user hasn't turned it on. */
@@ -122,9 +125,14 @@ function isTwoFactorRefusal(error) {
  * The current tenant started asking for two-factor sign-in: carry on without a
  * tenant (or in another one that doesn't ask) so the Account page still works.
  */
+let leaving = null
 async function leaveBlockedTenant() {
-  if (!state.tenant) return false
-  return refreshWithoutTenant()
+  // Several requests can be refused at once: leave once (and never wait on ourselves).
+  if (!state.tenant || leaving) return false
+  leaving = refreshWithoutTenant().finally(() => {
+    leaving = null
+  })
+  return leaving
 }
 
 /** New access token for whichever tenant the server picks (the first one open), or none. */
@@ -291,7 +299,9 @@ export async function refreshAccess(tenant = state.tenant) {
   } catch (error) {
     // The refresh token itself is dead (expired or revoked): nothing to revoke.
     if (error.status === 401) clearSession()
-    // A tenant that now asks for two-factor: leaveBlockedTenant already ran (onError).
+    // The tenant now asks for two-factor: onError already moved the session out of
+    // it, so the request can be retried with the new token.
+    if (isTwoFactorRefusal(error)) return state.tenant !== tenant && Boolean(state.access)
     return false
   }
 }

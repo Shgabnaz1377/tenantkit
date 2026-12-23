@@ -207,7 +207,14 @@ class TenantRefreshSerializer(serializers.Serializer):
                 "This session was signed out. Sign in again.", code="token_not_valid"
             )
 
-        membership = _membership_or_403(user, _requested_slug(attrs, request))
+        slug = _requested_slug(attrs, request)
+        # Naming a tenant that asks for two-factor is refused (switching in); a refresh
+        # that names none, on that tenant's subdomain say, carries on without a tenant,
+        # so the Account page keeps working.
+        if attrs.get("tenant"):
+            membership = _membership_or_403(user, slug)
+        else:
+            membership = _sign_in_membership(user, slug)
         touch_session(refresh[api_settings.JTI_CLAIM])
         return {
             "access": str(access_token_for(refresh, membership)),

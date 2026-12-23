@@ -13,6 +13,7 @@ vi.mock('../src/auth/session.js', () => ({
   deleteAccount,
   exportAccount,
   twoFactorStatus: async () => ({ enabled: false, recovery_codes_left: 0 }),
+  listSessions: async () => [],
   requestEmailChange,
   session: { user: { username: 'alice', email: 'alice@example.com', email_verified: true } },
 }))

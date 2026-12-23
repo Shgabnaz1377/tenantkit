@@ -15,13 +15,14 @@ from tenancy.lifecycle import delete_account
 from tenancy.permissions import IsTenantMember
 from tenancy.serializers import MembershipTenantSerializer
 
-from . import emails, two_factor
+from . import emails, sessions, two_factor
 from .serializers import (
     ChangeEmailSerializer,
     ChangePasswordSerializer,
     ConfirmEmailChangeSerializer,
     DeleteAccountResponseSerializer,
     DeleteAccountSerializer,
+    EndSessionsResponseSerializer,
     LoginResponseSerializer,
     LoginSerializer,
     LogoutSerializer,
@@ -32,6 +33,7 @@ from .serializers import (
     RecoveryCodesResponseSerializer,
     ResendVerificationResponseSerializer,
     SessionResponseSerializer,
+    SessionSerializer,
     SignupSerializer,
     TenantRefreshSerializer,
     TwoFactorChallengeSerializer,
@@ -47,7 +49,7 @@ from .serializers import (
 )
 from .sessions import end_all_sessions
 from .throttles import AuthIPThrottle, AuthRefreshThrottle, FailedLoginLimit, confirm_password
-from .tokens import active_memberships
+from .tokens import SESSION_CLAIM, active_memberships
 
 
 class PublicAuthView(APIView):
@@ -470,6 +472,40 @@ class RecoveryCodesView(AccountView):
             raise ValidationError({"detail": "Two-factor sign-in is off."})
         two_factor.check_code(user, serializer.validated_data["code"])
         return Response({"recovery_codes": two_factor.new_recovery_codes(user)})
+
+
+def _current_jti(request):
+    token = getattr(request, "auth", None)
+    return token.get(SESSION_CLAIM) if token is not None else None
+
+
+class SessionListView(AccountView):
+    """Where you are signed in: one row per session (refresh token)."""
+
+    @extend_schema(tags=["account"], responses={200: SessionSerializer(many=True)})
+    def get(self, request):
+        current = _current_jti(request)
+        rows = [SessionSerializer.row(t, current) for t in sessions.live_sessions(request.user)]
+        return Response(SessionSerializer(rows, many=True).data)
+
+
+class SessionDetailView(AccountView):
+    @extend_schema(
+        tags=["account"],
+        responses={204: None, 404: OpenApiResponse(description="No such session of yours.")},
+    )
+    def delete(self, request, session_id: int):
+        """Sign that session out. Its access tokens expire within minutes."""
+        if not sessions.end_session(request.user, session_id):
+            raise NotFound("No such session.")
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class EndOtherSessionsView(AccountView):
+    @extend_schema(tags=["account"], request=None, responses={200: EndSessionsResponseSerializer})
+    def post(self, request):
+        """Sign out every session except this one."""
+        return Response({"ended": sessions.end_other_sessions(request.user, _current_jti(request))})
 
 
 class MeView(APIView):

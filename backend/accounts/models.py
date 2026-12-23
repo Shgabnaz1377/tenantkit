@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.db import models
+from rest_framework_simplejwt.token_blacklist.models import OutstandingToken
 
 
 class SessionCutoff(models.Model):
@@ -90,3 +91,21 @@ class RecoveryCode(models.Model):
 
     def __str__(self) -> str:
         return f"Recovery code for {self.user}{' (used)' if self.used_at else ''}"
+
+
+class SessionDetail(models.Model):
+    """Where a sign-in came from, so the user can tell their sessions apart.
+
+    One per refresh token (refresh tokens don't rotate, so a token is a
+    session). Deleted with the token when ``flushexpiredtokens`` clears it.
+    """
+
+    token = models.OneToOneField(
+        OutstandingToken, on_delete=models.CASCADE, primary_key=True, related_name="detail"
+    )
+    user_agent = models.CharField(max_length=300, blank=True)
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    last_used_at = models.DateTimeField()
+
+    def __str__(self) -> str:
+        return f"Session {self.token_id} from {self.ip_address or 'unknown address'}"

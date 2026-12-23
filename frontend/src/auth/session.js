@@ -397,3 +397,18 @@ export async function disableTwoFactor(password, code) {
 export async function newRecoveryCodes(password, code) {
   return (await api.post('/auth/2fa/recovery-codes/', { password, code })).recovery_codes
 }
+
+// --- Sessions (devices) -------------------------------------------------------------
+
+export function listSessions() {
+  return api.get('/auth/sessions/')
+}
+
+export function endSession(id) {
+  return api.delete(`/auth/sessions/${id}/`)
+}
+
+/** Signs out every other device; returns how many were ended. */
+export async function endOtherSessions() {
+  return (await api.post('/auth/sessions/end-others/')).ended
+}

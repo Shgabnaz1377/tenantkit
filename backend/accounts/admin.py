@@ -29,7 +29,9 @@ class TwoFactorAdmin(admin.ModelAdmin):
     @staticmethod
     def _reset(user):
         from .notices import notify
-        from .two_factor import disable
+        from .two_factor import disable, is_enabled
 
+        was_on = is_enabled(user)  # Not for a setup that was never confirmed.
         disable(user)
-        notify(user, "two_factor_disabled")
+        if was_on:
+            notify(user, "two_factor_disabled")

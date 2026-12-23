@@ -51,6 +51,37 @@ class TestNewSignIn:
         assert "Address: 127.0.0.1" in body
         assert mail.outbox[0].to == [alice.email]
 
+    def test_a_browser_update_is_not_a_new_device(self, alice, sent):
+        mark_verified(alice)
+        sign_in(FIREFOX)
+        assert sent(lambda: sign_in(FIREFOX.replace("140.0", "141.0"))) == []
+
+    def test_still_noticed_after_old_sessions_were_flushed(self, alice, sent):
+        from rest_framework_simplejwt.token_blacklist.models import OutstandingToken
+
+        mark_verified(alice)
+        sign_in(FIREFOX)
+        OutstandingToken.objects.all().delete()  # What flushexpiredtokens does, a week on.
+        assert sent(lambda: sign_in(IPHONE)) == ["New sign-in to your tenantkit account"]
+
+    def test_never_echoes_an_unknown_user_agent(self, alice, sent):
+        mark_verified(alice)
+        sign_in(FIREFOX)
+        sent(lambda: sign_in("Support: call +1-555-0100 now"))
+        assert "Device: an unknown device" in mail.outbox[0].body
+        assert "555" not in mail.outbox[0].body
+
+    def test_password_on_a_new_device_with_two_factor_on(self, alice, sent):
+        mark_verified(alice)
+        sign_in(FIREFOX)
+        two_factor.begin_setup(alice)
+        secret = TwoFactor.objects.get(user=alice).secret
+        two_factor.confirm_setup(alice, two_factor.code_at(secret, two_factor.current_step()))
+        subjects = sent(lambda: sign_in(IPHONE))
+        assert subjects == ["Your tenantkit password was used on a new device"]
+        assert sent(lambda: sign_in(IPHONE)) == []  # Once an hour at most.
+        assert sent(lambda: sign_in(FIREFOX)) == []  # A known device.
+
     def test_not_to_an_unconfirmed_address(self, alice, sent):
         sign_in(FIREFOX)
         assert sent(lambda: sign_in(IPHONE)) == []
@@ -127,6 +158,21 @@ class TestAccountChanges:
             lambda: APIClient().post("/api/auth/password-reset/confirm/", body, format="json")
         )
         assert subjects == ["Your tenantkit password was reset"]
+
+    def test_admin_reset_of_an_unconfirmed_setup_sends_nothing(self, alice, admin_client, sent):
+        mark_verified(alice)
+        two_factor.begin_setup(alice)
+        url = f"/admin/accounts/twofactor/{alice.pk}/delete/"
+        assert sent(lambda: admin_client.post(url, {"post": "yes"})) == []
+
+    def test_admin_reset_of_a_real_one_is_told(self, alice, admin_client, sent):
+        mark_verified(alice)
+        two_factor.begin_setup(alice)
+        secret = TwoFactor.objects.get(user=alice).secret
+        two_factor.confirm_setup(alice, two_factor.code_at(secret, two_factor.current_step()))
+        url = f"/admin/accounts/twofactor/{alice.pk}/delete/"
+        subjects = sent(lambda: admin_client.post(url, {"post": "yes"}))
+        assert subjects == ["Two-factor sign-in was turned off for your tenantkit account"]
 
     def test_unknown_kind_is_a_bug(self, alice):
         with pytest.raises(ValueError):

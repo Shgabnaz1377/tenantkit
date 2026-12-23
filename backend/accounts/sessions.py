@@ -19,7 +19,7 @@ from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, Ou
 
 from config.observability import get_current_request
 
-from .models import SessionCutoff, SessionDetail
+from .models import KnownDevice, SessionCutoff, SessionDetail
 
 TOUCH_EVERY = timedelta(minutes=5)
 
@@ -43,19 +43,44 @@ def describe_session(refresh) -> None:
     if token is None:
         return
     agent, address = _client(get_current_request())
-    # A device is "new" if no earlier session of this user (still on record:
-    # expired tokens are flushed) came from the same browser. The very first
-    # session (sign-up) has nothing to compare with, so it is never "new".
-    earlier = SessionDetail.objects.filter(token__user_id=token.user_id)
-    is_new = earlier.exists() and not earlier.filter(user_agent=agent).exists()
     SessionDetail.objects.update_or_create(
         token=token,
         defaults={"user_agent": agent, "ip_address": address, "last_used_at": timezone.now()},
     )
-    if is_new and token.user is not None:
+    if token.user is not None and note_device(token.user, agent):
         from .notices import notify
 
         notify(token.user, "new_sign_in", user_agent=agent, ip_address=address)
+
+
+def device_key(agent: str) -> str:
+    from .notices import describe_agent
+
+    return describe_agent(agent)
+
+
+def is_new_device(user, agent: str) -> bool:
+    """True if the user has signed in before, but never from this browser family.
+
+    Best effort: the User-Agent is whatever the client sends, so someone who
+    copies the owner's browser family isn't caught.
+    """
+    devices = KnownDevice.objects.filter(user=user)
+    return devices.exists() and not devices.filter(key=device_key(agent)).exists()
+
+
+def note_device(user, agent: str) -> bool:
+    """Record a sign-in from ``agent``; True if it is a new device (see above).
+    The first device ever (sign-up) is never "new": there is nothing to compare."""
+    is_new = is_new_device(user, agent)
+    device, created = KnownDevice.objects.get_or_create(user=user, key=device_key(agent))
+    if not created:
+        device.save(update_fields=["last_seen"])
+    return is_new
+
+
+def current_agent() -> str:
+    return _client(get_current_request())[0]
 
 
 def touch_session(jti: str) -> None:
@@ -109,3 +134,16 @@ def end_all_sessions(user_id) -> int:
         revoked = [BlacklistedToken(token=token) for token in outstanding]
         BlacklistedToken.objects.bulk_create(revoked, ignore_conflicts=True)
     return len(revoked)
+
+
+def export_section(sender, user, **kwargs):
+    """``account_export`` receiver: the browser families the user signed in from."""
+    devices = KnownDevice.objects.filter(user=user).order_by("first_seen")
+    return "known_devices", [
+        {
+            "device": d.key,
+            "first_seen": d.first_seen.isoformat(),
+            "last_seen": d.last_seen.isoformat(),
+        }
+        for d in devices
+    ]

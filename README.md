@@ -361,13 +361,17 @@ later would need that account's address confirmed first, and is left as an exten
 
 The account owner gets a short email (`accounts/notices.py`) when:
 
-- the account is signed in to from a browser none of its recorded sessions used,
+- the account is signed in to from a browser family (say "Firefox on macOS") it never
+  used before, kept in `KnownDevice` so a sign-in after a long break still counts,
+- with two-factor on, the password is entered correctly on such a new device (at most
+  once an hour), because then someone knows it even though they can't get in,
 - the password is changed or reset,
 - two-factor sign-in is turned on or off (by them or by an operator), or
 - new recovery codes are made.
 
 Each one says when, and for sign-ins which device and address, then how to react if it
-wasn't them. Notices go only to a confirmed address, since an unconfirmed one may belong
+wasn't them. The device check is best effort: it goes by the User-Agent header, which a
+careful attacker can copy, and browser updates don't count as new devices. Notices go only to a confirmed address, since an unconfirmed one may belong
 to someone else, and are queued after the change commits. `SECURITY_NOTICES=0` turns
 them off.
 

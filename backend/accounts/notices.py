@@ -17,6 +17,12 @@ KINDS = {
         "New sign-in to your tenantkit account",
         "Your account was just signed in to from a device it hasn't used recently.",
     ),
+    "password_on_new_device": (
+        "Your tenantkit password was used on a new device",
+        "Your password was just entered correctly on a device your account hasn't used. "
+        "Signing in there still needs your two-factor code, so nobody is in, but whoever "
+        "it was knows your password.",
+    ),
     "password_changed": (
         "Your tenantkit password was changed",
         "Your password was changed, and every other device was signed out.",
@@ -66,7 +72,9 @@ def describe_agent(agent: str) -> str:
     system = next((name for name, p in _SYSTEMS if re.search(p, agent)), None)
     if browser and system:
         return f"{browser} on {system}"
-    return browser or system or agent[:60]
+    # Never echo the raw header: it is whatever the client sent, and this text
+    # goes into an email from us.
+    return browser or system or "an unknown device"
 
 
 def notify(user, kind: str, *, user_agent: str = "", ip_address: str | None = None) -> None:
@@ -80,7 +88,9 @@ def notify(user, kind: str, *, user_agent: str = "", ip_address: str | None = No
         return
     details = {
         "when": timezone.now().strftime("%Y-%m-%d %H:%M UTC"),
-        "device": describe_agent(user_agent) if user_agent or kind == "new_sign_in" else "",
+        "device": describe_agent(user_agent)
+        if user_agent or kind in ("new_sign_in", "password_on_new_device")
+        else "",
         "ip_address": ip_address or "",
     }
     queue(send_security_notice, user.pk, kind, details)

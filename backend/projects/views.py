@@ -41,6 +41,7 @@ class ProjectViewSet(TenantScopedViewMixin, viewsets.ModelViewSet):
     search_fields = ["name", "description"]
     ordering_fields = ["name", "created_at", "updated_at", "status"]
     permission_classes = [*TenantScopedViewMixin.permission_classes, CanDeleteProject]
+    allow_api_keys = True
 
     def get_queryset(self):
         queryset = Project.objects.select_related("owner")

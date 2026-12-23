@@ -22,6 +22,7 @@ class AuditEventViewSet(TenantScopedViewMixin, mixins.ListModelMixin, viewsets.G
 
     serializer_class = AuditEventSerializer
     permission_classes = [*TenantScopedViewMixin.permission_classes, IsTenantAdmin]
+    allow_api_keys = True  # For shipping the log to a SIEM; still owners and admins only.
 
     def get_queryset(self):
         queryset = AuditEvent.objects.all()

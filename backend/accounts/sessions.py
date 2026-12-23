@@ -20,6 +20,7 @@ from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, Ou
 from config.observability import get_current_request
 
 from .models import KnownDevice, SessionCutoff, SessionDetail
+from .signals import all_sessions_ended
 
 TOUCH_EVERY = timedelta(minutes=5)
 
@@ -133,6 +134,9 @@ def end_all_sessions(user_id) -> int:
         )
         revoked = [BlacklistedToken(token=token) for token in outstanding]
         BlacklistedToken.objects.bulk_create(revoked, ignore_conflicts=True)
+        # Recovering an account (new password, sign out everywhere) must also
+        # cut off anything that works without signing in, such as API keys.
+        all_sessions_ended.send(sender=None, user_id=user_id)
     return len(revoked)
 
 

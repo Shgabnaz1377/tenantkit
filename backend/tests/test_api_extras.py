@@ -65,7 +65,11 @@ class TestSchemaAndHealth:
         assert response.status_code == 200
         schema = response.json()
         assert "/api/members/{id}/" in schema["paths"]
-        assert set(schema["components"]["securitySchemes"]) == {"jwtAuth", "tenantHeader"}
+        assert set(schema["components"]["securitySchemes"]) == {
+            "jwtAuth",
+            "tenantHeader",
+            "apiKeyAuth",
+        }
 
     def test_docs_page_is_served(self, api):
         response = api.get("/api/docs/")

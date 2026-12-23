@@ -357,6 +357,33 @@ Invited people with a confirmed address also get an email (see Email below). An
 address with no account yet gets nothing: binding an invitation to an account created
 later would need that account's address confirmed first, and is left as an extension.
 
+### API keys
+
+For scripts and integrations (`apikeys` app). Any member makes keys on the **API keys**
+page; a key is sent as `Authorization: Api-Key tk_<prefix>_<secret>`.
+
+- A key acts as the user who made it, in the tenant it was made in, and can do no
+  more than that user can there right now. Read-only keys (the default) can only make
+  GET, HEAD and OPTIONS requests.
+- Keys are opt-in per view: only views with `allow_api_keys = True` accept them. Out of
+  the box that is projects and (for owners and admins) the audit log. Account
+  endpoints, members, invitations, theme, export, closing the tenant and the keys
+  themselves all refuse them, so a leaked key can reach data but never take over the
+  account or the tenant, or guess the password. Add the flag to your own data views.
+- A key belongs to its membership: leaving or being removed deletes it, and rejoining
+  doesn't bring it back. Changing or resetting the password, "sign out everywhere" and
+  turning on two-factor revoke all of the user's keys (the `all_sessions_ended`
+  signal), so recovering an account cuts off keys an intruder made.
+- Only a SHA-256 of the key and its prefix are stored; the key is shown once. A plain
+  hash is enough because the secret is 256 random bits, unlike a password.
+- Keys can expire (1 to 365 days). "Last used" is updated at most every five minutes.
+  Making or revoking one is in the audit log, and making one emails a security notice.
+  Owners and admins see every key in the tenant and can revoke any of them, so a
+  departing member's keys are easy to clean up. `API_KEYS_PER_USER` (default 10) caps
+  keys per user and tenant.
+- The `ApiKey` table is tenant-scoped, under the same row-level security as the rest.
+  Keys are listed (without the hash) in both data exports.
+
 ### Security notices
 
 The account owner gets a short email (`accounts/notices.py`) when:
@@ -608,6 +635,9 @@ All endpoints are under `/api/`. "Tenant" means the one resolved from the subdom
 | `PATCH` | `/members/{id}/` | owner/admin | `{role}` changes a role |
 | `DELETE` | `/members/{id}/` | owner/admin, or self | Removes a member, or leaves the tenant |
 | `GET` | `/audit/?action=&page=` | owner/admin | The tenant's audit log, newest first |
+| `GET` | `/api-keys/` | member | Your keys here (owners and admins: everyone's) |
+| `POST` | `/api-keys/` | member | `{name, read_only?, expires_in_days?}` → the key, shown once |
+| `DELETE` | `/api-keys/{id}/` | member | Revoke your key (owners and admins: any key) |
 | `GET` | `/projects/?status=&search=&ordering=&page=` | member | Paginated list of the tenant's projects |
 | `POST` | `/projects/` | member | Create (`name` is unique per tenant, case-insensitive) |
 | `GET`/`PATCH`/`PUT` | `/projects/{id}/` | member | Read or update; another tenant's id returns 404 |

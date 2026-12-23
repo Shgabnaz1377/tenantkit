@@ -54,6 +54,7 @@ INSTALLED_APPS = [
     "accounts",
     "projects",
     "audit",
+    "apikeys",
 ]
 
 MIDDLEWARE = [
@@ -157,7 +158,10 @@ if not DEBUG:
 # --- Django REST Framework -------------------------------------------------
 
 REST_FRAMEWORK = {
-    "DEFAULT_AUTHENTICATION_CLASSES": ["accounts.authentication.TenantJWTAuthentication"],
+    "DEFAULT_AUTHENTICATION_CLASSES": [
+        "accounts.authentication.TenantJWTAuthentication",
+        "apikeys.authentication.ApiKeyAuthentication",
+    ],
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
     "PAGE_SIZE": 50,
@@ -220,6 +224,9 @@ INVITATION_EXPIRY_DAYS = env_int("INVITATION_EXPIRY_DAYS", 14)
 SIGNUP_ENABLED = env_bool("SIGNUP_ENABLED", default=True)
 
 AUDIT_RETENTION_DAYS = env_int("AUDIT_RETENTION_DAYS", 365)
+
+# API keys a user may hold in one tenant.
+API_KEYS_PER_USER = env_int("API_KEYS_PER_USER", 10)
 
 # Email the account owner (at a confirmed address) when its security changes:
 # a sign-in from a new device, password, two-factor, recovery codes.

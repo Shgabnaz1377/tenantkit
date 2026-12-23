@@ -25,6 +25,10 @@ export function describeEvent(event) {
       return `${who} created project “${what}”`
     case 'project.deleted':
       return `${who} deleted project “${event.data.name ?? what}”`
+    case 'api_key.created':
+      return `${who} created API key “${event.data.name}”${event.data.read_only ? ' (read only)' : ''}`
+    case 'api_key.revoked':
+      return `${who} revoked ${event.data.owner}'s API key “${event.data.name}”`
     case 'tenant.exported':
       return `${who} downloaded the tenant's data`
     case 'tenant.closed':

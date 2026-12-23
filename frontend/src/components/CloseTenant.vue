@@ -1,7 +1,7 @@
 <script setup>
 import { reactive } from 'vue'
 import { useRouter } from 'vue-router'
-import { closeTenant } from '../auth/session.js'
+import { closeTenant, session } from '../auth/session.js'
 import { fieldErrors } from '../api/client.js'
 
 const props = defineProps({
@@ -16,8 +16,13 @@ async function submit() {
   Object.assign(state, { busy: true, errors: {}, error: '' })
   try {
     await closeTenant(form.slug.trim(), form.password)
-    // The router sends a session with no tenant left to the Tenants page.
-    router.push({ name: 'projects' })
+    if (session.access) {
+      // The router sends a session with no tenant left to the Tenants page.
+      router.push({ name: 'projects' })
+    } else {
+      // Closed from the tenant's own subdomain: that address is gone.
+      router.push({ name: 'login', query: { closed: props.tenant.slug } })
+    }
   } catch (e) {
     state.errors = fieldErrors(e)
     state.error = Object.keys(state.errors).length ? '' : e.message

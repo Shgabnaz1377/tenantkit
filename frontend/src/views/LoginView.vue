@@ -33,6 +33,10 @@ async function submit() {
     <p v-if="route.query.deleted" class="notice" role="status" data-testid="account-deleted">
       Your account is deleted.
     </p>
+    <p v-else-if="route.query.closed" class="notice" role="status" data-testid="tenant-closed">
+      {{ route.query.closed }} is closed, and this address no longer works. Your other tenants are
+      on the main site.
+    </p>
     <p class="muted">One sign-in covers every tenant you belong to.</p>
     <form class="form" @submit.prevent="submit">
       <label>

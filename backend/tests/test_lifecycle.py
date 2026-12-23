@@ -144,11 +144,46 @@ class TestDeletingAnAccount:
         # Runs from an acme-scoped request, yet must update rows in globex too.
         with tenant_context(globex):
             project = Project.objects.create(name="Shared", owner=alice)
-            Invitation.objects.create(identifier="someone", invited_by=alice)
         assert self.delete(client_for("alice", "acme")).status_code == 200
         project = Project.all_tenants.get(pk=project.pk)
         assert project.owner is None
-        assert Invitation.all_tenants.get(identifier="someone").invited_by is None
+
+    def test_withdraws_the_invitations_they_sent(self, alice, bob, globex, client_for):
+        with tenant_context(globex):
+            Invitation.objects.create(identifier="dave@example.com", invited_by=alice)
+            Invitation.objects.create(identifier="erin", invited_by=bob)
+        assert self.delete(client_for("alice", "acme")).status_code == 200
+        assert list(Invitation.all_tenants.values_list("identifier", flat=True)) == ["erin"]
+        event = AuditEvent.all_tenants.get(tenant=globex, action="invitation.revoked")
+        assert event.data["identifier"] == "dave@example.com"
+        assert event.data["account_deleted"] is True
+
+    def test_closes_a_suspended_tenant_they_were_alone_in(self, alice, acme):
+        from tenancy.lifecycle import delete_account
+
+        Tenant.objects.filter(pk=acme.pk).update(is_active=False)  # Suspended by an operator.
+        assert "acme" in delete_account(alice)
+        acme.refresh_from_db()
+        assert acme.closed_at is not None
+
+    def test_sole_owner_of_a_suspended_tenant_with_others_is_blocked(self, alice, bob, acme):
+        from rest_framework.exceptions import ValidationError
+
+        from tenancy.lifecycle import delete_account
+
+        Membership.objects.create(user=bob, tenant=acme, role="member")
+        Tenant.objects.filter(pk=acme.pk).update(is_active=False)
+        with pytest.raises(ValidationError):
+            delete_account(alice)
+
+    def test_does_not_restart_the_grace_period_of_a_closed_tenant(self, alice, acme):
+        from tenancy.lifecycle import delete_account
+
+        closed_at = timezone.now() - timedelta(days=20)
+        Tenant.objects.filter(pk=acme.pk).update(is_active=False, closed_at=closed_at)
+        assert "acme" not in delete_account(alice)
+        acme.refresh_from_db()
+        assert acme.closed_at == closed_at
 
     def test_works_without_a_tenant(self, db, api, login):
         get_user_model().objects.create_user("nina", "nina@example.com", PASSWORD)

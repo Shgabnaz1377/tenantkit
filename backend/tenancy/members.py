@@ -39,8 +39,12 @@ def _require_manager(actor: Membership) -> None:
 
 def _ensure_another_owner(tenant: Tenant, leaving: Membership) -> None:
     """Raise unless ``tenant`` keeps an owner after ``leaving`` stops being one."""
-    owners = Membership.objects.select_for_update().filter(tenant=tenant, role=Role.OWNER)
-    if not owners.exclude(pk=leaving.pk).exists():
+    # Lock every owner row (in a fixed order), as lifecycle.blocking_tenants does, so
+    # two owners stepping down at once can't each count on the other staying.
+    owners = list(
+        Membership.objects.select_for_update().filter(tenant=tenant, role=Role.OWNER).order_by("pk")
+    )
+    if not any(owner.pk != leaving.pk for owner in owners):
         raise ValidationError(
             {"detail": "A tenant needs at least one owner. Make someone else owner first."}
         )

@@ -406,7 +406,13 @@ later would need that account's address confirmed first, and is left as an exten
   pointed at the user (project owner, inviter, audit actor) keep their data with the
   link set to null. One case is refused with `code: "sole_owner"`: the only owner of a
   tenant that has other members must hand ownership over (or close the tenant) first,
-  so a tenant is never left without an owner.
+  so a tenant is never left without an owner. The owner rows are locked while this is
+  checked, so two owners deleting their accounts at once can't each count on the other.
+  Suspended tenants (turned off by an operator but not closed) count too.
+- Invitations the user sent that nobody accepted yet are withdrawn and logged, since an
+  invitation is only as good as its sender's standing.
+- Closing from the tenant's own subdomain ends the session on that address, which no
+  longer resolves; the user's other tenants are on the main site.
 - The delete runs with no tenant in context, so the `SET NULL` updates reach rows in
   every tenant even under row-level security, and in one transaction.
 - Both actions check the password under the same failed-sign-in limit as login, so a

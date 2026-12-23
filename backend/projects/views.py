@@ -23,7 +23,7 @@ from tenancy import plans
 from tenancy.mixins import TenantScopedViewMixin
 from tenancy.models import Tenant
 
-from . import importer, preconditions
+from . import importer, mentions, preconditions
 from .models import Comment, Project
 from .serializers import (
     BulkResultSerializer,
@@ -467,12 +467,31 @@ class CommentViewSet(
 
     def perform_create(self, serializer):
         user = self.request.user
-        serializer.save(project=self.project(), author=user, author_username=user.get_username())
+        comment = serializer.save(
+            project=self.project(), author=user, author_username=user.get_username()
+        )
+        self._tell(comment, mentions.mentioned_members(self.request.tenant, comment.body, user))
 
     def perform_update(self, serializer):
         if serializer.instance.author_id != self.request.user.pk:
             raise PermissionDenied("Only its author can edit a comment.")
-        serializer.save(edited_at=timezone.now())
+        tenant, user = self.request.tenant, self.request.user
+        before = {u.pk for u in mentions.mentioned_members(tenant, serializer.instance.body, user)}
+        comment = serializer.save(edited_at=timezone.now())
+        # Only people the edit newly mentions: fixing a typo doesn't mail everyone again.
+        added = [
+            u for u in mentions.mentioned_members(tenant, comment.body, user) if u.pk not in before
+        ]
+        self._tell(comment, added)
+
+    @staticmethod
+    def _tell(comment, users) -> None:
+        if users:
+            from accounts.emails import queue
+
+            from .tasks import send_mention_emails
+
+            queue(send_mention_emails, comment.pk, [u.pk for u in users])
 
     def perform_destroy(self, instance):
         mine = instance.author_id == self.request.user.pk

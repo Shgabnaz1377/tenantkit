@@ -504,3 +504,7 @@ class MeResponseSerializer(serializers.Serializer):
     user = MeSerializer()
     tenant = MembershipTenantSerializer()
     tenants = MembershipTenantSerializer(many=True)
+
+
+class EmailPreferencesSerializer(serializers.Serializer):
+    mentions = serializers.BooleanField(help_text="Mail me when someone @mentions me in a comment.")

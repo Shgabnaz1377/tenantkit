@@ -132,3 +132,31 @@ class KnownDevice(models.Model):
 
     def __str__(self) -> str:
         return f"{self.user} on {self.key}"
+
+
+class EmailPreferences(models.Model):
+    """Which optional mails a user wants. No row means the defaults (all on).
+
+    Security notices and links the user asked for (reset, verification) are not
+    optional and don't look here.
+    """
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        primary_key=True,
+        related_name="email_preferences",
+    )
+    mentions = models.BooleanField(
+        default=True, help_text="Mail me when someone @mentions me in a comment."
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self) -> str:
+        return f"Email preferences of {self.user_id}"
+
+
+def wants_mail(user, kind: str) -> bool:
+    """``kind`` is a field of EmailPreferences."""
+    prefs = EmailPreferences.objects.filter(user=user).first()
+    return True if prefs is None else bool(getattr(prefs, kind))

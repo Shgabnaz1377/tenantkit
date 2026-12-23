@@ -124,4 +124,12 @@ describe('ProjectComments', () => {
     expect(wrapper.findAll('.comments__body')).toHaveLength(2)
     expect(buttons(wrapper, 'Show more')).toHaveLength(0)
   })
+
+  it('shows @mentions apart, as text', async () => {
+    const body = 'Ping @dave and <b>@erin</b>, not me@example.com.'
+    const wrapper = await open({ results: [{ ...mine, body }], next: null })
+    expect(wrapper.findAll('.mention').map((m) => m.text())).toEqual(['@dave', '@erin'])
+    expect(wrapper.get('.comments__body').text()).toBe(body)
+    expect(wrapper.find('.comments__body b').exists()).toBe(false)
+  })
 })

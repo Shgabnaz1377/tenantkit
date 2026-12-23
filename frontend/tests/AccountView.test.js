@@ -14,6 +14,8 @@ vi.mock('../src/auth/session.js', () => ({
   exportAccount,
   twoFactorStatus: async () => ({ enabled: false, recovery_codes_left: 0 }),
   listSessions: async () => [],
+  getMailPreferences: async () => ({ mentions: true }),
+  setMailPreferences: async (changes) => ({ mentions: true, ...changes }),
   requestEmailChange,
   session: { user: { username: 'alice', email: 'alice@example.com', email_verified: true } },
 }))

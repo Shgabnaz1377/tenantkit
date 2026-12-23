@@ -846,6 +846,16 @@ Every project has a thread of comments: the **Comments** button on its row opens
   comments are in their account export.
 - `projects_comment` has row-level security like every tenant table, and an index on
   (project, id) for the paging.
+- **Mentions.** Writing `@name` in a comment mails that member: "alice mentioned you on
+  Apollo", with the comment and a link that opens the project's comments in the right
+  tenant (`/projects?tenant=acme&comments=7`). Only active members of the tenant, never
+  the author, at most 20 people a comment, and only to a confirmed address. Each person
+  gets at most one such mail per project every ten minutes, and editing a comment mails
+  only the people it newly names. The worker checks again when it sends, so a comment
+  deleted, a project trashed or a member gone by then sends nothing.
+- Anyone can turn these mails off on their Account page under **Email**
+  (`GET`/`PATCH /api/auth/preferences/` with `{mentions}`). Security notices and
+  links people ask for always come.
 
 ### Edits that cross: ETags on projects
 
@@ -971,6 +981,7 @@ All endpoints are under `/api/`. "Tenant" means the one resolved from the subdom
 | `POST` | `/projects/bulk/` | member (trash, restore: owner of each project or admin) | `{ids, action: set_status\|trash\|restore, status?}` for up to 100, all or nothing |
 | `GET` · `POST` | `/projects/{id}/comments/` | member | Comments, oldest first (cursor) · `{body}` → 201 |
 | `PATCH` · `DELETE` | `/projects/{id}/comments/{cid}/` | author (delete: also admin) | `{body}` · 204; an admin's delete is logged |
+| `GET` · `PATCH` | `/auth/preferences/` | user | `{mentions}`: which optional mails I get |
 | `GET` | `/projects/trash/?page=` | member | Projects in the trash, with `deleted_by` and `purge_at` |
 | `POST` | `/projects/{id}/restore/` · `purge/` | owner of project or tenant admin | `{name?}` takes it out of the trash (409 if the name is taken) · delete it for good |
 

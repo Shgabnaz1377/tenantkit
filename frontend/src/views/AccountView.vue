@@ -10,6 +10,7 @@ import {
   setAppearance,
 } from '../auth/session.js'
 import ExportData from '../components/ExportData.vue'
+import MailPreferences from '../components/MailPreferences.vue'
 import SessionList from '../components/SessionList.vue'
 import TwoFactorSettings from '../components/TwoFactorSettings.vue'
 import { fieldErrors } from '../api/client.js'
@@ -110,6 +111,9 @@ async function submitEmail() {
         {{ label }}
       </label>
     </fieldset>
+
+    <h2>Email</h2>
+    <MailPreferences />
 
     <h2>Change your password</h2>
     <p class="muted small">This signs you out on every other device.</p>

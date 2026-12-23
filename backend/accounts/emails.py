@@ -46,7 +46,7 @@ from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from rest_framework.exceptions import AuthenticationFailed, ValidationError
 
-from .models import VerifiedEmail
+from .models import VerifiedEmail, wants_mail
 from .sessions import end_all_sessions
 
 logger = logging.getLogger(__name__)
@@ -323,4 +323,5 @@ def export_section(sender, user, **kwargs):
         "verified_email": record.email if record else None,
         "verified_at": record.verified_at.isoformat() if record else None,
         "current_email_verified": verification_status(user),
+        "mail_on_mentions": wants_mail(user, "mentions"),
     }

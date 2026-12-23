@@ -1,3 +1,5 @@
+from collections.abc import Mapping
+
 from django.conf import settings
 from django.contrib.auth import password_validation
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -67,7 +69,13 @@ from .serializers import (
     new_session,
 )
 from .sessions import end_all_sessions
-from .throttles import AuthIPThrottle, AuthRefreshThrottle, FailedLoginLimit, confirm_password
+from .throttles import (
+    AuthIPThrottle,
+    AuthRefreshThrottle,
+    FailedLoginLimit,
+    UnsubscribeIPThrottle,
+    confirm_password,
+)
 from .tokens import SESSION_CLAIM, active_memberships
 
 
@@ -303,7 +311,7 @@ class UnsubscribeView(PublicAuthView):
     nothing, so link scanners can't unsubscribe anyone.
     """
 
-    throttle_classes = [AuthIPThrottle]
+    throttle_classes = [UnsubscribeIPThrottle]
     parser_classes = [JSONParser, FormParser]
 
     @extend_schema(
@@ -316,7 +324,8 @@ class UnsubscribeView(PublicAuthView):
         },
     )
     def post(self, request):
-        data = request.data if "token" in request.data else request.query_params
+        body = request.data if isinstance(request.data, Mapping) else {}
+        data = body if "token" in body else request.query_params
         serializer = UnsubscribeSerializer(data={"token": data.get("token", "")})
         serializer.is_valid(raise_exception=True)
         if not serializer.validated_data.get("token"):

@@ -111,7 +111,7 @@ def unsubscribe_context(user, kind: str) -> tuple[str, dict]:
     """The page link for the mail's text, and the headers for mail apps."""
     token = unsubscribe_token(user, kind)
     one_click = (
-        f"{settings.APP_URL.rstrip('/')}/api/auth/unsubscribe/?{urlencode({'token': token})}"
+        f"{settings.API_URL.rstrip('/')}/api/auth/unsubscribe/?{urlencode({'token': token})}"
     )
     headers = {
         "List-Unsubscribe": f"<{one_click}>",

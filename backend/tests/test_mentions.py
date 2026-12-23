@@ -272,3 +272,17 @@ class TestUnsubscribe:
         assert api.post(UNSUBSCRIBE, {"token": forged}, format="json").status_code == 400
         unknown = signing.dumps({"u": dave.pk, "k": "security"}, salt=UNSUBSCRIBE_SALT)
         assert api.post(UNSUBSCRIBE, {"token": unknown}, format="json").status_code == 400
+
+    @pytest.mark.parametrize("body", ['"just-a-token"', '["token"]'])
+    def test_a_body_that_is_not_an_object_is_400(self, db, api, body):
+        response = api.post(UNSUBSCRIBE, body, content_type="application/json")
+        assert response.status_code == 400
+
+    def test_one_click_goes_to_the_api_host_when_it_has_its_own(
+        self, owner, dave, project, commit, mailoutbox, settings
+    ):
+        settings.API_URL = "https://api.example.test"
+        say(owner, project, "@dave look", commit)
+        (message,) = mailoutbox
+        url = message.extra_headers["List-Unsubscribe"][1:-1]
+        assert url.startswith("https://api.example.test/api/auth/unsubscribe/?token=")

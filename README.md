@@ -291,6 +291,7 @@ important case, which is removing a user from a tenant.
 | `THROTTLE_AUTH_USER_FAILURES` | login | failed attempts only, per username | 10/min |
 | `THROTTLE_AUTH_REFRESH` | refresh, logout | every call, per client IP | 300/min |
 | `THROTTLE_JOIN_IP` | invite-link preview and join | every call, per client IP | 120/min |
+| `THROTTLE_UNSUBSCRIBE_IP` | unsubscribe links (mail apps send these from shared servers) | every call, per client IP | 600/min |
 | `THROTTLE_EXPORT` | tenant and account export | every call, per user | 10/hour |
 | `THROTTLE_TWO_FACTOR_FAILURES` | two-factor codes | wrong codes only, per username | 20/day |
 
@@ -860,7 +861,8 @@ Every project has a thread of comments: the **Comments** button on its row opens
 - Or straight from the mail, without signing in: its last line links to
   `/unsubscribe?token=…`, which asks before turning mentions off. The mail also carries
   `List-Unsubscribe` and `List-Unsubscribe-Post: List-Unsubscribe=One-Click` (RFC 8058),
-  so the mail app's own Unsubscribe button works in one step. Both end at
+  so the mail app's own Unsubscribe button works in one step. That one goes to
+  `API_URL` (by default `APP_URL`, which passes `/api/` on). Both end at
   `POST /api/auth/unsubscribe/` (token in the JSON body or the URL); a `GET` does
   nothing, so link scanners can't unsubscribe anyone. The links are signed, don't
   expire, and can only turn a kind of mail off.

@@ -42,6 +42,8 @@ from .serializers import (
     ResendVerificationResponseSerializer,
     SessionResponseSerializer,
     SessionSerializer,
+    SignInLinkLoginSerializer,
+    SignInLinkRequestSerializer,
     SignupSerializer,
     TenantRefreshSerializer,
     TwoFactorChallengeSerializer,
@@ -129,6 +131,52 @@ class TwoFactorLoginView(PublicAuthView):
     )
     def post(self, request):
         serializer = TwoFactorLoginSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        return Response(serializer.validated_data)
+
+
+class SignInLinkRequestView(PublicAuthView):
+    """Email a one-time sign-in link. The answer is the same whether or not an account matches."""
+
+    throttle_classes = [AuthIPThrottle]
+
+    @extend_schema(
+        tags=["auth"],
+        request=SignInLinkRequestSerializer,
+        responses={
+            202: None,
+            429: OpenApiResponse(description="Too many requests; see Retry-After."),
+        },
+    )
+    def post(self, request):
+        serializer = SignInLinkRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        emails.request_sign_in_link(data["user"], data.get("tenant", "").strip().lower() or None)
+        return Response(status=status.HTTP_202_ACCEPTED)
+
+
+class SignInLinkLoginView(PublicAuthView):
+    """Sign in with the token from an emailed link. Two-factor still asks for a code."""
+
+    throttle_classes = [AuthIPThrottle]
+
+    @extend_schema(
+        tags=["auth"],
+        request=SignInLinkLoginSerializer,
+        responses={
+            200: PolymorphicProxySerializer(
+                component_name="SignInLinkResult",
+                serializers=[LoginResponseSerializer, TwoFactorChallengeSerializer],
+                resource_type_field_name=None,
+            ),
+            401: OpenApiResponse(description="The link is invalid, used or expired."),
+            403: OpenApiResponse(description="Not a member of the requested tenant."),
+            429: OpenApiResponse(description="Too many attempts; see Retry-After."),
+        },
+    )
+    def post(self, request):
+        serializer = SignInLinkLoginSerializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)
         return Response(serializer.validated_data)
 

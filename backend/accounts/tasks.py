@@ -27,6 +27,27 @@ def send_verification_email(user_id: int) -> bool:
 
 
 @shared_task
+def send_sign_in_link_email(identifier: str, tenant: str | None = None) -> bool:
+    """Look the account up here, in the worker, so the request's timing reveals nothing."""
+    from django.conf import settings
+
+    from .emails import find_account, first_in_cooldown, send_template_mail, sign_in_link
+
+    user = find_account(identifier)
+    if user is None or not user.email:
+        return False
+    if not first_in_cooldown("sign-in-link", user.pk):
+        return False
+    context = {
+        "user": user,
+        "link": sign_in_link(user, tenant),
+        "minutes": settings.SIGN_IN_LINK_TIMEOUT // 60,
+    }
+    send_template_mail(user.email, "sign_in_link", context)
+    return True
+
+
+@shared_task
 def send_password_reset_email(identifier: str) -> bool:
     """Look the account up here, in the worker, so the request's timing reveals nothing."""
     from django.conf import settings

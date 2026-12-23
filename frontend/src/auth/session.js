@@ -224,6 +224,24 @@ export async function loginWithCode(challenge, code) {
   return data
 }
 
+/** Ask for a one-time sign-in link by email. The answer is the same whether or not the account exists. */
+export async function requestSignInLink(user) {
+  const body = { user }
+  if (state.hostTenant) body.tenant = state.hostTenant
+  await api.post('/auth/login/link/', body, { auth: false, tenant: false })
+}
+
+/** Sign in with the token from an emailed link. Like login(): may ask for a code first. */
+export async function loginWithLink(token) {
+  const body = { token }
+  if (state.hostTenant) body.tenant = state.hostTenant
+  const data = await api.post('/auth/login/link/confirm/', body, { auth: false })
+  if (data.two_factor_required) return data
+  applySession(data)
+  await loadTheme()
+  return data
+}
+
 /** Exchange the refresh token for an access token (optionally for another tenant). */
 export async function refreshAccess(tenant = state.tenant) {
   if (!state.refresh) return false

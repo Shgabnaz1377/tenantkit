@@ -1,8 +1,8 @@
 <script setup>
-import { ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { safeNext } from '../util/next.js'
-import { login, loginWithCode, session } from '../auth/session.js'
+import { login, loginWithCode, loginWithLink, requestSignInLink, session } from '../auth/session.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -15,6 +15,20 @@ const error = ref('')
 const challenge = ref('') // Set once the password was right and a code is needed.
 const code = ref('')
 const recoveryLeft = ref(null)
+// Signing in with an emailed link: 'password' (the usual form), 'ask' (send me a link),
+// 'sent', or 'use' (opened from the email; one click spends it).
+const opened = typeof route.query.link === 'string' ? route.query.link : ''
+const mode = ref(opened ? 'use' : 'password')
+const linkUser = ref('')
+const linkToken = ref(opened)
+
+onMounted(() => {
+  if (!opened) return
+  // Keep the token out of the address bar and the history.
+  const query = { ...route.query }
+  delete query.link
+  router.replace({ query })
+})
 
 function done(data) {
   if (data.recovery_codes_left !== undefined) {
@@ -53,6 +67,32 @@ function submit() {
       password.value,
       tenant.value.trim() || undefined,
     )
+    if (data.two_factor_required) {
+      challenge.value = data.challenge
+      return
+    }
+    done(data)
+  })
+}
+
+function askForLink() {
+  return run(async () => {
+    await requestSignInLink(linkUser.value.trim())
+    mode.value = 'sent'
+  })
+}
+
+function useLink() {
+  return run(async () => {
+    let data
+    try {
+      data = await loginWithLink(linkToken.value)
+    } catch (e) {
+      if (e.status === 401) mode.value = 'password' // Used or expired: offer the usual ways.
+      throw e
+    }
+    linkToken.value = ''
+    mode.value = 'password'
     if (data.two_factor_required) {
       challenge.value = data.challenge
       return
@@ -101,10 +141,48 @@ function submitCode() {
         {{ busy ? 'Checking…' : 'Verify' }}
       </button>
     </form>
-    <p v-if="!challenge && recoveryLeft === null" class="muted">
+    <template v-else-if="mode === 'use'">
+      <p>Sign in with the link from your email. It works once.</p>
+      <p v-if="error" class="alert" role="alert">{{ error }}</p>
+      <button class="button" type="button" :disabled="busy" data-testid="use-link" @click="useLink">
+        {{ busy ? 'Signing in…' : 'Sign in' }}
+      </button>
+    </template>
+    <template v-else-if="mode === 'sent'">
+      <p class="notice" role="status" data-testid="link-sent">
+        If an account matches, a sign-in link is on its way. It works once, for 15 minutes.
+      </p>
+      <button class="button button--ghost" type="button" @click="mode = 'password'">
+        Sign in with a password instead
+      </button>
+    </template>
+    <form
+      v-else-if="mode === 'ask'"
+      class="form"
+      data-testid="link-step"
+      @submit.prevent="askForLink"
+    >
+      <p class="muted">We'll email you a link that signs you in, no password needed.</p>
+      <label>
+        Username or email
+        <input v-model="linkUser" name="user" autocomplete="username" autofocus required />
+      </label>
+      <p v-if="error" class="alert" role="alert">{{ error }}</p>
+      <button class="button" type="submit" :disabled="busy">
+        {{ busy ? 'Sending…' : 'Email me a link' }}
+      </button>
+      <button class="button button--ghost" type="button" @click="mode = 'password'">
+        Use my password instead
+      </button>
+    </form>
+    <p v-if="!challenge && recoveryLeft === null && mode === 'password'" class="muted">
       One sign-in covers every tenant you belong to.
     </p>
-    <form v-if="!challenge && recoveryLeft === null" class="form" @submit.prevent="submit">
+    <form
+      v-if="!challenge && recoveryLeft === null && mode === 'password'"
+      class="form"
+      @submit.prevent="submit"
+    >
       <label>
         Username
         <input v-model="username" name="username" autocomplete="username" required />
@@ -128,6 +206,11 @@ function submitCode() {
         {{ busy ? 'Signing in…' : 'Sign in' }}
       </button>
     </form>
+    <p v-if="!challenge && recoveryLeft === null && mode === 'password'" class="small">
+      <button class="link-button" type="button" data-testid="ask-link" @click="mode = 'ask'">
+        Email me a sign-in link instead
+      </button>
+    </p>
     <p class="small">
       <RouterLink :to="{ name: 'forgot-password' }">Forgot your password?</RouterLink>
     </p>

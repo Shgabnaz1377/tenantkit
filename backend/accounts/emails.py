@@ -11,6 +11,10 @@ Both send a link to the address on the account; the link goes to the SPA at
   password change no longer works, and it expires after
   ``PASSWORD_RESET_TIMEOUT``. A reset also signs the user out everywhere, and
   marks the address verified (the link was read there).
+* **Sign-in links** are signed over the user id and a stamp of the password
+  hash, the last login and the address, and expire after
+  ``SIGN_IN_LINK_TIMEOUT``. Signing in changes the last login, so a link works
+  once. Two-factor still asks for a code.
 
 Requests answer the same whether or not an account matches. A reset request
 always queues the same task, which looks the account up in the worker, so
@@ -40,7 +44,7 @@ from django.template.loader import render_to_string
 from django.utils.crypto import constant_time_compare, salted_hmac
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import AuthenticationFailed, ValidationError
 
 from .models import VerifiedEmail
 from .sessions import end_all_sessions
@@ -195,6 +199,51 @@ def reset_password(uid: str, token: str, password: str):
 
         notify(user, "password_reset")
     return user
+
+
+# --- Signing in with an emailed link ------------------------------------------------
+
+LINK_SALT = "tenantkit.accounts.sign-in-link"
+BAD_SIGN_IN_LINK = "This sign-in link is invalid, used or expired. Ask for a new one."
+
+
+def _sign_in_stamp(user) -> str:
+    """Changes when the account signs in, or its password or address changes.
+
+    Signing in updates ``last_login``, so a link works once: the sign-in it
+    starts is what kills it.
+    """
+    value = f"{user.password}|{user.last_login}|{(user.email or '').lower()}"
+    return salted_hmac(LINK_SALT, value).hexdigest()[:20]
+
+
+def request_sign_in_link(identifier: str, tenant: str | None = None) -> None:
+    """Queue the lookup and the mail; same work, and same answer, either way."""
+    from .tasks import send_sign_in_link_email
+
+    queue(send_sign_in_link_email, identifier.strip()[:254], (tenant or "")[:63] or None)
+
+
+def sign_in_link(user, tenant: str | None = None) -> str:
+    payload = {"u": user.pk, "s": _sign_in_stamp(user)}
+    if tenant:
+        payload["t"] = tenant
+    return app_link("/login", link=signing.dumps(payload, salt=LINK_SALT))
+
+
+def read_sign_in_link(token: str):
+    """The user a sign-in link is for and the tenant it asked for; else AuthenticationFailed."""
+    try:
+        data = signing.loads(token, salt=LINK_SALT, max_age=settings.SIGN_IN_LINK_TIMEOUT)
+    except signing.BadSignature as exc:
+        raise AuthenticationFailed(BAD_SIGN_IN_LINK) from exc
+    user = get_user_model().objects.filter(pk=data.get("u"), is_active=True).first()
+    if user is None or not user.email:
+        raise AuthenticationFailed(BAD_SIGN_IN_LINK)
+    if not constant_time_compare(_sign_in_stamp(user), str(data.get("s", ""))):
+        raise AuthenticationFailed(BAD_SIGN_IN_LINK)
+    mark_verified(user)  # The link was read at this address.
+    return user, data.get("t")
 
 
 # --- Changing the address ---------------------------------------------------------

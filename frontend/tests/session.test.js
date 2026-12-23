@@ -426,3 +426,44 @@ describe('appearance', () => {
     expect(document.documentElement.style.colorScheme).toBe('dark')
   })
 })
+
+describe('sign-in links', () => {
+  it('asks for a link, naming the tenant of a tenant subdomain', async () => {
+    const s = await freshSession({
+      'GET /api/tenant/current/': jsonResponse(200, { tenant: 'acme', name: 'Acme' }),
+      'POST /api/auth/login/link/': (body, init) => {
+        expect(body).toEqual({ user: 'alice', tenant: 'acme' })
+        expect(init.headers.Authorization).toBeUndefined()
+        return jsonResponse(202, null)
+      },
+    })
+    await s.detectHostTenant()
+    await s.requestSignInLink('alice')
+    expect(s.fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('signs in with the token and draws the theme', async () => {
+    const s = await freshSession({
+      'POST /api/auth/login/link/confirm/': (body) => {
+        expect(body).toEqual({ token: 'tok' })
+        return jsonResponse(200, SESSION)
+      },
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+    })
+    await s.loginWithLink('tok')
+    expect(s.isAuthenticated()).toBe(true)
+    expect(s.session.tenant).toBe('acme')
+  })
+
+  it('leaves the session alone while a code is still needed', async () => {
+    const s = await freshSession({
+      'POST /api/auth/login/link/confirm/': jsonResponse(200, {
+        two_factor_required: true,
+        challenge: 'ch',
+      }),
+    })
+    expect(await s.loginWithLink('tok')).toEqual({ two_factor_required: true, challenge: 'ch' })
+    expect(s.isAuthenticated()).toBe(false)
+    expect(s.fetchMock).toHaveBeenCalledTimes(1)
+  })
+})

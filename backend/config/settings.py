@@ -296,6 +296,8 @@ DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "tenantkit <no-reply@l
 # Password-reset links work for an hour; verification links for a week.
 PASSWORD_RESET_TIMEOUT = env_int("PASSWORD_RESET_TIMEOUT", 3600)
 EMAIL_VERIFICATION_MAX_AGE = env_int("EMAIL_VERIFICATION_MAX_AGE", 7 * 24 * 3600)
+# Emailed sign-in links work once, for 15 minutes.
+SIGN_IN_LINK_TIMEOUT = env_int("SIGN_IN_LINK_TIMEOUT", 15 * 60)
 
 PROJECT_ARCHIVE_AFTER_DAYS = env_int("PROJECT_ARCHIVE_AFTER_DAYS", 30)
 # Days a deleted project stays in the trash, restorable, before it is purged.

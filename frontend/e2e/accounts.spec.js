@@ -261,3 +261,26 @@ test('picks dark mode on the Account page, and it stays after a reload', async (
   await expect(page.locator('html')).toHaveCSS('color-scheme', 'light')
   await expect.poll(background).toBe(light)
 })
+
+test('signs in with an emailed link, once', async ({ page }) => {
+  const started = Date.now()
+  await page.goto('/login?next=/members')
+  await page.getByTestId('ask-link').click()
+  await page.fill('input[name=user]', 'bob@example.com')
+  await page.getByRole('button', { name: 'Email me a link' }).click()
+  await expect(page.getByTestId('link-sent')).toBeVisible()
+
+  const mail = await mailTo('bob@example.com', { after: started })
+  expect(mail.subject).toBe('Your tenantkit sign-in link')
+  await page.goto(mail.link)
+  await expect(page).not.toHaveURL(/link=/) // The token leaves the address bar.
+  await page.getByTestId('use-link').click()
+  await expect(page.locator('.brand__name')).toHaveText(/globex/i)
+
+  // The same link again: spent.
+  await page.getByRole('button', { name: 'Log out' }).click()
+  await page.goto(mail.link)
+  await page.getByTestId('use-link').click()
+  await expect(page.getByRole('alert')).toContainText('used or expired')
+  await expect(page.locator('input[name=password]')).toBeVisible()
+})

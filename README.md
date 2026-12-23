@@ -670,6 +670,16 @@ deleted. Owners and admins read it at `GET /api/audit/` (and on the Activity pag
   `before` (strictly before), ISO 8601 times. A bad value answers 400 rather than
   being ignored. The Activity page turns its local From and To dates into those
   times, so both days are included in the viewer's time zone.
+- Pages follow a cursor, not a page number (`config/pagination.py`, also used for
+  webhook deliveries). The log grows while
+  someone reads it, and with page numbers each new event shifts every later page by
+  one, so "next page" repeats or skips events. A cursor names a place in the log, so
+  reading `next` until it is null sees every event once, and no page counts the whole
+  log. The answer has `next` and `previous` links and no `count`. `page_size` goes up
+  to 200 (default 50). This replaced `?page=`, which now answers 400 rather than
+  quietly returning the first page again: API clients follow `next` instead. The
+  cursor sits on the unique `id` (with an index per list), so even thousands of rows
+  sharing one timestamp page without repeats.
 - `GET /api/audit/export/` takes the same filters and streams the matching events as
   CSV (UTF-8 with a byte-order mark, so Excel reads it), newest first, up to
   `AUDIT_EXPORT_MAX_ROWS` (100,000). Cells that would start a spreadsheet formula
@@ -875,7 +885,7 @@ All endpoints are under `/api/`. "Tenant" means the one resolved from the subdom
 | `POST` | `/join/{token}/` | user | Join through the link; 400 `domain_mismatch`, 403 when the plan is full |
 | `PATCH` | `/members/{id}/` | owner/admin | `{role}` changes a role |
 | `DELETE` | `/members/{id}/` | owner/admin, or self | Removes a member, or leaves the tenant |
-| `GET` | `/audit/?action=&actor=&since=&before=&page=` | owner/admin | The tenant's audit log, newest first |
+| `GET` | `/audit/?action=&actor=&since=&before=&page_size=` | owner/admin | The tenant's audit log, newest first; follow `next` (a cursor) for older pages |
 | `GET` | `/audit/export/?action=&actor=&since=&before=` | owner/admin | The same events as a CSV download |
 | `GET` | `/audit/actions/` | owner/admin | Every action the log records, `[{value, label}]` |
 | `GET` | `/api-keys/` | member | Your keys here (owners and admins: everyone's) |
@@ -885,7 +895,7 @@ All endpoints are under `/api/`. "Tenant" means the one resolved from the subdom
 | `POST` | `/webhooks/` | owner/admin | `{url, description?, events?}` → the endpoint with its `secret`, shown once |
 | `PATCH`/`DELETE` | `/webhooks/{id}/` | owner/admin | Change (`url`, `description`, `events`, `is_active`) or remove |
 | `POST` | `/webhooks/{id}/rotate-secret/` · `ping/` | owner/admin | `{secret}` · sends a test event → 202 |
-| `GET` | `/webhooks/{id}/deliveries/?status=&page=` | owner/admin | Recent deliveries, newest first |
+| `GET` | `/webhooks/{id}/deliveries/?status=&page_size=` | owner/admin | Deliveries, newest first; follow `next` (a cursor) for older pages |
 | `POST` | `/webhooks/{id}/deliveries/{delivery_id}/redeliver/` | owner/admin | Send a finished delivery again → 202 |
 | `GET` | `/projects/?status=&search=&ordering=&page=` | member | Paginated list of the tenant's projects |
 | `POST` | `/projects/` | member | Create (`name` is unique per tenant, case-insensitive). Takes `Idempotency-Key` |

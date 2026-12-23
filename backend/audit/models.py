@@ -51,7 +51,11 @@ class AuditEvent(TenantScopedModel):
 
     class Meta(TenantScopedModel.Meta):
         ordering = ["-created_at", "-id"]
-        indexes = [models.Index(fields=["tenant", "-created_at"], name="audit_tenant_recent_idx")]
+        indexes = [
+            models.Index(fields=["tenant", "-created_at"], name="audit_tenant_recent_idx"),
+            # The API pages by id (config.pagination).
+            models.Index(fields=["tenant", "-id"], name="audit_tenant_id_idx"),
+        ]
 
     def __str__(self) -> str:
         return f"{self.actor_username or 'system'} {self.action} {self.target_repr}".strip()

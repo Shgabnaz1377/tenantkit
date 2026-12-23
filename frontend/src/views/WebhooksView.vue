@@ -1,4 +1,5 @@
 <script setup>
+import { cursorOf } from '../util/cursor.js'
 import { onMounted, reactive, ref } from 'vue'
 import {
   createWebhook,
@@ -21,7 +22,7 @@ const state = reactive({ busy: false, errors: {}, error: '' })
 // The secret of a webhook just made or rotated: `{ id, url, secret }`, shown once.
 const secret = ref(null)
 const copied = ref(false)
-// Deliveries of the webhook that is open: `{ id, page, data }`.
+// Deliveries of the webhook that is open: `{ id, cursor, data }`.
 const open = ref(null)
 
 const when = (value) => (value ? new Date(value).toLocaleString() : '—')
@@ -97,9 +98,9 @@ const remove = (hook) =>
     await load()
   })
 
-async function showDeliveries(hook, page = 1) {
-  const data = await listWebhookDeliveries(hook.id, page)
-  open.value = { id: hook.id, page, data }
+async function showDeliveries(hook, cursor = null) {
+  const data = await listWebhookDeliveries(hook.id, cursor)
+  open.value = { id: hook.id, cursor, data }
 }
 
 const toggleDeliveries = (hook) =>
@@ -117,7 +118,7 @@ const ping = (hook) =>
 const redeliver = (hook, delivery) =>
   run(async () => {
     await redeliverWebhook(hook.id, delivery.id)
-    await Promise.all([showDeliveries(hook, open.value.page), load()])
+    await Promise.all([showDeliveries(hook, open.value.cursor), load()])
   })
 
 function result(delivery) {
@@ -288,7 +289,7 @@ function result(delivery) {
               class="button button--ghost"
               type="button"
               :disabled="!open.data.previous"
-              @click="run(() => showDeliveries(hook, open.page - 1))"
+              @click="run(() => showDeliveries(hook, cursorOf(open.data.previous)))"
             >
               Newer
             </button>
@@ -296,7 +297,7 @@ function result(delivery) {
               class="button button--ghost"
               type="button"
               :disabled="!open.data.next"
-              @click="run(() => showDeliveries(hook, open.page + 1))"
+              @click="run(() => showDeliveries(hook, cursorOf(open.data.next)))"
             >
               Older
             </button>

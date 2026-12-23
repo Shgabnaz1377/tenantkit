@@ -4,11 +4,11 @@ from django.utils import timezone
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
-from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 
 from audit.log import Action, record
 from audit.models import AuditEvent
+from config.pagination import NewestFirstCursorPagination
 from tenancy import plans
 from tenancy.mixins import TenantScopedViewMixin
 from tenancy.permissions import IsTenantAdmin
@@ -141,13 +141,14 @@ class EndpointViewSet(TenantScopedViewMixin, viewsets.ModelViewSet):
     @extend_schema(responses={200: DeliverySerializer(many=True)})
     @action(detail=True, methods=["get"])
     def deliveries(self, request, pk=None):
-        """Recent deliveries to this endpoint, newest first."""
+        """Deliveries to this endpoint, newest first. Pages follow a cursor: read
+        ``next`` until it is null. (No ``count``.)"""
         endpoint = self.get_object()
         queryset = Delivery.objects.filter(endpoint=endpoint)
         wanted = request.query_params.get("status")
         if wanted in Delivery.Status.values:
             queryset = queryset.filter(status=wanted)
-        paginator = PageNumberPagination()
+        paginator = NewestFirstCursorPagination()
         page = paginator.paginate_queryset(queryset, request, view=self)
         return paginator.get_paginated_response(DeliverySerializer(page, many=True).data)
 

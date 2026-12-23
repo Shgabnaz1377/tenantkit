@@ -1,4 +1,5 @@
 <script setup>
+import { cursorOf } from '../util/cursor.js'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { api, canManageTenant, session } from '../auth/session.js'
 import { describeEvent as describe } from '../audit/describe.js'
@@ -6,7 +7,8 @@ import { downloadBlob, today } from '../util/download.js'
 
 const actions = ref([])
 const events = ref([])
-const nextPage = ref(null)
+// Where the next page starts: the API pages by cursor, so new events never shift it.
+const nextCursor = ref(null)
 const loading = ref(false)
 const downloading = ref(false)
 const error = ref('')
@@ -41,11 +43,10 @@ async function load({ more = false } = {}) {
   loading.value = true
   error.value = ''
   try {
-    const page = more ? nextPage.value : 1
-    const data = await api.get(`/audit/?${query({ page: String(page) })}`)
+    const data = await api.get(`/audit/?${query(more ? { cursor: nextCursor.value } : {})}`)
     if (mine !== latest) return
     events.value = more ? [...events.value, ...data.results] : data.results
-    nextPage.value = data.next ? page + 1 : null
+    nextCursor.value = cursorOf(data.next)
   } catch (e) {
     if (mine === latest) error.value = e.message
   } finally {
@@ -147,7 +148,7 @@ watch([() => filters.action, () => filters.from, () => filters.to], () => load()
         </li>
       </ul>
       <button
-        v-if="nextPage"
+        v-if="nextCursor"
         class="button button--ghost"
         type="button"
         :disabled="loading"

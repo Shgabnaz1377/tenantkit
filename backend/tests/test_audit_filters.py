@@ -107,7 +107,11 @@ class TestCsv:
     def test_throttled_like_other_exports(self, owner, monkeypatch):
         from rest_framework.throttling import SimpleRateThrottle
 
-        monkeypatch.setattr(SimpleRateThrottle, "THROTTLE_RATES", {"export": "1/hour"})
+        monkeypatch.setattr(
+            SimpleRateThrottle,
+            "THROTTLE_RATES",
+            {**SimpleRateThrottle.THROTTLE_RATES, "export": "1/hour"},
+        )
         assert owner.get(f"{URL}export/").status_code == 200
         assert owner.get(f"{URL}export/").status_code == 429
         assert owner.get(URL).status_code == 200  # The list isn't throttled.

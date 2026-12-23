@@ -30,6 +30,8 @@ MIDDLEWARE = [m for m in MIDDLEWARE if not m.startswith("whitenoise.")]  # noqa:
 REST_FRAMEWORK = {
     **REST_FRAMEWORK,  # noqa: F405
     "DEFAULT_THROTTLE_RATES": {
+        "api_key": "1000/min",
+        "api_tenant": "1000/min",
         "auth_ip": "1000/min",
         "auth_user_failures": "1000/min",
         "auth_refresh": "1000/min",

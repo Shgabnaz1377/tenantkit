@@ -16,10 +16,10 @@ class TenantThemeInline(admin.StackedInline):
 
 @admin.register(Tenant)
 class TenantAdmin(admin.ModelAdmin):
-    list_display = ["slug", "name", "is_active", "created_at", "onboarded_at"]
+    list_display = ["slug", "name", "is_active", "closed_at", "created_at", "onboarded_at"]
     list_filter = ["is_active"]
     search_fields = ["slug", "name"]
-    readonly_fields = ["created_at", "onboarded_at"]
+    readonly_fields = ["created_at", "onboarded_at", "closed_at"]
     inlines = [TenantThemeInline, MembershipInline]
 
 

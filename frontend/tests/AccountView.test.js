@@ -4,8 +4,12 @@ import { ApiError } from '../src/api/client.js'
 
 const changePassword = vi.fn()
 const requestEmailChange = vi.fn()
+const deleteAccount = vi.fn()
+const push = vi.fn()
+vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }))
 vi.mock('../src/auth/session.js', () => ({
   changePassword,
+  deleteAccount,
   requestEmailChange,
   session: { user: { username: 'alice', email: 'alice@example.com', email_verified: true } },
 }))
@@ -62,5 +66,39 @@ describe('AccountView', () => {
     await flushPromises()
     expect(requestEmailChange).toHaveBeenCalledWith('new@example.com', 'pw')
     expect(wrapper.find('[data-testid=email-change-sent]').text()).toContain('new@example.com')
+  })
+
+  it('deletes the account only after the box is ticked', async () => {
+    deleteAccount.mockResolvedValueOnce(['solo'])
+    const wrapper = mount(AccountView)
+    const zone = wrapper.find('[data-testid=delete-account]')
+    await zone.find('button').trigger('click')
+    await zone.find('input[name=delete_password]').setValue('pw')
+    const submit = zone.find('button[type=submit]')
+    expect(submit.attributes('disabled')).toBeDefined()
+    await zone.find('input[name=delete_sure]').setValue(true)
+    expect(submit.attributes('disabled')).toBeUndefined()
+    await zone.find('form').trigger('submit')
+    await flushPromises()
+    expect(deleteAccount).toHaveBeenCalledWith('pw')
+    expect(push).toHaveBeenCalledWith({ name: 'login', query: { deleted: 'solo' } })
+  })
+
+  it('explains when the account cannot be deleted yet', async () => {
+    deleteAccount.mockRejectedValueOnce(
+      new ApiError(400, {
+        detail: 'Make someone else an owner of Acme first.',
+        code: 'sole_owner',
+      }),
+    )
+    const wrapper = mount(AccountView)
+    const zone = wrapper.find('[data-testid=delete-account]')
+    await zone.find('button').trigger('click')
+    await zone.find('input[name=delete_password]').setValue('pw')
+    await zone.find('input[name=delete_sure]').setValue(true)
+    await zone.find('form').trigger('submit')
+    await flushPromises()
+    expect(zone.find('[role=alert]').text()).toContain('Acme')
+    expect(push).not.toHaveBeenCalled()
   })
 })

@@ -91,3 +91,44 @@ test('signs up, confirms the address, resets a forgotten password, and manages t
     await expect(page).toHaveURL(/\/account$/)
   })
 })
+
+test('closes a tenant, then deletes the account', async ({ page }) => {
+  const password = 'leaving-passphrase-44'
+  await page.goto('/signup')
+  await page.fill('input[name=username]', 'finn')
+  await page.fill('input[name=email]', 'finn@example.com')
+  await page.fill('input[name=password]', password)
+  await page.fill('input[name=tenant_name]', 'Finn Labs')
+  await page.getByRole('button', { name: /create/i }).click()
+  await expect(page).toHaveURL(/\/projects$/)
+
+  await test.step('close the only tenant', async () => {
+    await page.goto('/tenants')
+    const zone = page.getByTestId('close-tenant')
+    await zone.getByRole('button', { name: 'Close this tenant…' }).click()
+    const slug = await zone.locator('code').innerText()
+    const submit = zone.getByRole('button', { name: 'Close tenant' })
+    await expect(submit).toBeDisabled()
+    await zone.locator('input[name=confirm_slug]').fill(slug)
+    await zone.locator('input[name=close_password]').fill(password)
+    await submit.click()
+    await expect(page).toHaveURL(/\/tenants$/)
+    await expect(page.getByTestId('no-tenants')).toBeVisible()
+  })
+
+  await test.step('delete the account', async () => {
+    await page.getByRole('link', { name: 'Account' }).click()
+    const zone = page.getByTestId('delete-account')
+    await zone.getByRole('button', { name: 'Delete my account…' }).click()
+    await zone.locator('input[name=delete_password]').fill(password)
+    await zone.locator('input[name=delete_sure]').check()
+    await zone.getByRole('button', { name: 'Delete account' }).click()
+    await expect(page).toHaveURL(/\/login/)
+    await expect(page.getByTestId('account-deleted')).toBeVisible()
+
+    await page.fill('input[name=username]', 'finn')
+    await page.fill('input[name=password]', password)
+    await page.getByRole('button', { name: 'Sign in' }).click()
+    await expect(page.getByRole('alert')).toBeVisible()
+  })
+})

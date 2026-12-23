@@ -54,3 +54,15 @@ def tenant_context(tenant: Tenant) -> Iterator[Tenant]:
         yield tenant
     finally:
         deactivate(token)
+
+
+@contextmanager
+def no_tenant() -> Iterator[None]:
+    """Run with no tenant active, for deliberate cross-tenant work (e.g. deleting
+    a user, whose rows in every tenant must be updated). Row-level security
+    steps aside too, so keep what runs inside small and explicit."""
+    token = _current_tenant.set(None)
+    try:
+        yield None
+    finally:
+        _current_tenant.reset(token)

@@ -212,3 +212,35 @@ class TestChecks:
     @pytest.mark.usefixtures("app_role")
     def test_check_command_passes_for_an_ordinary_role(self):
         call_command("check", "--database", "default")
+
+
+@pytest.mark.usefixtures("app_role")
+class TestLifecycleUnderThePolicy:
+    """Deleting an account and purging tenants must reach rows in every tenant, even
+    when started from a request scoped to one tenant."""
+
+    def test_deleting_an_account_clears_links_in_other_tenants(self, alice, bob, acme, globex):
+        from tenancy.lifecycle import delete_account
+
+        with tenant_context(globex):
+            project = Project.objects.create(name="Shared", owner=alice)
+        with tenant_context(acme):
+            assert delete_account(alice) == ["acme"]
+        assert Project.all_tenants.get(pk=project.pk).owner_id is None
+
+    def test_purging_removes_every_scoped_row(self, acme, globex):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from tenancy.lifecycle import purge_closed_tenants
+        from tenancy.models import Tenant
+
+        with tenant_context(acme):
+            Project.objects.create(name="Secret")
+        Tenant.objects.filter(pk=acme.pk).update(
+            is_active=False, closed_at=timezone.now() - timedelta(days=60)
+        )
+        with tenant_context(globex):
+            assert purge_closed_tenants() == 1
+        assert not Project.all_tenants.filter(tenant_id=acme.pk).exists()

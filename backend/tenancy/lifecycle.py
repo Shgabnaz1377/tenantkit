@@ -1,0 +1,137 @@
+"""Closing tenants and deleting accounts.
+
+* **Closing a tenant** (owners only) takes effect at once: the tenant stops
+  resolving, every member's tokens for it stop working, and it disappears
+  from tenant lists. Its data is kept for ``TENANT_PURGE_AFTER_DAYS`` (an
+  operator can reopen it in the Django admin), then ``purge_closed_tenants``
+  deletes it for good.
+* **Deleting an account** removes the user. Anything they owned alone goes
+  with them: a tenant where they are the only member is closed. A tenant
+  with other members but no other owner blocks the deletion, because
+  someone has to be left in charge; the user must promote someone first.
+  History keeps their name (audit events store it as text).
+"""
+
+from __future__ import annotations
+
+from datetime import timedelta
+
+from django.conf import settings
+from django.db import transaction
+from django.db.models import Value
+from django.db.models.functions import Coalesce
+from django.utils import timezone
+from rest_framework.exceptions import PermissionDenied, ValidationError
+
+from audit.log import Action, record
+
+from .context import no_tenant
+from .models import Invitation, Membership, Tenant
+
+Role = Membership.Role
+
+
+def close_tenant(actor: Membership) -> Tenant:
+    if actor.role != Role.OWNER:
+        raise PermissionDenied("Only owners can close a tenant.")
+    tenant = actor.tenant
+    with transaction.atomic():
+        record(tenant, Action.TENANT_CLOSED, actor=actor.user)
+        _close(tenant)
+    return tenant
+
+
+def _close(tenant: Tenant) -> None:
+    # Coalesce: closing an already closed tenant must not restart its grace period.
+    Tenant.objects.filter(pk=tenant.pk).update(
+        is_active=False, closed_at=Coalesce("closed_at", Value(timezone.now()))
+    )
+
+
+def blocking_tenants(user) -> list[Tenant]:
+    """Tenants that would be left with members but no owner if ``user`` went.
+
+    Suspended tenants (inactive but not closed) count too: an operator may turn
+    them back on. Must run inside a transaction: the owner rows are locked, so
+    two owners deleting their accounts at once (or one being demoted meanwhile,
+    see ``members._ensure_another_owner``) can't each count on the other.
+    """
+    blocking = []
+    for membership in (
+        Membership.objects.filter(user=user, role=Role.OWNER, tenant__closed_at__isnull=True)
+        .select_related("tenant")
+        .order_by("tenant_id")
+    ):
+        owners = list(
+            Membership.objects.select_for_update()
+            .filter(tenant=membership.tenant, role=Role.OWNER)
+            .order_by("pk")
+        )
+        others = Membership.objects.filter(tenant=membership.tenant).exclude(user=user)
+        if others.exists() and not any(o.user_id != user.pk for o in owners):
+            blocking.append(membership.tenant)
+    return blocking
+
+
+def delete_account(user) -> list[str]:
+    """Delete ``user``; returns the slugs of the tenants closed with them.
+
+    Invitations they sent and nobody has accepted are withdrawn (and logged):
+    an invitation is only as good as its sender's standing, so they would
+    otherwise linger as "pending" for the tenant while nobody can accept them.
+    """
+    with no_tenant(), transaction.atomic():
+        blocking = blocking_tenants(user)
+        if blocking:
+            names = ", ".join(t.name for t in blocking)
+            raise ValidationError(
+                {
+                    "detail": (
+                        f"You are the only owner of {names}, which has other members. "
+                        "Make one of them an owner, or close the tenant, first."
+                    ),
+                    "code": "sole_owner",
+                }
+            )
+        for invitation in Invitation.all_tenants.filter(invited_by=user).select_related("tenant"):
+            record(
+                invitation.tenant,
+                Action.INVITATION_REVOKED,
+                actor=user,
+                data={
+                    "identifier": invitation.identifier,
+                    "role": invitation.role,
+                    "account_deleted": True,
+                },
+            )
+            invitation.delete()
+        closed = []
+        for membership in Membership.objects.filter(user=user).select_related("tenant"):
+            tenant = membership.tenant
+            others = Membership.objects.filter(tenant=tenant).exclude(user=user)
+            if others.exists():
+                record(
+                    tenant,
+                    Action.MEMBER_LEFT,
+                    actor=user,
+                    target=user,
+                    data={"role": membership.role, "account_deleted": True},
+                )
+            elif tenant.closed_at is None:
+                # Alone in it (active or suspended): close it so the purge removes it.
+                record(tenant, Action.TENANT_CLOSED, actor=user)
+                _close(tenant)
+                closed.append(tenant.slug)
+        user.delete()
+    return closed
+
+
+def purge_closed_tenants(now=None) -> int:
+    """Delete tenants closed longer ago than ``TENANT_PURGE_AFTER_DAYS``, with all their data."""
+    cutoff = (now or timezone.now()) - timedelta(days=settings.TENANT_PURGE_AFTER_DAYS)
+    purged = 0
+    with no_tenant():
+        for tenant in Tenant.objects.filter(is_active=False, closed_at__lt=cutoff):
+            tenant.delete()  # Cascades to memberships, invitations, theme and every scoped row.
+            purged += 1
+    return purged

@@ -2,6 +2,7 @@ from django.urls import path
 from rest_framework.routers import SimpleRouter
 
 from .views import (
+    CloseTenantView,
     CurrentTenantView,
     InvitationViewSet,
     MemberViewSet,
@@ -19,5 +20,6 @@ urlpatterns = [
     path("tenants/", TenantListCreateView.as_view(), name="tenant-list"),
     path("tenant/theme/", TenantThemeView.as_view(), name="tenant-theme"),
     path("tenant/current/", CurrentTenantView.as_view(), name="tenant-current"),
+    path("tenant/close/", CloseTenantView.as_view(), name="tenant-close"),
     *router.urls,
 ]

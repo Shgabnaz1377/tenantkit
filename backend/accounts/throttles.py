@@ -22,6 +22,7 @@ import contextlib
 import time
 
 from django.core.exceptions import ImproperlyConfigured
+from rest_framework.exceptions import Throttled, ValidationError
 from rest_framework.throttling import SimpleRateThrottle
 
 
@@ -101,3 +102,14 @@ class FailedLoginLimit:
 
     def wait(self) -> float:
         return max(1.0, self.window_end - time.time())
+
+
+def confirm_password(user, password: str, field: str = "password") -> None:
+    """Confirm it is really the account holder, under the failed-sign-in limit:
+    a stolen access token must not become a way to guess the password."""
+    limit = FailedLoginLimit(user.get_username())
+    if not limit.reserve():
+        raise Throttled(wait=limit.wait())
+    if not user.check_password(password):
+        raise ValidationError({field: ["That is not your current password."]})
+    limit.release()

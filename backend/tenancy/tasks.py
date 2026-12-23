@@ -59,3 +59,13 @@ def send_invitation_email(invitation_id: int) -> bool:
     }
     send_template_mail(invitee.email, "invitation", context)
     return True
+
+
+@shared_task
+def purge_closed_tenants() -> int:
+    """Periodic (Celery beat): delete tenants closed more than TENANT_PURGE_AFTER_DAYS ago."""
+    from .lifecycle import purge_closed_tenants as purge
+
+    purged = purge()
+    logger.info("Purged %d closed tenants", purged)
+    return purged

@@ -216,6 +216,9 @@ SIGNUP_ENABLED = env_bool("SIGNUP_ENABLED", default=True)
 
 AUDIT_RETENTION_DAYS = env_int("AUDIT_RETENTION_DAYS", 365)
 
+# Days a closed tenant's data is kept (and can be reopened in the admin) before purging.
+TENANT_PURGE_AFTER_DAYS = env_int("TENANT_PURGE_AFTER_DAYS", 30)
+
 # --- Email -----------------------------------------------------------------
 
 # Where links in emails point: the SPA's address on the main site.
@@ -256,6 +259,10 @@ CELERY_BEAT_SCHEDULE = {
     "archive-stale-projects": {
         "task": "projects.tasks.archive_stale_projects",
         "schedule": crontab(hour=3, minute=0),
+    },
+    "purge-closed-tenants": {
+        "task": "tenancy.tasks.purge_closed_tenants",
+        "schedule": crontab(hour=4, minute=30),
     },
     "prune-audit-log": {
         "task": "audit.tasks.prune_audit_log",

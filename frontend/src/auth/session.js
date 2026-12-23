@@ -322,3 +322,24 @@ export async function confirmEmailChange(token) {
   await api.post('/auth/email/confirm/', { token }, { auth: false, tenant: false })
   if (state.refresh) await refreshAccess()
 }
+
+// --- Closing tenants and deleting the account --------------------------------------
+
+/** Close the current tenant (owners). Moves the session to another tenant, if any. */
+export async function closeTenant(slug, password) {
+  await api.post('/tenant/close/', { slug, password })
+  if (state.hostTenant) {
+    // This page's subdomain belongs to the closed tenant and no longer resolves,
+    // so no session can continue here. The user's other tenants are on the main site.
+    clearSession()
+    return null
+  }
+  return afterLeavingTenant()
+}
+
+/** Delete the account. Returns the slugs of tenants closed with it. */
+export async function deleteAccount(password) {
+  const { closed_tenants: closed } = await api.post('/auth/account/delete/', { password })
+  clearSession()
+  return closed
+}

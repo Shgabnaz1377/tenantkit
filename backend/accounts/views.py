@@ -9,6 +9,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from tenancy.lifecycle import delete_account
 from tenancy.permissions import IsTenantMember
 from tenancy.serializers import MembershipTenantSerializer
 
@@ -17,6 +18,8 @@ from .serializers import (
     ChangeEmailSerializer,
     ChangePasswordSerializer,
     ConfirmEmailChangeSerializer,
+    DeleteAccountResponseSerializer,
+    DeleteAccountSerializer,
     LoginResponseSerializer,
     LoginSerializer,
     LogoutSerializer,
@@ -32,7 +35,7 @@ from .serializers import (
     new_session,
 )
 from .sessions import end_all_sessions
-from .throttles import AuthIPThrottle, AuthRefreshThrottle, FailedLoginLimit
+from .throttles import AuthIPThrottle, AuthRefreshThrottle, FailedLoginLimit, confirm_password
 from .tokens import active_memberships
 
 
@@ -215,14 +218,7 @@ class AccountView(APIView):
     allow_without_tenant = True
 
     def check_password(self, user, password: str, field: str) -> None:
-        """Confirm it is really the account holder, under the failed-sign-in limit:
-        a stolen access token must not become a way to guess the password."""
-        limit = FailedLoginLimit(user.get_username())
-        if not limit.reserve():
-            raise Throttled(wait=limit.wait())
-        if not user.check_password(password):
-            raise ValidationError({field: ["That is not your current password."]})
-        limit.release()
+        confirm_password(user, password, field)
 
 
 class ChangePasswordView(AccountView):
@@ -292,6 +288,28 @@ class ConfirmEmailChangeView(PublicAuthView):
         serializer.is_valid(raise_exception=True)
         emails.confirm_email_change(serializer.validated_data["token"])
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class DeleteAccountView(AccountView):
+    """Delete the account. Tenants where the user is the only member are closed too."""
+
+    @extend_schema(
+        tags=["account"],
+        request=DeleteAccountSerializer,
+        responses={
+            200: DeleteAccountResponseSerializer,
+            400: OpenApiResponse(
+                description="Wrong password, or the only owner of a tenant with other "
+                "members (code: sole_owner)."
+            ),
+        },
+    )
+    def post(self, request):
+        serializer = DeleteAccountSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        self.check_password(request.user, serializer.validated_data["password"], "password")
+        closed = delete_account(request.user)
+        return Response({"closed_tenants": closed})
 
 
 class MeView(APIView):

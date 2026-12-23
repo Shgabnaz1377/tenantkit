@@ -248,7 +248,9 @@ test('picks dark mode on the Account page, and it stays after a reload', async (
   await signIn(page, 'alice')
   await page.goto('/account')
   await expect(page.locator('html')).toHaveCSS('color-scheme', 'light')
-  const light = await background()
+  // The default theme draws first; measure once the tenant's own has arrived.
+  const light = '#FFF7ED' // Acme's background in the demo seed.
+  await expect.poll(background).toBe(light)
   await page.getByLabel('Dark', { exact: true }).check()
   await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark')
   const dark = await background()

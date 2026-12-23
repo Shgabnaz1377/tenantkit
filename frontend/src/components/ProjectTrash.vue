@@ -12,15 +12,21 @@ const emit = defineEmits(['restored'])
 
 const open = ref(false)
 const items = ref([])
+const nextPage = ref(null)
 const error = ref('')
 const loaded = ref(false)
+// When a restore clashes with a live project's name: `{ id, name }` to restore as.
+const renaming = ref(null)
 
 const day = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
 
-async function load() {
+async function load({ more = false } = {}) {
   error.value = ''
   try {
-    items.value = (await api.get('/projects/trash/')).results
+    const page = more ? nextPage.value : 1
+    const data = await api.get(`/projects/trash/?page=${page}`)
+    items.value = more ? [...items.value, ...data.results] : data.results
+    nextPage.value = data.next ? page + 1 : null
     loaded.value = true
   } catch (e) {
     error.value = e.message
@@ -32,13 +38,17 @@ async function toggle() {
   if (open.value) await load()
 }
 
-async function restore(project) {
+async function restore(project, name = undefined) {
   error.value = ''
   try {
-    await api.post(`/projects/${project.id}/restore/`)
+    await api.post(`/projects/${project.id}/restore/`, name ? { name } : {})
+    renaming.value = null
     await load()
     emit('restored', project)
   } catch (e) {
+    if (e.status === 409 && e.data?.code === 'name_taken') {
+      renaming.value = { id: project.id, name: `${e.data.name} (restored)` }
+    }
     error.value = e.message
   }
 }
@@ -86,7 +96,23 @@ defineExpose({ load })
               {{ day.format(new Date(project.purge_at)) }}
             </p>
           </div>
-          <div v-if="canDelete(project)" class="list__actions">
+          <form
+            v-if="renaming?.id === project.id"
+            class="form form--row"
+            @submit.prevent="restore(project, renaming.name.trim())"
+          >
+            <input
+              v-model="renaming.name"
+              :aria-label="`New name for ${project.name}`"
+              maxlength="200"
+              required
+            />
+            <button class="button" type="submit">Restore as</button>
+            <button class="button button--ghost" type="button" @click="renaming = null">
+              Cancel
+            </button>
+          </form>
+          <div v-else-if="canDelete(project)" class="list__actions">
             <button class="button button--ghost" type="button" @click="restore(project)">
               Restore
             </button>
@@ -96,6 +122,14 @@ defineExpose({ load })
           </div>
         </li>
       </ul>
+      <button
+        v-if="nextPage"
+        class="button button--ghost"
+        type="button"
+        @click="load({ more: true })"
+      >
+        Show more
+      </button>
     </div>
   </section>
 </template>

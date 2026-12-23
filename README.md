@@ -698,15 +698,21 @@ The list, detail, edit and search endpoints see only live projects. The trash is
 The same people who may delete (the project's owner or a tenant admin) may restore
 or delete for good, and the Projects page offers Undo right after a delete.
 
-- Names are unique among live projects only: a partial unique constraint on
-  `(tenant, name) WHERE deleted_at IS NULL`. So a new project can reuse a trashed name.
-  Restoring then answers 409 `name_taken`, and the project has to be renamed first.
+- Names are unique among live projects only, in any case: a partial unique constraint
+  on `(tenant, lower(name)) WHERE deleted_at IS NULL`, so the database backs up the
+  API's check even under concurrent requests. A new project can therefore reuse a
+  trashed name. Restoring then answers 409 `name_taken`, and `restore/` takes an
+  optional `{"name": ...}` to bring it back under another name. The Trash panel offers
+  that name field when it happens.
 - Trashed projects don't count against the plan's `projects` limit, and restoring
   one checks it again.
 - The audit log tells the steps apart: `project.trashed`, `project.restored` and
   `project.deleted`, which is now only the final deletion (by a person, or by the
-  purge with `from_trash: true`). Webhook receivers that treated `project.deleted`
-  as "gone from the list" should listen for `project.trashed` too.
+  purge with `from_trash: true`). A migration adds `project.trashed` and
+  `project.restored` to every webhook endpoint that asked for `project.deleted`, so
+  existing receivers still hear about a delete when it happens.
+- The purge task carries on past a tenant whose purge fails (logging it), and
+  seeding ignores trashed copies of the welcome and demo projects.
 - Both exports include trashed projects, with their `deleted_at`.
 
 ## API overview
@@ -775,7 +781,7 @@ All endpoints are under `/api/`. "Tenant" means the one resolved from the subdom
 | `GET`/`PATCH`/`PUT` | `/projects/{id}/` | member | Read or update; another tenant's id returns 404 |
 | `DELETE` | `/projects/{id}/` | owner of project or tenant admin | Move to the trash |
 | `GET` | `/projects/trash/?page=` | member | Projects in the trash, with `deleted_by` and `purge_at` |
-| `POST` | `/projects/{id}/restore/` · `purge/` | owner of project or tenant admin | Take it out of the trash (409 if the name is taken) · delete it for good |
+| `POST` | `/projects/{id}/restore/` · `purge/` | owner of project or tenant admin | `{name?}` takes it out of the trash (409 if the name is taken) · delete it for good |
 
 Example:
 

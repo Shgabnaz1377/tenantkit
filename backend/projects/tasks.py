@@ -48,16 +48,21 @@ def purge_trashed_projects(days: int | None = None) -> dict[str, int]:
     cutoff = timezone.now() - timedelta(days=days)
     purged: dict[str, int] = {}
     for tenant in Tenant.objects.order_by("pk"):
-        with tenant_context(tenant), transaction.atomic():
-            old = list(Project.objects.filter(deleted_at__lt=cutoff))
-            for project in old:
-                record(
-                    tenant,
-                    Action.PROJECT_DELETED,
-                    target=project,
-                    data={"name": project.name, "status": project.status, "from_trash": True},
-                )
-                project.delete()
+        try:
+            with tenant_context(tenant), transaction.atomic():
+                old = list(Project.objects.filter(deleted_at__lt=cutoff))
+                for project in old:
+                    record(
+                        tenant,
+                        Action.PROJECT_DELETED,
+                        target=project,
+                        data={"name": project.name, "status": project.status, "from_trash": True},
+                    )
+                    project.delete()
+        except Exception:
+            # One tenant's trouble mustn't keep every other tenant's trash past its date.
+            logger.exception("Could not purge the trash of tenant %s", tenant.slug)
+            continue
         if old:
             purged[tenant.slug] = len(old)
     logger.info("Purged trashed projects: %s", purged or "none")

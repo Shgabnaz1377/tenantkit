@@ -47,3 +47,15 @@ class TrashedProjectSerializer(ProjectSerializer):
         from django.conf import settings
 
         return (project.deleted_at + timedelta(days=settings.PROJECT_TRASH_DAYS)).isoformat()
+
+
+class RestoreSerializer(serializers.Serializer):
+    name = serializers.CharField(
+        max_length=200, required=False, help_text="Restore under this name instead."
+    )
+
+    def validate_name(self, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError("Name cannot be blank.")
+        return value

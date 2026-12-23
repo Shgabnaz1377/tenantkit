@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.db import models
+from django.db.models.functions import Lower
 
 from tenancy.models import TenantScopedModel
 
@@ -36,9 +37,11 @@ class Project(TenantScopedModel):
     class Meta(TenantScopedModel.Meta):
         ordering = ["-created_at", "-id"]
         constraints = [
-            # Names are unique among live projects; the trash may hold an old one.
+            # Names are unique among live projects, in any case (as the API
+            # checks); the trash may hold an old one.
             models.UniqueConstraint(
-                fields=["tenant", "name"],
+                "tenant",
+                Lower("name"),
                 condition=models.Q(deleted_at__isnull=True),
                 name="unique_live_project_name_per_tenant",
             ),

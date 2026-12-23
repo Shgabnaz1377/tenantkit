@@ -17,7 +17,7 @@ from tenancy import plans
 from tenancy.mixins import TenantScopedViewMixin
 
 from .models import Project
-from .serializers import ProjectSerializer, TrashedProjectSerializer
+from .serializers import ProjectSerializer, RestoreSerializer, TrashedProjectSerializer
 
 # These see only projects in the trash; every other action sees only live ones.
 TRASH_ACTIONS = {"trash", "restore", "purge"}
@@ -67,9 +67,14 @@ class ProjectViewSet(TenantScopedViewMixin, viewsets.ModelViewSet):
         return queryset
 
     @transaction.atomic
+    def create(self, request, *args, **kwargs):
+        # The plan check takes the tenant lock before the serializer checks the
+        # name, so two requests can't both pass it with the same name.
+        plans.enforce(request.tenant, "projects")
+        return super().create(request, *args, **kwargs)
+
     def perform_create(self, serializer):
         # The tenant comes from the active context, never from the request body.
-        plans.enforce(self.request.tenant, "projects")
         project = serializer.save(owner=self.request.user)
         record(project.tenant, Action.PROJECT_CREATED, actor=self.request.user, target=project)
 
@@ -102,7 +107,7 @@ class ProjectViewSet(TenantScopedViewMixin, viewsets.ModelViewSet):
         return self.get_paginated_response(TrashedProjectSerializer(page, many=True).data)
 
     @extend_schema(
-        request=None,
+        request=RestoreSerializer,
         responses={
             200: ProjectSerializer,
             409: OpenApiResponse(description="A live project already has this name."),
@@ -111,21 +116,28 @@ class ProjectViewSet(TenantScopedViewMixin, viewsets.ModelViewSet):
     @action(detail=True, methods=["post"])
     @transaction.atomic
     def restore(self, request, pk=None):
-        """Take the project out of the trash. The project owner or a tenant admin."""
+        """Take the project out of the trash, optionally under a new ``name``.
+        The project owner or a tenant admin."""
         project = self.get_object()
-        live = Project.objects.filter(name__iexact=project.name, deleted_at__isnull=True)
-        if live.exists():
+        # Takes the tenant lock first, so the name check below can't race a create.
+        plans.enforce(request.tenant, "projects")
+        body = RestoreSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        name = body.validated_data.get("name") or project.name
+        if Project.objects.filter(name__iexact=name, deleted_at__isnull=True).exists():
             return Response(
                 {
-                    "detail": f"A project named “{project.name}” already exists. Rename it first.",
+                    "detail": f"There is already a project called “{name}”. "
+                    "Restore this one under another name.",
                     "code": "name_taken",
+                    "name": name,
                 },
                 status=status.HTTP_409_CONFLICT,
             )
-        plans.enforce(request.tenant, "projects")
+        project.name = name
         project.deleted_at = None
         project.deleted_by = None
-        project.save(update_fields=["deleted_at", "deleted_by", "updated_at"])
+        project.save(update_fields=["name", "deleted_at", "deleted_by", "updated_at"])
         record(request.tenant, Action.PROJECT_RESTORED, actor=request.user, target=project)
         return Response(ProjectSerializer(project).data)
 

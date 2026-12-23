@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { insertMention, mentionAt, suggest } from '../src/util/mentions.js'
+import { canMention, insertMention, mentionAt, suggest } from '../src/util/mentions.js'
 
 describe('mentionAt', () => {
   it('finds the @name being typed', () => {
@@ -12,6 +12,11 @@ describe('mentionAt', () => {
     expect(mentionAt('mail a@b', 8)).toBeNull()
     expect(mentionAt('hi @dave there', 14)).toBeNull()
     expect(mentionAt('no at here', 10)).toBeNull()
+  })
+
+  it('takes letters beyond ASCII, as the server does', () => {
+    expect(mentionAt('hola @josé', 10)).toEqual({ start: 5, query: 'josé' })
+    expect(mentionAt('é@bo', 4)).toBeNull() // Glued to a word: no mention.
   })
 
   it('not with the caret in the middle of a name', () => {
@@ -48,5 +53,15 @@ describe('insertMention', () => {
       text: '@dave and',
       caret: 6,
     })
+  })
+})
+
+describe('canMention', () => {
+  it('only names the server reads back whole', () => {
+    expect(canMention('dave')).toBe(true)
+    expect(canMention('zoë.k+1')).toBe(true)
+    expect(canMention('alice@acme')).toBe(false)
+    expect(canMention('dave.')).toBe(false)
+    expect(canMention('dave-')).toBe(false)
   })
 })

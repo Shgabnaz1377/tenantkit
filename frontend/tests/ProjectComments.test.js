@@ -139,6 +139,8 @@ describe('ProjectComments mention suggestions', () => {
     { username: 'alice', is_you: true },
     { username: 'dave', is_you: false },
     { username: 'daria', is_you: false },
+    { username: 'dan', is_you: false, is_active: false },
+    { username: 'dan@globex', is_you: false },
   ]
 
   async function typeAt(wrapper, text) {
@@ -156,6 +158,7 @@ describe('ProjectComments mention suggestions', () => {
     const box = await typeAt(wrapper, 'ping @da')
     expect(api.get).toHaveBeenLastCalledWith('/members/')
     const options = wrapper.findAll('[role="option"]')
+    // Not you, not a deactivated account, not a name that can't be mentioned.
     expect(options.map((o) => o.text())).toEqual(['@daria', '@dave'])
     expect(box.attributes('aria-expanded')).toBe('true')
 
@@ -178,6 +181,16 @@ describe('ProjectComments mention suggestions', () => {
     await box.trigger('keydown', { key: 'Escape' })
     expect(wrapper.get('[data-testid="mention-suggestions"]').isVisible()).toBe(false)
     expect(api.get).toHaveBeenCalledTimes(2) // The comments, then the members.
+  })
+
+  it('Enter that confirms an input method, or with a modifier, is not a pick', async () => {
+    const wrapper = await open()
+    api.get.mockResolvedValueOnce(members)
+    const box = await typeAt(wrapper, '@da')
+    await box.trigger('keydown', { key: 'Enter', isComposing: true })
+    await box.trigger('keydown', { key: 'Enter', shiftKey: true })
+    expect(box.element.value).toBe('@da')
+    expect(box.attributes('aria-expanded')).toBe('true')
   })
 
   it('typing still works if members cannot be loaded', async () => {

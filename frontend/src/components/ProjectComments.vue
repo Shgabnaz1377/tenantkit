@@ -78,7 +78,7 @@ async function remove(comment) {
 }
 
 // Split a body into text and @mentions, to show the mentions apart (as text: no HTML).
-const MENTION = /(?<![\w.+@-])@[\w.+-]*[\w+]/g
+const MENTION = /(?<![\p{L}\p{N}_.+@-])@[\p{L}\p{N}_.+-]*[\p{L}\p{N}_+]/gu
 function parts(body) {
   const out = []
   let last = 0

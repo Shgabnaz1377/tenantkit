@@ -3,7 +3,7 @@
 // Arrow keys move, Enter or Tab picks, Escape closes; a click picks too.
 import { computed, nextTick, ref, useId } from 'vue'
 import { api, session } from '../auth/session.js'
-import { insertMention, mentionAt, suggest } from '../util/mentions.js'
+import { canMention, insertMention, mentionAt, suggest } from '../util/mentions.js'
 
 const model = defineModel({ type: String, default: '' })
 defineOptions({ inheritAttrs: false })
@@ -20,13 +20,15 @@ async function loadNames() {
   const tenant = session.tenant
   if (loadedFor === tenant) return
   loadedFor = tenant
+  names.value = [] // Never offer another tenant's people.
   try {
     const members = await api.get('/members/')
-    if (session.tenant === tenant) {
-      names.value = members.filter((m) => !m.is_you).map((m) => m.username)
-    }
+    if (session.tenant !== tenant) throw new Error('switched')
+    names.value = members
+      .filter((m) => !m.is_you && m.is_active !== false && canMention(m.username))
+      .map((m) => m.username)
   } catch {
-    loadedFor = null // Try again next time; typing works without suggestions.
+    if (loadedFor === tenant) loadedFor = null // Ask again on the next @.
   }
 }
 
@@ -57,7 +59,9 @@ async function pick(name) {
 }
 
 function onKeydown(event) {
-  if (!showing.value) return
+  // Enter that confirms an input method's text (Japanese, Chinese…) is not a pick.
+  if (!showing.value || event.isComposing || event.keyCode === 229) return
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
   const count = options.value.length
   if (event.key === 'ArrowDown') active.value = (active.value + 1) % count
   else if (event.key === 'ArrowUp') active.value = (active.value - 1 + count) % count
@@ -81,7 +85,7 @@ function onKeydown(event) {
       :aria-activedescendant="showing ? `${listId}-${active}` : undefined"
       @input="look"
       @click="look"
-      @keyup="(e) => ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key) && look()"
+      @keyup="(e) => e.key !== 'Escape' && look()"
       @keydown="onKeydown"
       @blur="open = null"
     />

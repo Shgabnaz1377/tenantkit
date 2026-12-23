@@ -9,6 +9,7 @@ import {
   session,
 } from '../auth/session.js'
 import ExportData from '../components/ExportData.vue'
+import TwoFactorSettings from '../components/TwoFactorSettings.vue'
 import { fieldErrors } from '../api/client.js'
 
 const router = useRouter()
@@ -161,6 +162,8 @@ async function submitEmail() {
       </p>
       <button class="button" type="submit" :disabled="mailState.busy">Send link</button>
     </form>
+
+    <TwoFactorSettings />
 
     <h2>Your data</h2>
     <p class="muted small">

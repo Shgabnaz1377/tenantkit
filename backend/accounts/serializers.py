@@ -12,6 +12,7 @@ from tenancy.serializers import MembershipTenantSerializer
 from tenancy.services import create_tenant
 from tenancy.validators import validate_tenant_slug
 
+from . import two_factor
 from .emails import send_verification, verification_status
 from .models import SessionCutoff
 from .sessions import end_all_sessions
@@ -83,8 +84,32 @@ class LoginSerializer(serializers.Serializer):
         if user is None or not user.is_active:
             raise exceptions.AuthenticationFailed("Invalid username or password.")
         membership = _membership_or_403(user, _requested_slug(attrs, request))
+        if two_factor.is_enabled(user):
+            # The password was right; the session waits for a code.
+            slug = membership.tenant.slug if membership else None
+            return {
+                "two_factor_required": True,
+                "challenge": two_factor.login_challenge(user, slug),
+            }
         update_last_login(None, user)
         return {**issue_token_pair(user, membership), **_session_payload(user, membership)}
+
+
+class TwoFactorLoginSerializer(serializers.Serializer):
+    challenge = serializers.CharField(max_length=1024)
+    code = serializers.CharField(
+        max_length=32, help_text="From the authenticator app, or a recovery code."
+    )
+
+    def validate(self, attrs):
+        user, slug = two_factor.read_challenge(attrs["challenge"])
+        kind = two_factor.check_code(user, attrs["code"])
+        membership = _membership_or_403(user, slug)
+        update_last_login(None, user)
+        session = {**issue_token_pair(user, membership), **_session_payload(user, membership)}
+        if kind == "recovery":
+            session["recovery_codes_left"] = two_factor.recovery_codes_left(user)
+        return session
 
 
 class TenantRefreshSerializer(serializers.Serializer):
@@ -281,6 +306,50 @@ class SessionResponseSerializer(serializers.Serializer):
 
 class LoginResponseSerializer(SessionResponseSerializer):
     refresh = serializers.CharField(help_text="SSO refresh token, valid for every tenant.")
+
+
+class TwoFactorChallengeSerializer(serializers.Serializer):
+    two_factor_required = serializers.BooleanField()
+    challenge = serializers.CharField(
+        help_text="Send it to /auth/login/2fa/ with a code, within 5 minutes."
+    )
+
+
+class TwoFactorLoginResponseSerializer(LoginResponseSerializer):
+    recovery_codes_left = serializers.IntegerField(
+        required=False, help_text="Only when a recovery code was used."
+    )
+
+
+class TwoFactorSetupSerializer(serializers.Serializer):
+    password = serializers.CharField(write_only=True, trim_whitespace=False)
+
+
+class TwoFactorSetupResponseSerializer(serializers.Serializer):
+    secret = serializers.CharField(help_text="Base32 key to type into the authenticator app.")
+    otpauth_uri = serializers.CharField(help_text="The same key as an otpauth:// URI (QR code).")
+
+
+class TwoFactorCodeSerializer(serializers.Serializer):
+    code = serializers.CharField(max_length=32)
+
+
+class TwoFactorConfirmSerializer(TwoFactorCodeSerializer):
+    pass
+
+
+class TwoFactorDisableSerializer(serializers.Serializer):
+    password = serializers.CharField(write_only=True, trim_whitespace=False)
+    code = serializers.CharField(max_length=32)
+
+
+class RecoveryCodesResponseSerializer(serializers.Serializer):
+    recovery_codes = serializers.ListField(child=serializers.CharField())
+
+
+class TwoFactorStatusSerializer(serializers.Serializer):
+    enabled = serializers.BooleanField()
+    recovery_codes_left = serializers.IntegerField()
 
 
 class MeResponseSerializer(serializers.Serializer):

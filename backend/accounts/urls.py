@@ -11,14 +11,21 @@ from .views import (
     MeView,
     PasswordResetConfirmView,
     PasswordResetRequestView,
+    RecoveryCodesView,
     RefreshView,
     ResendVerificationView,
     SignupView,
+    TwoFactorConfirmView,
+    TwoFactorDisableView,
+    TwoFactorLoginView,
+    TwoFactorSetupView,
+    TwoFactorStatusView,
     VerifyEmailView,
 )
 
 urlpatterns = [
     path("login/", LoginView.as_view(), name="auth-login"),
+    path("login/2fa/", TwoFactorLoginView.as_view(), name="auth-login-2fa"),
     path("refresh/", RefreshView.as_view(), name="auth-refresh"),
     path("signup/", SignupView.as_view(), name="auth-signup"),
     path("logout/", LogoutView.as_view(), name="auth-logout"),
@@ -36,4 +43,9 @@ urlpatterns = [
     path("email/confirm/", ConfirmEmailChangeView.as_view(), name="account-email-confirm"),
     path("account/delete/", DeleteAccountView.as_view(), name="account-delete"),
     path("account/export/", ExportAccountView.as_view(), name="account-export"),
+    path("2fa/", TwoFactorStatusView.as_view(), name="account-2fa"),
+    path("2fa/setup/", TwoFactorSetupView.as_view(), name="account-2fa-setup"),
+    path("2fa/confirm/", TwoFactorConfirmView.as_view(), name="account-2fa-confirm"),
+    path("2fa/disable/", TwoFactorDisableView.as_view(), name="account-2fa-disable"),
+    path("2fa/recovery-codes/", RecoveryCodesView.as_view(), name="account-2fa-recovery-codes"),
 ]

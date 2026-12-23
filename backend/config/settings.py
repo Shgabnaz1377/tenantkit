@@ -170,6 +170,8 @@ REST_FRAMEWORK = {
         "auth_refresh": os.environ.get("THROTTLE_AUTH_REFRESH", "300/min"),
         # Exports read a whole tenant (or account) at once.
         "export": os.environ.get("THROTTLE_EXPORT", "10/hour"),
+        # Wrong two-factor codes, per username. Far below what a 6-digit code needs.
+        "two_factor_failures": os.environ.get("THROTTLE_TWO_FACTOR_FAILURES", "20/hour"),
     },
     # How many reverse proxies sit in front of Django. 0 means "use REMOTE_ADDR",
     # which is the only safe default: X-Forwarded-For is client-controlled.
@@ -217,6 +219,9 @@ INVITATION_EXPIRY_DAYS = env_int("INVITATION_EXPIRY_DAYS", 14)
 SIGNUP_ENABLED = env_bool("SIGNUP_ENABLED", default=True)
 
 AUDIT_RETENTION_DAYS = env_int("AUDIT_RETENTION_DAYS", 365)
+
+# The name authenticator apps show next to the code.
+TWO_FACTOR_ISSUER = os.environ.get("TWO_FACTOR_ISSUER", "tenantkit")
 
 # Days a closed tenant's data is kept (and can be reopened in the admin) before purging.
 TENANT_PURGE_AFTER_DAYS = env_int("TENANT_PURGE_AFTER_DAYS", 30)

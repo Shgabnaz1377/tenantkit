@@ -1,0 +1,113 @@
+"""Import projects from CSV: check every row, then make all of them or none.
+
+The file needs a header row. ``name`` is required; ``description`` and
+``status`` are optional columns (status defaults to active). Other columns
+are an error rather than silently dropped, so a typo in a header doesn't
+lose a column. A UTF-8 byte-order mark (as spreadsheets write) is ignored.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+from collections import Counter
+from dataclasses import dataclass, field
+
+from django.conf import settings
+from django.db.models.functions import Lower
+
+from .models import Project
+
+COLUMNS = ("name", "description", "status")
+NAME_MAX = Project._meta.get_field("name").max_length
+
+
+class FileError(Exception):
+    """The file as a whole can't be read (no header, too many rows...)."""
+
+
+@dataclass
+class Row:
+    line: int
+    name: str
+    description: str
+    status: str
+    errors: list[str] = field(default_factory=list)
+
+    def as_dict(self) -> dict:
+        return {
+            "line": self.line,
+            "name": self.name,
+            "description": self.description,
+            "status": self.status,
+            "errors": self.errors,
+        }
+
+
+def parse(text: str) -> list[Row]:
+    """Rows of ``text``, each with its own errors. Raises ``FileError``."""
+    text = text.removeprefix("\ufeff")
+    reader = csv.reader(io.StringIO(text, newline=""))
+    try:
+        header = next(reader)
+    except StopIteration:
+        raise FileError("The file is empty. Its first line must name the columns.") from None
+    except csv.Error as exc:
+        raise FileError(f"This isn't a readable CSV file: {exc}.") from None
+    columns = [column.strip().lower() for column in header]
+    unknown = [c for c in columns if c not in COLUMNS]
+    if unknown:
+        raise FileError(
+            f"Unknown column(s): {', '.join(unknown)}. Use name, description and status."
+        )
+    if "name" not in columns:
+        raise FileError("The first line must name the columns, and one must be 'name'.")
+    if len(set(columns)) != len(columns):
+        raise FileError("A column is named twice.")
+
+    limit = settings.PROJECT_IMPORT_MAX_ROWS
+    rows: list[Row] = []
+    try:
+        for values in reader:
+            if not any(value.strip() for value in values):
+                continue  # Blank lines, often at the end.
+            if len(rows) == limit:
+                raise FileError(f"Import at most {limit} projects at a time.")
+            line = reader.line_num
+            record = dict(zip(columns, (v.strip() for v in values), strict=False))
+            row = Row(
+                line=line,
+                name=record.get("name", ""),
+                description=record.get("description", ""),
+                status=(record.get("status") or Project.Status.ACTIVE).lower(),
+            )
+            if len(values) > len(columns):
+                row.errors.append("This line has more values than there are columns.")
+            rows.append(row)
+    except csv.Error as exc:
+        raise FileError(f"Line {reader.line_num} can't be read: {exc}.") from None
+    if not rows:
+        raise FileError("The file has a header but no projects.")
+    return rows
+
+
+def check(rows: list[Row]) -> bool:
+    """Add each row's errors, against the file and the live projects. True if none."""
+    names = Counter(row.name.lower() for row in rows if row.name)
+    taken = set(
+        Project.objects.annotate(lower_name=Lower("name"))
+        .filter(deleted_at__isnull=True, lower_name__in=list(names))
+        .values_list("lower_name", flat=True)
+    )
+    for row in rows:
+        if not row.name:
+            row.errors.append("A name is needed.")
+        elif len(row.name) > NAME_MAX:
+            row.errors.append(f"Names can be at most {NAME_MAX} characters.")
+        elif row.name.lower() in taken:
+            row.errors.append("A project with this name already exists.")
+        elif names[row.name.lower()] > 1:
+            row.errors.append("Another line in this file has the same name.")
+        if row.status not in Project.Status.values:
+            row.errors.append(f"Status must be one of: {', '.join(Project.Status.values)}.")
+    return not any(row.errors for row in rows)

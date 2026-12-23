@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { api, canManageTenant, session } from '../auth/session.js'
 import ProjectTrash from '../components/ProjectTrash.vue'
+import ProjectImport from '../components/ProjectImport.vue'
 
 const STATUSES = ['active', 'done', 'archived']
 const ORDERINGS = [
@@ -328,6 +329,7 @@ watch([filter, ordering], restart)
       />
       <button class="button" type="submit">Add</button>
     </form>
+    <ProjectImport @imported="restart" />
 
     <p v-if="error" class="alert" role="alert">{{ error }}</p>
     <div v-if="trashed" class="notice inline" role="status" data-testid="trashed">

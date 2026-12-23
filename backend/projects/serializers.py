@@ -92,3 +92,27 @@ class BulkSerializer(serializers.Serializer):
 
 class BulkResultSerializer(serializers.Serializer):
     results = ProjectSerializer(many=True)
+
+
+class ImportSerializer(serializers.Serializer):
+    csv = serializers.CharField(
+        trim_whitespace=False,
+        help_text="CSV text with a header row: name (required), description, status.",
+    )
+    dry_run = serializers.BooleanField(
+        default=False, help_text="Check every row and say what would be made; make nothing."
+    )
+
+
+class ImportRowSerializer(serializers.Serializer):
+    line = serializers.IntegerField(help_text="Line in the file (the header is line 1).")
+    name = serializers.CharField()
+    description = serializers.CharField()
+    status = serializers.CharField()
+    errors = serializers.ListField(child=serializers.CharField())
+
+
+class ImportResultSerializer(serializers.Serializer):
+    dry_run = serializers.BooleanField()
+    created = serializers.IntegerField(help_text="Projects made (0 on a dry run).")
+    rows = ImportRowSerializer(many=True)

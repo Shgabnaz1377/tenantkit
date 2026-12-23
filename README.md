@@ -758,6 +758,23 @@ uses it for the ticked projects, with Undo after a bulk trash.
   `bulk: true` in the event's data. Every save bumps its ETag.
 - It takes `Idempotency-Key`, so a retried bulk request isn't done twice.
 
+**CSV import.** `POST /api/projects/import/` takes `{csv, dry_run?}`: CSV text whose
+first line names the columns, `name` (required), and optionally `description` and
+`status` (`projects/importer.py`). The Projects page has an Import CSV panel that
+previews the file with a dry run, then imports it in one click.
+
+- Every line is checked before anything is made: a name is needed, at most 200
+  characters, not used by a live project (in any case) or by another line, and the
+  status must be known. If any line is wrong, nothing is made, and the answer is 400
+  `invalid_rows` with every line and its errors, by line number in the file.
+- A file that can't be read (no header, an unknown column, a column named twice,
+  more than `PROJECT_IMPORT_MAX_ROWS` lines, default 1000) is 400 `unreadable_file`.
+  Unknown columns are refused rather than dropped, so a typo in a header doesn't
+  silently lose a column. A byte-order mark, as spreadsheets write, is fine.
+- The plan's project limit counts the whole file, on a dry run too.
+- Each project made is audited as `project.created` with `import: true`, and the
+  request takes `Idempotency-Key`.
+
 ### Edits that cross: ETags on projects
 
 Two people editing the same project shouldn't silently overwrite each other. Every
@@ -788,7 +805,7 @@ made. If it sends an `Idempotency-Key` header (any unique string, such as a UUID
 retries with the same key, the retry gets the first answer back, with
 `Idempotent-Replayed: true`, and nothing is made twice (`idempotency/mixins.py`).
 
-- Project create, restore and bulk changes take it. Views opt in through `idempotent_actions`.
+- Project create, restore, bulk changes and CSV import take it. Views opt in through `idempotent_actions`.
   Answers that show a secret once (new API keys, webhook secrets, invite links)
   deliberately don't, since keeping the answer would store the secret.
 - Keys are per sender (each user and each API key) and tenant, and are kept for
@@ -874,6 +891,7 @@ All endpoints are under `/api/`. "Tenant" means the one resolved from the subdom
 | `POST` | `/projects/` | member | Create (`name` is unique per tenant, case-insensitive). Takes `Idempotency-Key` |
 | `GET`/`PATCH`/`PUT` | `/projects/{id}/` | member | Read or update; another tenant's id returns 404. Sends an `ETag`; honours `If-Match` (412 when stale) and `If-None-Match` (304) |
 | `DELETE` | `/projects/{id}/` | owner of project or tenant admin | Move to the trash; honours `If-Match` |
+| `POST` | `/projects/import/` | member | `{csv, dry_run?}`: make projects from CSV, all or none |
 | `POST` | `/projects/bulk/` | member (trash, restore: owner of each project or admin) | `{ids, action: set_status\|trash\|restore, status?}` for up to 100, all or nothing |
 | `GET` | `/projects/trash/?page=` | member | Projects in the trash, with `deleted_by` and `purge_at` |
 | `POST` | `/projects/{id}/restore/` · `purge/` | owner of project or tenant admin | `{name?}` takes it out of the trash (409 if the name is taken) · delete it for good |

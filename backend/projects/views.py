@@ -21,11 +21,13 @@ from tenancy import plans
 from tenancy.mixins import TenantScopedViewMixin
 from tenancy.models import Tenant
 
-from . import preconditions
+from . import importer, preconditions
 from .models import Project
 from .serializers import (
     BulkResultSerializer,
     BulkSerializer,
+    ImportResultSerializer,
+    ImportSerializer,
     ProjectSerializer,
     RestoreSerializer,
     TrashedProjectSerializer,
@@ -103,7 +105,7 @@ class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewS
     ordering_fields = ["name", "created_at", "updated_at", "status"]
     permission_classes = [*TenantScopedViewMixin.permission_classes, CanDeleteProject]
     allow_api_keys = True
-    idempotent_actions = frozenset({"create", "restore", "bulk"})
+    idempotent_actions = frozenset({"create", "restore", "bulk", "import_csv"})
 
     def get_queryset(self):
         trashed = self.action in TRASH_ACTIONS
@@ -313,6 +315,67 @@ class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewS
                     data={"bulk": True},
                 )
         return Response({"results": ProjectSerializer(projects, many=True).data})
+
+    @extend_schema(
+        request=ImportSerializer,
+        parameters=[IDEMPOTENCY_KEY],
+        responses={
+            200: ImportResultSerializer,
+            201: ImportResultSerializer,
+            400: OpenApiResponse(
+                description="The file can't be read (detail), or some rows are wrong "
+                "(code invalid_rows, with every row and its errors)."
+            ),
+        },
+    )
+    @action(detail=False, methods=["post"], url_path="import")
+    @transaction.atomic
+    def import_csv(self, request):
+        """Make projects from CSV text: all of them, or none if any row is wrong.
+
+        Send ``dry_run: true`` first to see every row and its errors without
+        making anything. The plan's project limit counts the whole file."""
+        body = ImportSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        dry_run = body.validated_data["dry_run"]
+        try:
+            rows = importer.parse(body.validated_data["csv"])
+        except importer.FileError as exc:
+            return Response(
+                {"detail": str(exc), "code": "unreadable_file"}, status=status.HTTP_400_BAD_REQUEST
+            )
+        # On a dry run too, so the preview says if the plan has no room. It also
+        # takes the tenant lock, so the name check below can't race a create.
+        plans.enforce(request.tenant, "projects", adding=len(rows))
+        ok = importer.check(rows)
+        result = {"dry_run": dry_run, "created": 0, "rows": [r.as_dict() for r in rows]}
+        if not ok:
+            return Response(
+                {
+                    "detail": "Some lines need fixing. Nothing was imported.",
+                    "code": "invalid_rows",
+                    **result,
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if dry_run:
+            return Response(result)
+        for row in rows:
+            project = Project.objects.create(
+                name=row.name,
+                description=row.description,
+                status=row.status,
+                owner=request.user,
+            )
+            record(
+                request.tenant,
+                Action.PROJECT_CREATED,
+                actor=request.user,
+                target=project,
+                data={"import": True},
+            )
+        result["created"] = len(rows)
+        return Response(result, status=status.HTTP_201_CREATED)
 
     @staticmethod
     def _bulk_refusal(code: int, name: str, detail: str, ids: list[int]) -> Response:

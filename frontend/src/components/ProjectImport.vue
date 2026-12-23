@@ -1,0 +1,112 @@
+<script setup>
+import { computed, ref } from 'vue'
+import { api } from '../auth/session.js'
+import { readText } from '../util/readText.js'
+
+// Import projects from a CSV file: a dry run first shows every row and its
+// errors, then one click makes them all (the API makes all or none).
+const emit = defineEmits(['imported'])
+
+const open = ref(false)
+const text = ref('')
+const fileName = ref('')
+const rows = ref([])
+const error = ref('')
+const busy = ref(false)
+const done = ref('')
+const ready = computed(() => rows.value.length > 0 && rows.value.every((r) => !r.errors.length))
+const wrong = computed(() => rows.value.filter((r) => r.errors.length).length)
+
+function reset() {
+  text.value = ''
+  fileName.value = ''
+  rows.value = []
+  error.value = ''
+}
+
+async function send(dryRun) {
+  busy.value = true
+  error.value = ''
+  try {
+    const result = await api.post('/projects/import/', { csv: text.value, dry_run: dryRun })
+    rows.value = result.rows
+    return result
+  } catch (e) {
+    rows.value = e.data?.rows ?? []
+    error.value = e.message
+    return null
+  } finally {
+    busy.value = false
+  }
+}
+
+async function onFile(event) {
+  const [file] = event.target.files ?? []
+  event.target.value = '' // Picking the same file again still fires change.
+  if (!file) return
+  reset()
+  done.value = ''
+  fileName.value = file.name
+  text.value = await readText(file)
+  await send(true)
+}
+
+async function importAll() {
+  const result = await send(false)
+  if (!result) return
+  done.value = `Imported ${result.created} project${result.created === 1 ? '' : 's'}.`
+  reset()
+  emit('imported')
+}
+</script>
+
+<template>
+  <div class="project-import">
+    <button class="button button--ghost" type="button" :aria-expanded="open" @click="open = !open">
+      Import CSV
+    </button>
+    <p v-if="done" class="notice" role="status" data-testid="import-done">{{ done }}</p>
+    <section v-if="open" class="panel" aria-label="Import projects">
+      <p class="muted small">
+        A CSV file whose first line names the columns: <code>name</code>, and optionally
+        <code>description</code> and <code>status</code> (active, done or archived). Nothing is made
+        until you confirm, and then every line or none.
+      </p>
+      <label>
+        CSV file
+        <input type="file" name="import_file" accept=".csv,text/csv" @change="onFile" />
+      </label>
+      <p v-if="error" class="alert" role="alert">{{ error }}</p>
+      <template v-if="rows.length">
+        <p class="small">
+          {{ fileName }}: {{ rows.length }} line{{ rows.length === 1 ? '' : 's'
+          }}<template v-if="wrong">, {{ wrong }} to fix</template>.
+        </p>
+        <table class="table" data-testid="import-preview">
+          <thead>
+            <tr>
+              <th scope="col">Line</th>
+              <th scope="col">Name</th>
+              <th scope="col">Status</th>
+              <th scope="col">Problems</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in rows" :key="row.line" :class="{ 'row--error': row.errors.length }">
+              <td>{{ row.line }}</td>
+              <td>{{ row.name }}</td>
+              <td>{{ row.status }}</td>
+              <td>{{ row.errors.join(' ') || 'OK' }}</td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="form__actions">
+          <button class="button" type="button" :disabled="!ready || busy" @click="importAll">
+            Import {{ rows.length }} project{{ rows.length === 1 ? '' : 's' }}
+          </button>
+          <button class="button button--ghost" type="button" @click="reset">Cancel</button>
+        </div>
+      </template>
+    </section>
+  </div>
+</template>

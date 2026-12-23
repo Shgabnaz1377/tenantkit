@@ -11,7 +11,8 @@ from .models import Delivery
 logger = logging.getLogger(__name__)
 
 
-@shared_task
+# Killed well before the lease runs out, in case a send hangs where no timeout reaches.
+@shared_task(time_limit=int(dispatch.LEASE.total_seconds()) - 60)
 def deliver_webhook(delivery_id: int) -> str | None:
     """One attempt at one delivery. Failures are retried by the sweep below."""
     delivery = dispatch.attempt(delivery_id)

@@ -404,15 +404,21 @@ and every event in the tenant's audit log is sent to them as a signed JSON `POST
 
   The secret (`whsec_...`) is shown when the endpoint is made or rotated, never again.
 - Any 2xx is a success. Anything else, including redirects (never followed) and
-  timeouts (`WEBHOOK_TIMEOUT`, 5 s), is retried after 1 min, 5 min, 30 min, 2 h and 8 h,
-  then marked failed. Retries are driven from the database by a Celery beat task that
-  runs every minute, so they survive a restarted worker, and a short lease stops two
-  workers sending the same delivery. After `WEBHOOK_DISABLE_AFTER_FAILURES` (30) failed
-  attempts in a row the endpoint turns itself off (audited as `webhook.disabled`);
-  turning it on again starts afresh.
+  timeouts, is retried after 1 min, 5 min, 30 min, 2 h and 8 h, then marked failed.
+  `WEBHOOK_TIMEOUT` (5 s) bounds each network step and three times that the whole
+  request, so a receiver that drips its answer can't hold a worker. Retries are driven
+  from the database by a Celery beat task that runs every minute, so they survive a
+  restarted worker, and a five-minute lease stops two workers sending the same
+  delivery. After `WEBHOOK_DISABLE_AFTER_FAILURES` (30) failed attempts in a row the
+  endpoint turns itself off (audited as `webhook.disabled`); turning it on again starts
+  afresh. Turning an endpoint off fails its pending deliveries, so turning it back on
+  doesn't send a backlog. Nothing is sent for a closed or suspended tenant.
+- Queueing a webhook never undoes the change being audited: if it fails, the error is
+  logged and the change still goes through.
 - **Requests can't reach internal hosts.** URLs must be `https`, with no user name or
   password. Every address the host resolves to must be public (no loopback, private,
-  link-local such as cloud metadata, or reserved ranges), and the connection goes to
+  link-local such as cloud metadata, or reserved ranges, nor IPv6 forms that wrap one:
+  IPv4-mapped, NAT64, 6to4, Teredo), and the connection goes to
   the address that was checked, with the certificate still verified for the host name,
   so a second DNS answer can't swap in a private address. `WEBHOOK_ALLOW_HTTP` and
   `WEBHOOK_ALLOW_PRIVATE` lift these rules for local development; `check --deploy`

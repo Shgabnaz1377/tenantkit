@@ -17,6 +17,16 @@ class EndpointAdmin(admin.ModelAdmin):
     def has_add_permission(self, request):
         return False  # Made in the app, which shows the secret once.
 
+    def save_model(self, request, obj, form, change):
+        from . import dispatch
+
+        if "is_active" in form.changed_data:
+            if obj.is_active:  # Turned back on: a fresh start, as in the app.
+                obj.failure_streak, obj.disabled_at = 0, None
+            else:
+                dispatch.stop_pending(obj, "The webhook was turned off.")
+        super().save_model(request, obj, form, change)
+
 
 @admin.register(Delivery)
 class DeliveryAdmin(admin.ModelAdmin):

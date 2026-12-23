@@ -2,6 +2,7 @@
 
 import json
 import threading
+import time
 from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -338,6 +339,19 @@ class _Receiver(BaseHTTPRequestHandler):
     def do_POST(self):
         length = int(self.headers["Content-Length"])
         type(self).received.append((self.path, dict(self.headers), self.rfile.read(length)))
+        if self.path.startswith("/drip"):
+            self.send_response(200)
+            self.end_headers()
+            for _ in range(20):
+                self.wfile.write(b"x")
+                self.wfile.flush()
+                time.sleep(0.3)
+            return
+        if self.path.startswith("/nul"):
+            self.send_response(500)
+            self.end_headers()
+            self.wfile.write(b"bad\x00body")
+            return
         status = 302 if self.path.startswith("/redirect") else 204
         self.send_response(status)
         if status == 302:
@@ -424,3 +438,123 @@ def test_deploy_check_warns_about_dev_settings(settings):
     settings.WEBHOOK_ALLOW_PRIVATE = True
     ids = [m.id for m in checks.run_checks(include_deployment_checks=True, tags=["security"])]
     assert "webhooks.W001" in ids and "webhooks.W002" not in ids
+
+
+class TestNetEdges:
+    def test_non_ascii_urls_are_encoded(self, receiver):
+        assert net.check_url("https://bücher.example/ü?q=é")[1:] == (
+            "xn--bcher-kva.example",
+            443,
+            "/%C3%BC?q=%C3%A9",
+        )
+        assert net.post(f"http://{receiver}/hoo%6b/ü", b"{}", {}).ok
+        assert _Receiver.received[0][0] == "/hoo%6b/%C3%BC"
+
+    def test_nul_bytes_in_answers_are_dropped(self, receiver):
+        result = net.post(f"http://{receiver}/nul", b"{}", {})
+        assert result.status == 500 and result.body == "badbody"
+
+    def test_a_dripping_answer_is_cut_off(self, receiver, settings):
+        settings.WEBHOOK_TIMEOUT = 1
+        started = time.monotonic()
+        result = net.post(f"http://{receiver}/drip", b"{}", {})
+        assert time.monotonic() - started < 5
+        assert result.status is None and "longer than 3" in result.error
+
+    def test_unexpected_errors_become_failed_attempts(self, receiver, monkeypatch):
+        def boom(*args, **kwargs):
+            raise ValueError("odd")
+
+        monkeypatch.setattr(net.http.client.HTTPConnection, "request", boom)
+        assert net.post(f"http://{receiver}/", b"{}", {}).error == "ValueError: odd"
+
+    @pytest.mark.parametrize(
+        "ip",
+        [
+            "64:ff9b::a9fe:a9fe",  # NAT64 of 169.254.169.254
+            "64:ff9b:1::1",
+            "2002:a00:1::1",  # 6to4 of 10.0.0.1
+            "::10.0.0.1",
+            "2001:0:4136:e378:8000:63bf:3fff:fdd2",  # Teredo
+            "fe80::1%eth0",
+            "224.0.0.1",
+        ],
+    )
+    def test_ipv6_wrappers_of_private_addresses_are_refused(self, ip):
+        assert not net._allowed_ip(ip)
+
+    def test_public_addresses_pass(self):
+        assert net._allowed_ip("93.184.216.34")
+        assert net._allowed_ip("64:ff9b::5db8:d822")  # NAT64 of a public address
+        assert net._allowed_ip("2606:4700::1111")
+
+
+@pytest.mark.django_db
+class TestDeliveryEdges:
+    def test_webhook_trouble_never_undoes_the_audited_change(self, owner, monkeypatch, caplog):
+        add(owner)
+
+        def boom(*args, **kwargs):
+            raise RuntimeError("db trouble")
+
+        monkeypatch.setattr(dispatch, "create", boom)
+        response = owner.post("/api/projects/", {"name": "Apollo"}, format="json")
+        assert response.status_code == 201
+        assert AuditEvent.all_tenants.filter(action="project.created").exists()
+        assert "Could not queue webhooks" in caplog.text
+
+    def test_a_crashed_attempt_still_counts(self, owner, sent):
+        hook = add(owner, events=["project.created"])
+        endpoint = Endpoint.all_tenants.get(pk=hook["id"])
+        delivery = dispatch.create(endpoint, "ping", {})
+        Delivery.all_tenants.filter(pk=delivery.pk).update(attempts=dispatch.MAX_ATTEMPTS)
+        assert dispatch.attempt(delivery.pk) is None
+        assert tasks.retry_webhook_deliveries() == 0
+        delivery.refresh_from_db()
+        assert delivery.status == "failed" and sent.requests == []
+
+    def test_turning_off_fails_what_is_pending(self, owner, sent):
+        hook = add(owner, events=["project.created"])
+        endpoint = Endpoint.all_tenants.get(pk=hook["id"])
+        delivery = dispatch.create(endpoint, "ping", {})
+        owner.patch(f"{HOOKS}{hook['id']}/", {"is_active": False}, format="json")
+        delivery.refresh_from_db()
+        assert delivery.status == "failed" and delivery.error == "The webhook was turned off."
+        owner.patch(f"{HOOKS}{hook['id']}/", {"is_active": True}, format="json")
+        assert tasks.retry_webhook_deliveries() == 0
+
+    def test_nothing_goes_out_for_an_inactive_tenant(self, owner, acme, sent, on_commit):
+        hook = add(owner, events=["project.created"])
+        endpoint = Endpoint.all_tenants.get(pk=hook["id"])
+        delivery = dispatch.create(endpoint, "ping", {})
+        type(acme).objects.filter(pk=acme.pk).update(is_active=False)
+        assert dispatch.attempt(delivery.pk) is None
+        assert tasks.retry_webhook_deliveries() == 0
+        acme.refresh_from_db()
+        with on_commit():
+            record(acme, Action.PROJECT_CREATED, data={})
+        assert Delivery.all_tenants.count() == 1 and sent.requests == []
+
+    def test_admin_turning_on_resets_failures(self, owner, rf):
+        from django.contrib.admin.sites import site
+
+        hook = add(owner, events=["project.created"])
+        endpoint = Endpoint.all_tenants.get(pk=hook["id"])
+        Endpoint.all_tenants.filter(pk=endpoint.pk).update(
+            is_active=False, failure_streak=30, disabled_at=timezone.now()
+        )
+        endpoint.refresh_from_db()
+        model_admin = site._registry[Endpoint]
+
+        class Form:
+            changed_data = ["is_active"]
+
+        endpoint.is_active = True
+        model_admin.save_model(rf.post("/"), endpoint, Form(), change=True)
+        endpoint.refresh_from_db()
+        assert endpoint.is_active and endpoint.failure_streak == 0 and endpoint.disabled_at is None
+        pending = dispatch.create(endpoint, "ping", {})
+        endpoint.is_active = False
+        model_admin.save_model(rf.post("/"), endpoint, Form(), change=True)
+        pending.refresh_from_db()
+        assert pending.status == "failed"

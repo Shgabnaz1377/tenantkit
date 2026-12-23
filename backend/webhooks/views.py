@@ -76,6 +76,8 @@ class EndpointViewSet(TenantScopedViewMixin, viewsets.ModelViewSet):
         if serializer.validated_data.get("is_active") and not serializer.instance.is_active:
             extra = {"failure_streak": 0, "disabled_at": None}  # Turned back on: fresh start.
         endpoint = serializer.save(**extra)
+        if before["is_active"] and not endpoint.is_active:
+            dispatch.stop_pending(endpoint, "The webhook was turned off.")
         changed = {f: getattr(endpoint, f) for f in before if getattr(endpoint, f) != before[f]}
         if changed:
             record(

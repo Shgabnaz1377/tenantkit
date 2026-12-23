@@ -25,3 +25,8 @@ frontend/coverage/
 .DS_Store
 Thumbs.db
 coverage.xml
+
+# Playwright
+frontend/playwright-report/
+frontend/test-results/
+backend/e2e.sqlite3

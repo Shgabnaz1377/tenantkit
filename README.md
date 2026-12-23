@@ -506,6 +506,23 @@ cd frontend && npm test
 make lint              # ruff, plus ESLint and Prettier on the frontend
 ```
 
+End-to-end tests drive the real app in Chromium through Vite's proxy, against a real
+Django server with the demo data. They start both servers themselves and reset their
+own database each run (a throwaway SQLite file unless `E2E_DATABASE_URL` is set):
+
+```bash
+cd frontend
+npx playwright install chromium        # once
+E2E_PYTHON=../backend/.venv/bin/python npm run test:e2e
+```
+
+They check that one sign-in reaches two tenants and the app re-themes on a switch, that
+a project made in one tenant never shows in the other, that a token for one tenant is
+refused for another, and that an invited person can accept and join, with the join
+showing in the inviting tenant's activity log. CI runs them on PostgreSQL as an ordinary
+role (created by the same init script docker compose uses), so row-level security is
+on.
+
 The backend suite covers:
 
 - **Isolation**: the scoped manager fails closed; querysets, `get`, bulk update and

@@ -4,7 +4,7 @@ import prettier from 'eslint-config-prettier'
 import globals from 'globals'
 
 export default [
-  { ignores: ['dist/**', 'coverage/**'] },
+  { ignores: ['dist/**', 'coverage/**', 'playwright-report/**', 'test-results/**'] },
   js.configs.recommended,
   ...pluginVue.configs['flat/recommended'],
   prettier,
@@ -20,7 +20,7 @@ export default [
     },
   },
   {
-    files: ['tests/**', 'vite.config.js', 'eslint.config.js'],
+    files: ['tests/**', 'e2e/**', 'vite.config.js', 'eslint.config.js', 'playwright.config.js'],
     languageOptions: { globals: { ...globals.node } },
   },
 ]

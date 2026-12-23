@@ -15,7 +15,7 @@ the policy steps aside, because that code has explicitly chosen to work
 across tenants through ``all_tenants``.
 
 PostgreSQL skips RLS for superusers and roles with BYPASSRLS, so the app
-must connect as an ordinary role. The ``tenancy.W001`` system check warns
+must connect as an ordinary role. The ``tenancy.E001`` system check fails
 when it doesn't.
 
 Add RLS to a new tenant-scoped table with a migration::

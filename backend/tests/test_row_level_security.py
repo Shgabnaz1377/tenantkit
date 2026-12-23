@@ -122,6 +122,28 @@ class TestPolicy:
         finally:
             deactivate(token)
 
+    def test_server_side_cursor_still_gets_the_setting(self, acme):
+        # .iterator() uses a named (server-side) cursor on PostgreSQL. The setting
+        # must still really be sent, not just DECLAREd inside that cursor.
+        assert len(raw_names()) == 3
+        # atomic() first, so the iterator is the first query after the switch.
+        with transaction.atomic(), tenant_context(acme):
+            names = [p.name for p in Project.all_tenants.order_by("name").iterator()]
+            assert names == ["acme-1", "acme-2"]
+            assert raw_names() == ["acme-1", "acme-2"]
+
+    def test_invitee_sees_invitations_from_other_tenants(self, acme, globex, alice):
+        from tenancy.members import invitations_for
+        from tenancy.models import Invitation
+
+        with tenant_context(acme):
+            Invitation.objects.create(identifier="alice", invitee=alice)
+        # The "my invitations" view runs with no tenant active, so RLS steps aside...
+        assert invitations_for(alice).count() == 1
+        # ...which matters: with another tenant active, the database hides it.
+        with tenant_context(globex):
+            assert invitations_for(alice).count() == 0
+
     def test_setting_survives_a_rolled_back_savepoint(self, acme, globex):
         # set_config() inside a savepoint is undone by its rollback; the backend
         # must notice and send the setting again.
@@ -135,6 +157,31 @@ class TestPolicy:
                 pass
             assert raw_names() == ["acme-1", "acme-2"]
         assert len(raw_names()) == 3
+
+
+def test_failed_setting_raises_a_django_error_and_marks_the_connection(acme, monkeypatch):
+    import psycopg
+    from django.db import OperationalError
+
+    connection.ensure_connection()
+    connection._rls_tenant_id = "stale"  # force a set_config on the next query
+
+    class DeadConnection:
+        def __init__(self, real):
+            self.real = real
+
+        def __getattr__(self, name):
+            return getattr(self.real, name)
+
+        def execute(self, *args, **kwargs):
+            raise psycopg.OperationalError("server closed the connection unexpectedly")
+
+    monkeypatch.setattr(connection, "connection", DeadConnection(connection.connection))
+    monkeypatch.setattr(connection, "errors_occurred", False)
+    with tenant_context(acme), pytest.raises(OperationalError):
+        raw_names()
+    # Django closes connections with errors_occurred at the end of the request.
+    assert connection.errors_occurred is True
 
 
 class TestChecks:
@@ -152,12 +199,13 @@ class TestChecks:
             cursor.execute("SELECT rolsuper FROM pg_roles WHERE rolname = current_user")
             (is_super,) = cursor.fetchone()
         ids = [w.id for w in check_row_level_security(databases=["default"])]
-        assert ("tenancy.W001" in ids) == is_super
+        assert ("tenancy.E001" in ids) == is_super
         assert "tenancy.W002" not in ids
 
     @pytest.mark.usefixtures("app_role")
     def test_ordinary_role_passes(self):
         assert check_row_level_security(databases=["default"]) == []
 
-    def test_check_command_runs(self):
+    @pytest.mark.usefixtures("app_role")
+    def test_check_command_passes_for_an_ordinary_role(self):
         call_command("check", "--database", "default")

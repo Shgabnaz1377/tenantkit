@@ -1,7 +1,7 @@
 """System checks for the row-level security setup (run with ``check --database default``)."""
 
 from django.apps import apps
-from django.core.checks import Tags, Warning, register
+from django.core.checks import Error, Tags, Warning, register
 from django.db import connections
 
 
@@ -37,12 +37,17 @@ def check_row_level_security(app_configs=None, databases=None, **kwargs):
             )
             unprotected = sorted(row[0] for row in cursor.fetchall())
         if bypasses:
+            # An error, not a warning: the start-up check must stop the app rather
+            # than run with the isolation it promises silently switched off.
             errors.append(
-                Warning(
+                Error(
                     f"Database '{alias}' is used by a superuser or BYPASSRLS role, so "
                     "PostgreSQL ignores the tenant row-level security policies.",
-                    hint="Connect as an ordinary role (see docker/postgres/ for an example).",
-                    id="tenancy.W001",
+                    hint=(
+                        "Connect as an ordinary role (README: 'Upgrading an existing "
+                        "database'), or set TENANT_RLS=0 to run without row-level security."
+                    ),
+                    id="tenancy.E001",
                 )
             )
         for table in unprotected:

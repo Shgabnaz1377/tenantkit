@@ -64,16 +64,18 @@ dev-frontend: ## Run Vite on :5173 (proxies /api to :8000)
 test: test-backend test-frontend ## Run all tests
 
 test-backend:
-	cd $(BACKEND) && ../$(PY) -m pytest
+	cd $(BACKEND) && ../$(PY) -m pytest --cov
 
 test-frontend:
 	cd $(FRONTEND) && npm test
 
-lint: ## Ruff lint + format check
+lint: ## Ruff (backend) + ESLint and Prettier (frontend)
 	cd $(BACKEND) && ../$(PY) -m ruff check . && ../$(PY) -m ruff format --check .
+	cd $(FRONTEND) && npm run lint
 
 fmt: ## Auto-format and fix lint where possible
 	cd $(BACKEND) && ../$(PY) -m ruff format . && ../$(PY) -m ruff check --fix .
+	cd $(FRONTEND) && npm run format
 
 build: ## Production build of the frontend
 	cd $(FRONTEND) && npm run build

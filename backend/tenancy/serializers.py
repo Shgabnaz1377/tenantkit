@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from .models import Membership, Tenant, TenantTheme
+from .models import Invitation, Membership, Tenant, TenantTheme
 from .validators import http_url_validator
 
 
@@ -52,3 +52,54 @@ class TenantCreateSerializer(serializers.ModelSerializer):
     class Meta:
         model = Tenant
         fields = ["slug", "name"]
+
+
+class MemberSerializer(serializers.ModelSerializer):
+    """A membership as seen from inside the tenant (the Members page)."""
+
+    user_id = serializers.IntegerField(source="user.pk", read_only=True)
+    username = serializers.CharField(source="user.username", read_only=True)
+    email = serializers.EmailField(source="user.email", read_only=True)
+    joined_at = serializers.DateTimeField(source="created_at", read_only=True)
+    is_you = serializers.SerializerMethodField(help_text="This is the caller's own membership.")
+
+    class Meta:
+        model = Membership
+        fields = ["id", "user_id", "username", "email", "role", "joined_at", "is_you"]
+
+    def get_is_you(self, obj) -> bool:
+        request = self.context.get("request")
+        return bool(request and obj.user_id == request.user.pk)
+
+
+class InvitationCreateSerializer(serializers.Serializer):
+    user = serializers.CharField(max_length=254, help_text="Username or email address.")
+    role = serializers.ChoiceField(choices=Membership.Role.choices, default=Membership.Role.MEMBER)
+
+
+class InvitationSerializer(serializers.ModelSerializer):
+    """An invitation as the inviting tenant sees it: never says if an account matched."""
+
+    invited_by = serializers.CharField(source="invited_by.username", default=None)
+
+    class Meta:
+        model = Invitation
+        fields = ["id", "identifier", "role", "invited_by", "created_at", "expires_at"]
+        read_only_fields = fields
+
+
+class MyInvitationSerializer(serializers.ModelSerializer):
+    """An invitation as the invited person sees it."""
+
+    tenant = serializers.CharField(source="tenant.slug")
+    tenant_name = serializers.CharField(source="tenant.name")
+    invited_by = serializers.CharField(source="invited_by.username", default=None)
+
+    class Meta:
+        model = Invitation
+        fields = ["id", "tenant", "tenant_name", "role", "invited_by", "created_at", "expires_at"]
+        read_only_fields = fields
+
+
+class MemberRoleSerializer(serializers.Serializer):
+    role = serializers.ChoiceField(choices=Membership.Role.choices)

@@ -47,10 +47,34 @@ class TestLogin:
         )
         assert response.status_code == 401
 
-    def test_user_without_memberships_cannot_log_in(self, django_user_model, api):
+    def test_user_without_memberships_gets_a_tenantless_session(self, django_user_model, api):
         django_user_model.objects.create_user("loner", password=PASSWORD)
         response = api.post(
             "/api/auth/login/", {"username": "loner", "password": PASSWORD}, format="json"
+        )
+        assert response.status_code == 200
+        data = response.json()
+        assert (data["tenant"], data["tenants"]) == (None, [])
+        assert "tenant" not in AccessToken(data["access"]).payload
+
+        client = bearer(data["access"])
+        # Only the views that opt in accept a tenantless token...
+        assert client.get("/api/me/invitations/").status_code == 200
+        created = client.post("/api/tenants/", {"slug": "solo", "name": "Solo"}, format="json")
+        assert created.status_code == 201
+        # ...everything tenant-scoped still refuses it.
+        refused = client.get("/api/projects/")
+        assert refused.status_code == 401
+        assert refused.json()["code"] == "no_tenant_claim"
+        assert client.get("/api/members/").status_code == 401
+        assert client.get("/api/auth/me/").status_code == 401
+
+    def test_tenantless_user_cannot_name_a_tenant(self, django_user_model, acme, api):
+        django_user_model.objects.create_user("loner", password=PASSWORD)
+        response = api.post(
+            "/api/auth/login/",
+            {"username": "loner", "password": PASSWORD, "tenant": "acme"},
+            format="json",
         )
         assert response.status_code == 403
 

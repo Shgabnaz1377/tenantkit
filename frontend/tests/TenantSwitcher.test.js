@@ -22,7 +22,9 @@ describe('TenantSwitcher', () => {
   })
 
   it('is disabled with a single tenant or when asked', () => {
-    const single = mount(TenantSwitcher, { props: { tenants: tenants.slice(0, 1), current: 'acme' } })
+    const single = mount(TenantSwitcher, {
+      props: { tenants: tenants.slice(0, 1), current: 'acme' },
+    })
     expect(single.find('select').attributes('disabled')).toBeDefined()
     const busy = mount(TenantSwitcher, { props: { tenants, current: 'acme', disabled: true } })
     expect(busy.find('select').attributes('disabled')).toBeDefined()

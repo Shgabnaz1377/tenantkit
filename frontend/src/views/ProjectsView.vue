@@ -1,28 +1,75 @@
 <script setup>
-import { onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { api, session } from '../auth/session.js'
 
 const STATUSES = ['active', 'done', 'archived']
+const ORDERINGS = [
+  ['-created_at', 'Newest first'],
+  ['created_at', 'Oldest first'],
+  ['name', 'Name A–Z'],
+  ['-updated_at', 'Recently updated'],
+]
+// Must match the API's PAGE_SIZE; only used to show "page x of y".
+const PAGE_SIZE = 50
 
 const projects = ref([])
+const count = ref(0)
+const page = ref(1)
+const hasNext = ref(false)
 const loading = ref(false)
 const error = ref('')
 const filter = ref('')
+const search = ref('')
+const ordering = ref('-created_at')
 const draft = reactive({ name: '', description: '' })
 const editing = ref(null)
 
+const pageCount = computed(() => Math.max(1, Math.ceil(count.value / PAGE_SIZE)))
+
+// Responses can arrive out of order (typing fast, switching tenant); only the
+// latest request may update the list.
+let latest = 0
+
 async function load() {
+  const ticket = ++latest
   loading.value = true
   error.value = ''
   try {
-    const query = filter.value ? `?status=${filter.value}` : ''
-    const page = await api.get(`/projects/${query}`)
-    projects.value = page.results
+    const params = new URLSearchParams({ page: String(page.value), ordering: ordering.value })
+    if (filter.value) params.set('status', filter.value)
+    if (search.value.trim()) params.set('search', search.value.trim())
+    const data = await api.get(`/projects/?${params}`)
+    if (ticket !== latest) return
+    projects.value = data.results
+    count.value = data.count
+    hasNext.value = Boolean(data.next)
   } catch (e) {
+    if (ticket !== latest) return
+    // Deleting the last item on the last page leaves us past the end.
+    if (e.status === 404 && page.value > 1) {
+      page.value -= 1
+      return load()
+    }
     error.value = e.message
   } finally {
-    loading.value = false
+    if (ticket === latest) loading.value = false
   }
+}
+
+function goTo(n) {
+  page.value = n
+  load()
+}
+
+function restart() {
+  page.value = 1
+  load()
+}
+
+let searchTimer
+function onSearchInput() {
+  clearTimeout(searchTimer)
+  searchTimer = setTimeout(restart, 250)
 }
 
 async function create() {
@@ -75,22 +122,40 @@ async function remove(project) {
 }
 
 onMounted(load)
-// Reload whenever the tenant switcher changes tenant or the filter changes.
-watch(() => session.tenant, load)
-watch(filter, load)
+// Start from page 1 whenever the tenant, the filter or the order changes.
+watch(() => session.tenant, restart)
+watch([filter, ordering], restart)
 </script>
 
 <template>
   <section class="card">
     <div class="card__header">
       <h1>Projects</h1>
-      <label class="inline">
-        Status
-        <select v-model="filter" name="status-filter">
-          <option value="">All</option>
-          <option v-for="s in STATUSES" :key="s" :value="s">{{ s }}</option>
-        </select>
-      </label>
+      <div class="toolbar">
+        <input
+          v-model="search"
+          type="search"
+          name="search"
+          placeholder="Search"
+          aria-label="Search projects"
+          @input="onSearchInput"
+        />
+        <label class="inline">
+          Status
+          <select v-model="filter" name="status-filter">
+            <option value="">All</option>
+            <option v-for="s in STATUSES" :key="s" :value="s">{{ s }}</option>
+          </select>
+        </label>
+        <label class="inline">
+          Sort
+          <select v-model="ordering" name="ordering">
+            <option v-for="[value, label] in ORDERINGS" :key="value" :value="value">
+              {{ label }}
+            </option>
+          </select>
+        </label>
+      </div>
     </div>
 
     <form class="form form--row" @submit.prevent="create">
@@ -101,7 +166,9 @@ watch(filter, load)
 
     <p v-if="error" class="alert" role="alert">{{ error }}</p>
     <p v-if="loading" class="muted">Loading…</p>
-    <p v-else-if="!projects.length" class="muted">No projects here yet.</p>
+    <p v-else-if="!projects.length" class="muted">
+      {{ search || filter ? 'No projects match.' : 'No projects here yet.' }}
+    </p>
 
     <ul class="list">
       <li v-for="project in projects" :key="project.id" class="list__item">
@@ -140,5 +207,25 @@ watch(filter, load)
         </template>
       </li>
     </ul>
+
+    <nav v-if="pageCount > 1" class="pager" aria-label="Pages">
+      <button
+        class="button button--ghost"
+        type="button"
+        :disabled="page <= 1"
+        @click="goTo(page - 1)"
+      >
+        Previous
+      </button>
+      <span class="muted small">Page {{ page }} of {{ pageCount }} · {{ count }} projects</span>
+      <button
+        class="button button--ghost"
+        type="button"
+        :disabled="!hasNext"
+        @click="goTo(page + 1)"
+      >
+        Next
+      </button>
+    </nav>
   </section>
 </template>

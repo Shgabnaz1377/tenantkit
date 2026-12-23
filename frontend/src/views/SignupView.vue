@@ -1,0 +1,109 @@
+<script setup>
+import { computed, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { session, signup } from '../auth/session.js'
+import { fieldErrors } from '../api/client.js'
+
+const router = useRouter()
+
+const form = reactive({ username: '', email: '', password: '', tenantName: '', tenantSlug: '' })
+const busy = ref(false)
+const error = ref('')
+const errors = ref({})
+const slugEdited = ref(false)
+
+// Suggest a slug from the tenant name until the user types one themselves.
+const suggestedSlug = computed(() =>
+  form.tenantName
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 50),
+)
+
+function onNameInput() {
+  if (!slugEdited.value) form.tenantSlug = suggestedSlug.value
+}
+
+async function submit() {
+  busy.value = true
+  error.value = ''
+  errors.value = {}
+  try {
+    await signup({
+      username: form.username.trim(),
+      email: form.email.trim(),
+      password: form.password,
+      tenantSlug: form.tenantSlug.trim(),
+      tenantName: form.tenantName.trim(),
+    })
+    router.push({ name: 'projects' })
+  } catch (e) {
+    errors.value = fieldErrors(e)
+    error.value = Object.keys(errors.value).length ? '' : e.message
+  } finally {
+    busy.value = false
+  }
+}
+</script>
+
+<template>
+  <section class="card card--narrow">
+    <h1>Create your account</h1>
+    <p v-if="session.hostTenant" class="notice" data-testid="signup-on-subdomain">
+      This address belongs to {{ session.themeTenantName ?? session.hostTenant }}. Create new
+      accounts on the main site, then ask an admin here to invite you.
+    </p>
+    <p v-else class="muted">You become the owner of a new tenant. You can invite others later.</p>
+    <form v-if="!session.hostTenant" class="form" novalidate @submit.prevent="submit">
+      <label>
+        Username
+        <input v-model="form.username" name="username" autocomplete="username" required />
+        <span v-if="errors.username" class="field-error">{{ errors.username }}</span>
+      </label>
+      <label>
+        Email
+        <input v-model="form.email" name="email" type="email" autocomplete="email" required />
+        <span v-if="errors.email" class="field-error">{{ errors.email }}</span>
+      </label>
+      <label>
+        Password
+        <input
+          v-model="form.password"
+          name="password"
+          type="password"
+          autocomplete="new-password"
+          required
+        />
+        <span v-if="errors.password" class="field-error">{{ errors.password }}</span>
+      </label>
+      <label>
+        Organisation name
+        <input v-model="form.tenantName" name="tenant_name" required @input="onNameInput" />
+        <span v-if="errors.tenant_name" class="field-error">{{ errors.tenant_name }}</span>
+      </label>
+      <label>
+        Tenant slug
+        <span class="muted"
+          >(your address: <code>{{ form.tenantSlug || 'slug' }}.example.com</code>)</span
+        >
+        <input
+          v-model="form.tenantSlug"
+          name="tenant_slug"
+          maxlength="50"
+          required
+          @input="slugEdited = true"
+        />
+        <span v-if="errors.tenant_slug" class="field-error">{{ errors.tenant_slug }}</span>
+      </label>
+      <p v-if="error" class="alert" role="alert">{{ error }}</p>
+      <button class="button" type="submit" :disabled="busy">
+        {{ busy ? 'Creating…' : 'Create account' }}
+      </button>
+    </form>
+    <p class="small">
+      Already have an account? <RouterLink :to="{ name: 'login' }">Sign in</RouterLink>
+    </p>
+  </section>
+</template>

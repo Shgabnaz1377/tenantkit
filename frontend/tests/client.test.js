@@ -83,3 +83,13 @@ describe('createApiClient', () => {
     await expect(api.delete('/projects/1/')).resolves.toBeNull()
   })
 })
+
+describe('fieldErrors', () => {
+  it('joins DRF field messages and ignores detail', async () => {
+    const { fieldErrors } = await import('../src/api/client.js')
+    const error = new ApiError(400, { email: ['Taken.', 'Really.'], detail: 'x', code: 'y' })
+    expect(fieldErrors(error)).toEqual({ email: 'Taken. Really.' })
+    expect(fieldErrors(new ApiError(500, null))).toEqual({})
+    expect(fieldErrors(new Error('network'))).toEqual({})
+  })
+})

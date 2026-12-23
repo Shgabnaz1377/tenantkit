@@ -326,3 +326,23 @@ select:focus,
   border-radius: 6px;
   background: var(--tk-color-primary-soft);
 }
+
+.field-error {
+  color: #b91c1c;
+  font-size: 0.85rem;
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-top: 1rem;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}

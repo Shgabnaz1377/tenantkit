@@ -49,7 +49,10 @@ export function hexToRgb(hex) {
 }
 
 function rgbToHex({ r, g, b }) {
-  return `#${[r, g, b].map((v) => Math.round(v).toString(16).padStart(2, '0')).join('').toUpperCase()}`
+  return `#${[r, g, b]
+    .map((v) => Math.round(v).toString(16).padStart(2, '0'))
+    .join('')
+    .toUpperCase()}`
 }
 
 /** WCAG 2.x relative luminance, 0 (black) .. 1 (white). */

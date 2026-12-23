@@ -63,7 +63,25 @@ jobs:
         run: python manage.py makemigrations --check --dry-run
         env:
           DJANGO_DEBUG: "1"
-      - run: pytest
+      - name: OpenAPI schema builds without warnings
+        run: python manage.py spectacular --validate --fail-on-warn --file /tmp/openapi.yml
+        env:
+          DJANGO_DEBUG: "1"
+      - name: Production settings pass Django's deploy checks
+        if: matrix.database == 'postgres'
+        run: python manage.py check --deploy --fail-level WARNING
+        env:
+          DJANGO_SECRET_KEY: ci-only-${{ github.run_id }}-not-a-real-secret-key-padding-padding
+          DJANGO_HSTS_SECONDS: "31536000"
+          DJANGO_HSTS_INCLUDE_SUBDOMAINS: "1"
+          DJANGO_HSTS_PRELOAD: "1"
+          DJANGO_SSL_REDIRECT: "1"
+      - run: pytest --cov --cov-report=term --cov-report=xml ${{ matrix.database == 'postgres' && '--cov-fail-under=95' || '' }}
+      - uses: actions/upload-artifact@v4
+        if: matrix.database == 'postgres'
+        with:
+          name: coverage-backend
+          path: backend/coverage.xml
 
   frontend:
     name: Frontend build + tests
@@ -79,5 +97,6 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
+      - run: npm run lint
       - run: npm test
       - run: npm run build

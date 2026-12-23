@@ -97,6 +97,24 @@ class TenantScopedManager(models.Manager.from_queryset(TenantScopedQuerySet)):
             )
         return super().get_queryset().filter(tenant=tenant)
 
+    def bulk_create(self, objs, *args, **kwargs):
+        # bulk_create() skips Model.save(), so apply the same tenant rules here.
+        tenant = get_current_tenant()
+        if tenant is None:
+            raise TenantNotSetError(
+                f"{self.model.__name__}.objects.bulk_create() used without an active tenant."
+            )
+        objs = list(objs)
+        for obj in objs:
+            if obj.tenant_id is None:
+                obj.tenant = tenant
+            elif obj.tenant_id != tenant.pk:
+                raise CrossTenantWriteError(
+                    f"bulk_create() got a {self.model.__name__} for tenant {obj.tenant_id} "
+                    f"while tenant {tenant.pk} is active."
+                )
+        return super().bulk_create(objs, *args, **kwargs)
+
 
 class UnscopedManager(models.Manager.from_queryset(TenantScopedQuerySet)):
     """Explicit opt-out for admin, maintenance tasks and migrations."""
@@ -129,3 +147,62 @@ class TenantScopedModel(models.Model):
                 f"but tenant {current.pk} is active."
             )
         super().save(*args, **kwargs)
+
+
+def _default_invitation_expiry():
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    return timezone.now() + timedelta(days=settings.INVITATION_EXPIRY_DAYS)
+
+
+class Invitation(TenantScopedModel):
+    """An offer to join a tenant. Nobody becomes a member without accepting one.
+
+    ``identifier`` is what the inviter typed (username or email) and is all
+    the tenant's admins ever see. ``invitee`` is the account it resolved to,
+    if any; it is never shown to the inviting side, so inviting can't be used
+    to find out which accounts exist.
+    """
+
+    identifier = models.CharField(max_length=254)
+    # SET_NULL, not CASCADE: if deleting the account removed the invitation,
+    # the inviters would learn the identifier had been a real account.
+    invitee = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="tenant_invitations",
+    )
+    role = models.CharField(
+        max_length=10, choices=Membership.Role.choices, default=Membership.Role.MEMBER
+    )
+    invited_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField(default=_default_invitation_expiry)
+    # Set when the invitee says no. The invitation then disappears for them but
+    # stays "pending" for the tenant until it expires: removing it would tell the
+    # inviters that the identifier belongs to a real account.
+    declined_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta(TenantScopedModel.Meta):
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant", "identifier"], name="unique_pending_invitation_per_identifier"
+            ),
+        ]
+        indexes = [models.Index(fields=["invitee", "expires_at"])]
+
+    def __str__(self) -> str:
+        return f"Invitation of {self.identifier} to {self.tenant_id} as {self.role}"
+
+    @property
+    def is_expired(self) -> bool:
+        from django.utils import timezone
+
+        return self.expires_at <= timezone.now()

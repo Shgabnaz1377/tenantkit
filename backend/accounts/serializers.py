@@ -1,13 +1,36 @@
-from django.contrib.auth import authenticate, get_user_model
+from django.contrib.auth import authenticate, get_user_model, password_validation
 from django.contrib.auth.models import update_last_login
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import IntegrityError, transaction
+from django.utils import timezone
 from rest_framework import exceptions, serializers
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.settings import api_settings
+from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from tenancy.models import Tenant
 from tenancy.serializers import MembershipTenantSerializer
+from tenancy.services import create_tenant
+from tenancy.validators import validate_tenant_slug
 
+from .models import SessionCutoff
 from .tokens import access_token_for, active_memberships, find_membership, issue_token_pair
+
+
+def issued_before_cutoff(user, token) -> bool:
+    """True if "sign out everywhere" happened after ``token`` was issued.
+
+    ``iat`` has whole-second precision, so a token from the same second as the
+    cutoff is let through here; the blacklist (filled at the same moment)
+    catches those that existed then.
+    """
+    try:
+        cutoff = user.session_cutoff.not_before
+    except SessionCutoff.DoesNotExist:
+        return False
+    issued_at = token.get("iat")
+    return issued_at is None or issued_at < int(cutoff.timestamp())
 
 
 def _requested_slug(attrs, request) -> str | None:
@@ -19,17 +42,21 @@ def _requested_slug(attrs, request) -> str | None:
 
 
 def _membership_or_403(user, slug):
+    """The membership to issue an access token for.
+
+    None (a tenantless session) when no tenant was asked for and the user
+    belongs to none yet: they can still accept an invitation or create a
+    tenant. Asking for a tenant you're not in is always 403.
+    """
     membership = find_membership(user, slug)
-    if membership is None:
-        if slug:
-            raise exceptions.PermissionDenied(f"You are not a member of tenant '{slug}'.")
-        raise exceptions.PermissionDenied("You do not belong to any tenant yet.")
+    if membership is None and slug:
+        raise exceptions.PermissionDenied(f"You are not a member of tenant '{slug}'.")
     return membership
 
 
 def _session_payload(user, membership) -> dict:
     return {
-        "tenant": MembershipTenantSerializer(membership).data,
+        "tenant": MembershipTenantSerializer(membership).data if membership else None,
         "tenants": MembershipTenantSerializer(active_memberships(user), many=True).data,
     }
 
@@ -63,9 +90,18 @@ class TenantRefreshSerializer(serializers.Serializer):
             raise exceptions.AuthenticationFailed(str(exc), code="token_not_valid") from exc
 
         user_id = refresh.get(api_settings.USER_ID_CLAIM)
-        user = get_user_model().objects.filter(pk=user_id, is_active=True).first()
+        user = (
+            get_user_model()
+            .objects.filter(pk=user_id, is_active=True)
+            .select_related("session_cutoff")
+            .first()
+        )
         if user is None:
             raise exceptions.AuthenticationFailed("User not found or inactive.")
+        if issued_before_cutoff(user, refresh):
+            raise exceptions.AuthenticationFailed(
+                "This session was signed out. Sign in again.", code="token_not_valid"
+            )
 
         membership = _membership_or_403(user, _requested_slug(attrs, request))
         return {
@@ -74,7 +110,121 @@ class TenantRefreshSerializer(serializers.Serializer):
         }
 
 
+class SignupSerializer(serializers.Serializer):
+    """Create a user and their first tenant in one step; the user becomes its owner."""
+
+    username = serializers.CharField(max_length=150)
+    email = serializers.EmailField()
+    password = serializers.CharField(write_only=True, trim_whitespace=False)
+    tenant_slug = serializers.CharField(max_length=50, validators=[validate_tenant_slug])
+    tenant_name = serializers.CharField(max_length=120)
+
+    def validate_username(self, value: str) -> str:
+        user_model = get_user_model()
+        user_model.username_validator(value)
+        if "@" in value:
+            # Invitations treat "@" as "this is an email address"; a username that
+            # looks like someone else's address could otherwise catch their invites.
+            raise serializers.ValidationError("Usernames can't contain '@'.")
+        if user_model.objects.filter(username__iexact=value).exists():
+            raise serializers.ValidationError("This username is taken.")
+        return value
+
+    def validate_email(self, value: str) -> str:
+        value = get_user_model().objects.normalize_email(value)
+        if get_user_model().objects.filter(email__iexact=value).exists():
+            raise serializers.ValidationError("An account with this email already exists.")
+        return value
+
+    def validate_tenant_slug(self, value: str) -> str:
+        if Tenant.objects.filter(slug=value).exists():
+            raise serializers.ValidationError("This tenant slug is taken.")
+        return value
+
+    def validate(self, attrs):
+        user = get_user_model()(username=attrs["username"], email=attrs["email"])
+        try:
+            password_validation.validate_password(attrs["password"], user)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError({"password": list(exc.messages)}) from exc
+        return attrs
+
+    def save(self) -> dict:
+        data = self.validated_data
+        try:
+            with transaction.atomic():
+                user = get_user_model().objects.create_user(
+                    username=data["username"], email=data["email"], password=data["password"]
+                )
+                membership = create_tenant(user, slug=data["tenant_slug"], name=data["tenant_name"])
+        except IntegrityError as exc:
+            # Lost a race with a concurrent sign-up for the same username or slug.
+            raise serializers.ValidationError(
+                {"detail": "That username or tenant was just taken. Try another."}
+            ) from exc
+        update_last_login(None, user)
+        return {**issue_token_pair(user, membership), **_session_payload(user, membership)}
+
+
+class LogoutSerializer(serializers.Serializer):
+    """Revoke the SSO refresh token (and, optionally, every other one of the user's).
+
+    Follows RFC 7009: a token that is already invalid, expired or revoked is not
+    an error, because the client's goal (that token no longer works) holds.
+    Access tokens are not revoked; they expire on their own within minutes.
+    """
+
+    refresh = serializers.CharField()
+    everywhere = serializers.BooleanField(default=False)
+
+    def save(self) -> int:
+        try:
+            refresh = RefreshToken(self.validated_data["refresh"])
+        except TokenError:
+            return 0
+        if not self.validated_data["everywhere"]:
+            refresh.blacklist()
+            return 1
+        user_id = refresh.get(api_settings.USER_ID_CLAIM)
+        if not get_user_model().objects.filter(pk=user_id).exists():
+            return 0  # Deleted user: nothing left to sign out (RFC 7009: still a success).
+        with transaction.atomic():
+            # The cutoff covers every refresh token, even ones with no blacklist row;
+            # blacklisting the known ones as well keeps the token tables truthful.
+            SessionCutoff.objects.update_or_create(
+                user_id=user_id, defaults={"not_before": timezone.now()}
+            )
+            outstanding = OutstandingToken.objects.filter(
+                user_id=user_id, blacklistedtoken__isnull=True
+            )
+            revoked = [BlacklistedToken(token=token) for token in outstanding]
+            BlacklistedToken.objects.bulk_create(revoked, ignore_conflicts=True)
+        return len(revoked)
+
+
 class MeSerializer(serializers.Serializer):
     id = serializers.IntegerField()
     username = serializers.CharField()
     email = serializers.EmailField()
+
+
+# --- Response shapes (used for the OpenAPI schema) ---------------------------
+
+
+class SessionResponseSerializer(serializers.Serializer):
+    access = serializers.CharField(help_text="Access token for `tenant` (short-lived).")
+    tenant = MembershipTenantSerializer(
+        allow_null=True,
+        help_text="The tenant this access token is for; null if the user is in none yet.",
+    )
+    tenants = MembershipTenantSerializer(many=True, help_text="Every tenant the user is in.")
+
+
+class LoginResponseSerializer(SessionResponseSerializer):
+    refresh = serializers.CharField(help_text="SSO refresh token, valid for every tenant.")
+
+
+class MeResponseSerializer(serializers.Serializer):
+    user = MeSerializer()
+    tenant = MembershipTenantSerializer()
+    tenants = MembershipTenantSerializer(many=True)

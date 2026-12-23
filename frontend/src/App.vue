@@ -2,7 +2,7 @@
 import { ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import TenantSwitcher from './components/TenantSwitcher.vue'
-import { isAuthenticated, logout, session, switchTenant } from './auth/session.js'
+import { hasTenant, isAuthenticated, logout, session, switchTenant } from './auth/session.js'
 
 const router = useRouter()
 const route = useRoute()
@@ -29,8 +29,8 @@ async function onSwitch(slug) {
   }
 }
 
-function onLogout() {
-  logout()
+async function onLogout() {
+  await logout()
   router.push({ name: 'login' })
 }
 </script>
@@ -42,12 +42,16 @@ function onLogout() {
       <span class="brand__name">{{ session.themeTenantName ?? 'tenantkit' }}</span>
     </div>
     <nav v-if="isAuthenticated()" class="nav">
-      <RouterLink :to="{ name: 'projects' }">Projects</RouterLink>
+      <template v-if="hasTenant()">
+        <RouterLink :to="{ name: 'projects' }">Projects</RouterLink>
+        <RouterLink :to="{ name: 'members' }">Members</RouterLink>
+      </template>
       <RouterLink :to="{ name: 'tenants' }">Tenants</RouterLink>
-      <RouterLink :to="{ name: 'branding' }">Branding</RouterLink>
+      <RouterLink v-if="hasTenant()" :to="{ name: 'branding' }">Branding</RouterLink>
     </nav>
     <div v-if="isAuthenticated()" class="topbar__right">
       <TenantSwitcher
+        v-if="session.tenants.length"
         :tenants="session.tenants"
         :current="session.tenant"
         :disabled="switching || Boolean(session.hostTenant)"

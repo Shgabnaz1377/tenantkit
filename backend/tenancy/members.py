@@ -1,0 +1,185 @@
+"""Rules for managing who belongs to a tenant, and with which role.
+
+The views stay thin; every decision about who may add, promote, demote or
+remove whom lives here so it can be read (and tested) in one place.
+
+* Nobody joins a tenant without agreeing: owners and admins send an
+  invitation, and the invited person accepts or declines it.
+* Owners and admins manage members. Plain members can only see the list and
+  leave the tenant themselves.
+* Only owners can create owners, change an owner's role or remove an owner.
+* A tenant always keeps at least one owner. The check locks the tenant's
+  owner rows, so two owners demoting each other at the same time cannot
+  leave the tenant without one.
+"""
+
+from __future__ import annotations
+
+from django.contrib.auth import get_user_model
+from django.db import transaction
+from django.db.models import Exists, OuterRef, Q
+from django.utils import timezone
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
+
+from .models import Invitation, Membership, Tenant
+
+Role = Membership.Role
+
+
+def _is_owner(membership: Membership) -> bool:
+    return membership.role == Role.OWNER
+
+
+def _require_manager(actor: Membership) -> None:
+    if not actor.can_manage:
+        raise PermissionDenied("Only tenant owners and admins can manage members.")
+
+
+def _ensure_another_owner(tenant: Tenant, leaving: Membership) -> None:
+    """Raise unless ``tenant`` keeps an owner after ``leaving`` stops being one."""
+    owners = Membership.objects.select_for_update().filter(tenant=tenant, role=Role.OWNER)
+    if not owners.exclude(pk=leaving.pk).exists():
+        raise ValidationError(
+            {"detail": "A tenant needs at least one owner. Make someone else owner first."}
+        )
+
+
+def normalize_identifier(identifier: str) -> str:
+    return identifier.strip().lower()
+
+
+def resolve_invitee(identifier: str):
+    """The account an invitation is for, or None. Never reported back to the inviter.
+
+    An identifier with ``@`` is an email address and matches email only; anything
+    else matches username only. (Sign-up refuses usernames containing ``@``, so a
+    stranger can't register someone else's address as a username.) An email that
+    more than one account uses matches nobody rather than a guess.
+    """
+    users = get_user_model().objects.filter(is_active=True)
+    if "@" in identifier:
+        matches = list(users.filter(email__iexact=identifier)[:2])
+        return matches[0] if len(matches) == 1 else None
+    return users.filter(username__iexact=identifier).first()
+
+
+@transaction.atomic
+def invite(actor: Membership, identifier: str, role: str) -> Invitation:
+    """Offer ``identifier`` a place in the actor's tenant.
+
+    The answer is the same whether or not an account matches, so the endpoint
+    can't be used to probe for accounts. Inviting the same identifier again
+    replaces the earlier invitation (new role, new expiry).
+    """
+    _require_manager(actor)
+    if role == Role.OWNER and not _is_owner(actor):
+        raise PermissionDenied("Only owners can invite another owner.")
+    identifier = normalize_identifier(identifier)
+    if not identifier:
+        raise ValidationError({"user": ["Enter a username or email address."]})
+    invitee = resolve_invitee(identifier)
+    if (
+        invitee is not None
+        and Membership.objects.filter(user=invitee, tenant=actor.tenant).exists()
+    ):
+        # Members are visible to admins anyway, so this reveals nothing new.
+        raise ValidationError({"user": ["This person is already a member."]})
+    previous = Invitation.objects.filter(identifier=identifier).first()
+    if previous is not None and previous.role == Role.OWNER and not _is_owner(actor):
+        # Replacing it would be a way around revoke()'s rule.
+        raise PermissionDenied("Only owners can replace an owner invitation.")
+    if previous is not None:
+        previous.delete()
+    return Invitation.objects.create(
+        identifier=identifier, invitee=invitee, role=role, invited_by=actor.user
+    )
+
+
+def revoke(actor: Membership, invitation: Invitation) -> None:
+    _require_manager(actor)
+    if invitation.role == Role.OWNER and not _is_owner(actor):
+        raise PermissionDenied("Only owners can withdraw an owner invitation.")
+    invitation.delete()
+
+
+def _inviter_still_entitled():
+    """The inviter is still an owner or admin of the tenant, and an owner if the
+    invitation is for the owner role. An invitation is only as good as the
+    authority of whoever sent it, at the moment it is accepted."""
+    inviter = Membership.objects.filter(tenant=OuterRef("tenant"), user=OuterRef("invited_by"))
+    return Exists(inviter.filter(role=Role.OWNER)) | (
+        ~Q(role=Role.OWNER) & Exists(inviter.filter(role=Role.ADMIN))
+    )
+
+
+def invitations_for(user):
+    """Invitations ``user`` can accept right now, across every tenant.
+
+    Pending, unexpired, not declined, to an active tenant the user is not
+    already in, from someone still entitled to send it. Deliberately
+    cross-tenant (``all_tenants``): the user isn't in those tenants yet. Must
+    run with no tenant active, or row-level security hides them.
+    """
+    already_in = Membership.objects.filter(user=user).values("tenant")
+    return (
+        Invitation.all_tenants.filter(
+            invitee=user,
+            expires_at__gt=timezone.now(),
+            declined_at__isnull=True,
+            tenant__is_active=True,
+        )
+        .exclude(tenant__in=already_in)
+        .filter(_inviter_still_entitled())
+        .select_related("tenant", "invited_by")
+        .order_by("-created_at")
+    )
+
+
+def _own_invitation(user, invitation_id: int) -> Invitation:
+    invitation = invitations_for(user).filter(pk=invitation_id).first()
+    if invitation is None:
+        raise NotFound("No such invitation, or it has expired.")
+    return invitation
+
+
+@transaction.atomic
+def accept(user, invitation_id: int) -> Membership:
+    invitation = _own_invitation(user, invitation_id)
+    membership, _ = Membership.objects.get_or_create(
+        user=user, tenant=invitation.tenant, defaults={"role": invitation.role}
+    )
+    invitation.delete()
+    return membership
+
+
+def decline(user, invitation_id: int) -> None:
+    invitation = _own_invitation(user, invitation_id)
+    invitation.declined_at = timezone.now()
+    invitation.save(update_fields=["declined_at"])
+
+
+@transaction.atomic
+def change_role(actor: Membership, target: Membership, role: str) -> Membership:
+    _require_manager(actor)
+    if role == target.role:
+        return target
+    touches_owner = role == Role.OWNER or _is_owner(target)
+    if touches_owner and not _is_owner(actor):
+        raise PermissionDenied("Only owners can grant or take away the owner role.")
+    if _is_owner(target):
+        _ensure_another_owner(actor.tenant, target)
+    target.role = role
+    target.save(update_fields=["role"])
+    return target
+
+
+@transaction.atomic
+def remove_member(actor: Membership, target: Membership) -> None:
+    leaving_self = actor.pk == target.pk
+    if not leaving_self:
+        _require_manager(actor)
+        if _is_owner(target) and not _is_owner(actor):
+            raise PermissionDenied("Only owners can remove an owner.")
+    if _is_owner(target):
+        _ensure_another_owner(actor.tenant, target)
+    target.delete()

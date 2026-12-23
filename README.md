@@ -10,10 +10,20 @@ It covers the parts every B2B SaaS app has to get right from the start:
 - **Tenant resolution** from the subdomain (`acme.example.com`) or an `X-Tenant` header.
 - **Tenant-scoped data** that *fails closed*: a scoped query that runs without an
   active tenant raises an error. It never returns every tenant's rows.
+- **PostgreSQL row-level security** as a second wall: even raw SQL, or a query that
+  forgets its filter, only sees the active tenant's rows.
 - **SSO-style JWT auth**: one sign-in covers every tenant the user belongs to. Each
   access token is minted for exactly one tenant and carries a `tenant` claim.
 - **Per-tenant theming** (colours, logo, font) served by an API and applied at runtime
   through CSS variables.
+- **Members, roles and invitations**: owners and admins invite people by username or
+  email, and nobody joins without accepting. Inviting can't be used to find out who has
+  an account. Roles change under a guard that a tenant can never lose its last owner.
+  Self-service sign-up creates a user and their first tenant in one step.
+- **Production-minded auth**: server-side logout (refresh-token revocation, "sign out
+  everywhere"), rate limits per IP and per username on sign-in, and hardened security
+  settings driven by environment variables.
+- **OpenAPI 3 schema and Swagger UI** at `/api/docs/`, checked in CI.
 - **Background work** with Celery and Redis: tenant onboarding and a periodic cleanup
   job.
 
@@ -23,6 +33,7 @@ It covers the parts every B2B SaaS app has to get right from the start:
 - [Quickstart](#quickstart)
 - [Design decisions](#design-decisions)
 - [API overview](#api-overview)
+- [Production settings](#production-settings)
 - [Project layout](#project-layout)
 - [Testing](#testing)
 - [Extending it](#extending-it)
@@ -46,7 +57,7 @@ flowchart LR
         MW --> AUTH --> VIEWS --> ORM
     end
 
-    ORM --> PG[("PostgreSQL<br/>shared schema, tenant_id FK")]
+    ORM -- "set_config('app.tenant_id')" --> PG[("PostgreSQL<br/>shared schema, tenant_id FK<br/>row-level security")]
     VIEWS -- "on_commit: onboard_tenant.delay()" --> REDIS[("Redis<br/>broker")]
     REDIS --> WORKER["Celery worker<br/>onboard_tenant<br/>archive_stale_projects"]
     BEAT["Celery beat"] -- "daily 03:00" --> REDIS
@@ -67,6 +78,8 @@ What happens on a request to `GET /api/projects/`:
    including errors.
 4. **`Project.objects`** adds `WHERE tenant_id = <current>` to every query. Writes take
    their tenant from the same context, and the request body cannot set it.
+5. **PostgreSQL** applies its row-level security policy with the same tenant id, so even
+   a query that skipped step 4 only sees and writes this tenant's rows.
 
 ## Quickstart
 
@@ -86,7 +99,10 @@ change, and you are never asked for the password again.
 Subdomain mode: <http://acme.localhost:8080> shows the Acme-branded login page before
 anyone signs in. Most browsers resolve `*.localhost` to 127.0.0.1 without any setup.
 
-Services: `postgres`, `redis`, `backend` (gunicorn, :8000), `worker` (Celery), `beat`
+If you started the stack before row-level security was added, recreate the database
+volume once (`docker compose down -v`), so the init script can create the app role.
+
+Services: `postgres`, `redis`, `backend` (gunicorn, `127.0.0.1:8000`), `worker` (Celery), `beat`
 (Celery beat), and `frontend` (nginx serving the built SPA and proxying `/api`, :8080).
 
 ### Without Docker
@@ -127,7 +143,7 @@ The alternative is a PostgreSQL schema (or a whole database) per tenant.
 | Cross-tenant queries (analytics, admin, billing) | A plain `GROUP BY tenant_id` | Loop over schemas or `UNION` across them |
 | Connection pooling | Normal | `search_path` per request; harder behind PgBouncer in transaction mode |
 | Scale to many small tenants | Thousands of tenants are fine | Catalog bloat and slow migrations after a few hundred schemas |
-| Isolation strength | Enforced by application code | Enforced by the database (`search_path`) |
+| Isolation strength | Application code, plus row-level security in PostgreSQL | Enforced by the database (`search_path`) |
 | Per-tenant backup or restore | Needs filtered dumps | `pg_dump -n tenant_x` |
 | Noisy-neighbour control | Shared indexes and tables | Somewhat better, but the server is still shared |
 | Data residency | Needs separate deployments | Needs separate deployments |
@@ -153,9 +169,62 @@ If one large customer later needs hard isolation, it can get its own deployment 
 database. The application code does not change, because it only ever sees "the current
 tenant".
 
-A next step for defence in depth would be PostgreSQL row-level security keyed on
-`SET app.tenant_id`. The ContextVar is already the single place where that value would
-be set.
+### Row-level security in PostgreSQL (defence in depth)
+
+The ORM rules above live in application code. On PostgreSQL, the database enforces
+the same boundary a second time, so a mistake the ORM can't see still can't leak data:
+
+- **What it catches.** Raw SQL, `.extra()`, `Model.all_tenants` used by mistake inside a
+  request, and any insert or update that would put a row into another tenant. With
+  tenant A active, `SELECT * FROM projects_project` returns only A's rows, and writing a
+  row for B fails with `new row violates row-level security policy`.
+- **How the database knows the tenant.** `tenancy.db.postgresql` is a thin subclass of
+  Django's PostgreSQL backend. Before each query it makes sure the session setting
+  `app.tenant_id` matches the active tenant (the ContextVar), sending `set_config()` only
+  when the value changes. A rollback can silently undo a `set_config()` made inside the
+  rolled-back transaction or savepoint, so the backend forgets its cached value on every
+  rollback. A regression test reproduces that leak without the fix.
+- **The policy.** `tenancy/rls.py` turns on `ENABLE` and `FORCE ROW LEVEL SECURITY` with
+  one policy: while a tenant is active, only its rows are visible or writable. With no
+  tenant active (admin, migrations, maintenance between tenants) the policy steps aside,
+  because that code has already opted in to cross-tenant access with `all_tenants`.
+- **The role matters.** PostgreSQL skips RLS for superusers and `BYPASSRLS` roles. Docker
+  Compose therefore creates an ordinary `tenantkit` role that owns the app database
+  (`docker/postgres/10-app-role.sh`), and the superuser is only used for that. The system
+  check `tenancy.E001` fails when the app connects as a role that would bypass RLS, and
+  `tenancy.W002` warns about any tenant-scoped table that has no policy. The backend runs
+  `manage.py check --database default` on start-up, so in Docker Compose it refuses to
+  start rather than run with the isolation silently off.
+- **Server-side cursors and broken connections.** The setting is sent on the psycopg
+  connection itself, never on the query's cursor, because `.iterator()` uses a
+  server-side cursor where the statement would only be declared, not run. Failures go
+  through Django's error wrapping, so a dead connection is closed at the end of the
+  request instead of being reused. Both cases have regression tests.
+
+New tenant-scoped tables get the policy with one migration operation:
+
+```python
+from tenancy.rls import EnableRowLevelSecurity
+
+operations = [EnableRowLevelSecurity("billing_invoice")]
+```
+
+On SQLite (local development, the fast test run) the operation does nothing and the
+ORM rules still apply. `TENANT_RLS=0` turns the PostgreSQL backend off.
+
+**Upgrading an existing database.** If your database user is a superuser (the old
+Compose setup made `tenantkit` one), the start-up check stops with `tenancy.E001`. For
+Docker Compose with throwaway data, `docker compose down -v` and start again. To keep
+the data, give the app an ordinary role that owns its tables:
+
+```sql
+-- as a superuser
+CREATE ROLE tenantkit_app LOGIN PASSWORD '...' NOSUPERUSER NOBYPASSRLS;
+REASSIGN OWNED BY tenantkit TO tenantkit_app;   -- run in the app database
+ALTER DATABASE tenantkit OWNER TO tenantkit_app;
+```
+
+Then point `DATABASE_URL` at `tenantkit_app`.
 
 ### Auth: one sign-in, tenant-scoped access tokens
 
@@ -170,15 +239,96 @@ be set.
   authorization, so revocation is immediate.
 - A token for tenant A sent with `X-Tenant: B` (or to `b.example.com`) is rejected with
   401 and `code: "tenant_mismatch"`.
+- A user who belongs to no tenant yet (invited but not joined, or who left their last
+  tenant) still signs in. The session's `tenant` is `null` and the access token has no
+  tenant claim. Such a token is accepted only by the few views that set
+  `allow_without_tenant = True`: the tenant list and create, "my invitations", and the
+  public theme. Every tenant-scoped endpoint refuses it. The web app sends these users
+  to the Tenants page, and accepting an invitation or creating a tenant moves the
+  session into it.
 
-The trade-off: stateless JWTs can't be revoked individually before they expire. Short
-access-token lifetimes plus the per-request membership check cover the important case,
-which is removing a user from a tenant. If you need logout-everywhere, add
-`rest_framework_simplejwt.token_blacklist`.
+- `POST /api/auth/logout/ {refresh}` revokes that refresh token (simplejwt's
+  `token_blacklist`). Revoking a token that is already invalid succeeds, as RFC 7009
+  recommends. A daily beat task removes expired rows from the blacklist.
+- `"everywhere": true` signs out every device. The blacklist only knows tokens it has a
+  row for, so this also stores a per-user cutoff (`accounts.SessionCutoff`), and the
+  refresh endpoint refuses any refresh token whose `iat` is older. That covers tokens
+  minted before the blacklist was installed, too.
+
+The trade-off: access tokens are stateless and stay valid until they expire, even after
+logout. Short access-token lifetimes plus the per-request membership check cover the
+important case, which is removing a user from a tenant.
+
+**Rate limits** (`accounts/throttles.py`):
+
+| Limit | Applies to | Counts | Default |
+|---|---|---|---|
+| `THROTTLE_AUTH_IP` | login, sign-up | every attempt, per client IP | 30/min |
+| `THROTTLE_AUTH_USER_FAILURES` | login | failed attempts only, per username | 10/min |
+| `THROTTLE_AUTH_REFRESH` | refresh, logout | every call, per client IP | 300/min |
+
+The per-username limit is what stops many IPs guessing one account's password. Each
+attempt reserves a slot with an atomic cache increment before the password is checked,
+so a burst of parallel guesses can't all slip past the check, and a successful sign-in
+hands its slot back, so the user's own sign-ins never use it up. The slot is taken
+inside the login view, after the per-IP limit, so a request refused for another reason
+costs nothing. The windows are fixed, so up to twice the rate can get through around a
+window boundary, which is still far too slow to guess a password. Someone who keeps failing can
+still delay the real user by one window: that is the cost of any per-account limit, and
+it is a delay, not a lockout. Refresh has its own, higher limit because it already needs
+a valid signed token, and many users behind one office NAT refresh often.
+
+The counters live in Django's cache, so set `CACHE_URL` to Redis when more than one
+process serves the API. The client IP comes from `REMOTE_ADDR` unless
+`DJANGO_NUM_PROXIES` says how many proxies to trust in `X-Forwarded-For`. Only raise it
+when clients can't reach Django except through those proxies. In Docker Compose the
+backend port is bound to `127.0.0.1` for that reason.
 
 The SPA keeps tokens in `localStorage` to stay simple. For a production app, consider
 an httpOnly refresh cookie on the parent domain, which also lets the session follow the
 user across tenant subdomains.
+
+### Members and roles
+
+| | owner | admin | member |
+|---|---|---|---|
+| See members | yes | yes | yes |
+| Invite a member or admin, withdraw the invitation | yes | yes | no |
+| Invite an owner, or change or remove an owner | yes | no | no |
+| Change roles of members and admins, remove them | yes | yes | no |
+| Leave the tenant | yes, if another owner remains | yes | yes |
+
+The rules live in `tenancy/members.py`, not in the views, so they can be read in one
+place. The last-owner check locks the tenant's owner rows (`SELECT ... FOR UPDATE`), so two
+owners demoting each other at the same moment can't leave the tenant without one. Role
+changes take effect on the next request, because the role is read from the database and
+not from the token.
+
+**Invitations.** Nobody joins a tenant without agreeing. An owner or admin invites a
+username or email address, and the invited person sees the invitation on their Tenants
+page and accepts or declines it. Invitations expire after `INVITATION_EXPIRY_DAYS`
+(default 14).
+
+- The inviting side gets the same answer whether or not an account matches, and only
+  ever sees what it typed, so inviting can't be used to find out who has an account.
+- An address with `@` matches email only, never a username, and an email shared by
+  more than one account matches nobody. Sign-up refuses usernames containing `@`, so
+  nobody can register someone else's address as a username to catch their invitations.
+- Declining hides the invitation from the invited person only. The tenant keeps seeing
+  it as pending until it expires, just like an invitation for an unknown address, because
+  a disappearing invitation would reveal that a real account saw it.
+- An invitation is only as good as its sender's authority when it is accepted. If the
+  inviter has left the tenant or lost the admin role since (or, for an owner invitation,
+  is no longer an owner), the invitation stops being offered. An admin can't replace an
+  owner's pending owner invitation with one of their own.
+- Invitations to a tenant the person has already joined aren't offered, and deleting the
+  invited account leaves the invitation pending on the tenant's side, like any other.
+- The "my invitations" view is deliberately not tenant-scoped: those invitations belong
+  to tenants the user isn't in yet, so it runs with no tenant active (with one active,
+  row-level security would hide them).
+
+Sending invitation emails is left out on purpose: it needs an email provider and email
+verification. The place to add it is `members.invite`.
 
 ### Theming via CSS variables
 
@@ -209,14 +359,26 @@ All endpoints are under `/api/`. "Tenant" means the one resolved from the subdom
 | Method | Path | Auth | Description |
 |---|---|---|---|
 | `GET` | `/health/` | none | Liveness probe |
+| `GET` | `/health/ready/` | none | Readiness probe: 503 when the database is down |
+| `GET` | `/docs/` · `/schema/` | none | Swagger UI · OpenAPI 3 schema |
+| `POST` | `/auth/signup/` | none | `{username, email, password, tenant_slug, tenant_name}` → same as login, 201 |
 | `POST` | `/auth/login/` | none | `{username, password, tenant?}` → `{access, refresh, tenant, tenants}` |
 | `POST` | `/auth/refresh/` | none | `{refresh, tenant?}` → `{access, tenant, tenants}`; also used to switch tenant |
+| `POST` | `/auth/logout/` | none | `{refresh, everywhere?}` → 204; revokes the refresh token(s) |
 | `GET` | `/auth/me/` | member | Current user, current membership, all memberships |
 | `GET` | `/tenants/` | user | Tenants the user belongs to (with role) |
 | `POST` | `/tenants/` | user | `{slug, name}` creates a tenant; the caller becomes owner; onboarding is queued |
 | `GET` | `/tenant/theme/` | none | The tenant's theme |
 | `PATCH`/`PUT` | `/tenant/theme/` | owner/admin | Update colours, `logo_url`, `font_family` |
-| `GET` | `/projects/?status=` | member | Paginated list of the tenant's projects |
+| `GET` | `/members/` | member | Members of the tenant, with roles |
+| `GET` | `/invitations/` | owner/admin | Pending invitations to this tenant |
+| `POST` | `/invitations/` | owner/admin | `{user, role?}` invites a username or email address |
+| `DELETE` | `/invitations/{id}/` | owner/admin | Withdraws an invitation |
+| `GET` | `/me/invitations/` | user | Invitations addressed to me, from any tenant |
+| `POST` | `/me/invitations/{id}/accept/` · `decline/` | user | Join the tenant, or say no |
+| `PATCH` | `/members/{id}/` | owner/admin | `{role}` changes a role |
+| `DELETE` | `/members/{id}/` | owner/admin, or self | Removes a member, or leaves the tenant |
+| `GET` | `/projects/?status=&search=&ordering=&page=` | member | Paginated list of the tenant's projects |
 | `POST` | `/projects/` | member | Create (`name` is unique per tenant, case-insensitive) |
 | `GET`/`PATCH`/`PUT` | `/projects/{id}/` | member | Read or update; another tenant's id returns 404 |
 | `DELETE` | `/projects/{id}/` | owner of project or tenant admin | Delete |
@@ -236,9 +398,36 @@ curl -s localhost:8000/api/auth/refresh/ -H 'Content-Type: application/json' \
   -d "{\"refresh\":\"$REFRESH\",\"tenant\":\"globex\"}"
 ```
 
+The full, typed contract is in the OpenAPI schema. With the stack running, open
+<http://localhost:8080/api/docs/>, click **Authorize**, and paste an access token and a
+tenant slug.
+
 Error bodies are DRF's usual `{"detail": ...}` or `{field: [errors]}`. Authentication
 failures specific to tenancy also include a `code`: `tenant_mismatch`, `no_tenant_claim`
 or `membership_revoked`.
+
+## Production settings
+
+With `DJANGO_DEBUG=0` the settings refuse to start without `DJANGO_SECRET_KEY`, mark
+cookies `Secure`, and read the HTTPS options from the environment. A typical deployment
+behind a TLS-terminating load balancer sets:
+
+```bash
+DJANGO_DEBUG=0
+DJANGO_SECRET_KEY=<50+ random characters>
+DJANGO_ALLOWED_HOSTS=.example.com
+DJANGO_CSRF_TRUSTED_ORIGINS=https://example.com,https://*.example.com
+DJANGO_BEHIND_TLS_PROXY=1        # trust X-Forwarded-Proto from the proxy
+DJANGO_SSL_REDIRECT=1
+DJANGO_HSTS_SECONDS=31536000     # start lower (e.g. 3600) until HTTPS is proven
+DJANGO_NUM_PROXIES=1
+CACHE_URL=redis://redis:6379/2
+TENANT_BASE_DOMAIN=example.com
+```
+
+CI runs `manage.py check --deploy --fail-level WARNING` with these options, so a
+settings change that weakens them fails the build. `SIGNUP_ENABLED=0` turns off
+self-service sign-up for invite-only products.
 
 ## Project layout
 
@@ -246,7 +435,8 @@ or `membership_revoked`.
 backend/
   config/        settings (env-driven), test settings, urls, Celery app
   tenancy/       Tenant, Membership, TenantTheme, scoped manager, context,
-                 resolution middleware, permissions, onboarding task, seed_demo
+                 resolution middleware, permissions, members rules, onboarding task,
+                 seed_demo, row-level security (rls.py, db/postgresql/, checks.py)
   accounts/      JWT issuing (tenant claim), tenant-aware authentication, login/refresh/me
   projects/      example tenant-scoped resource: model, API, periodic task
   tests/         pytest suite
@@ -254,7 +444,8 @@ frontend/
   src/theme/     applyTheme.js: theme → validated CSS variables
   src/api/       fetch client (bearer, X-Tenant, refresh-and-retry once)
   src/auth/      session store (tokens, tenant switching, theme loading)
-  src/views/     Login, Projects (CRUD), Tenants, Branding (live theme editor)
+  src/views/     Login, Sign-up, Projects (CRUD, search, paging), Members, Tenants,
+                 Branding (live theme editor)
   tests/         vitest
 ```
 
@@ -262,9 +453,9 @@ frontend/
 
 ```bash
 make test              # or, separately:
-cd backend && pytest   # SQLite in memory, Celery eager
+cd backend && pytest --cov   # SQLite in memory, Celery eager, coverage report
 cd frontend && npm test
-make lint              # ruff check + ruff format --check
+make lint              # ruff, plus ESLint and Prettier on the frontend
 ```
 
 The backend suite covers:
@@ -279,12 +470,27 @@ The backend suite covers:
   tokens without a claim, and tampered tokens.
 - **Theme**: public read, per-tenant values, owner/admin-only writes, and validation of
   colours, URL schemes and font stacks.
+- **Invitations**: nobody joins without accepting; the same answer for known and unknown
+  accounts; email never matches a username; expiry; someone else's invitation can't be
+  accepted.
+- **Members**: who may re-role and remove whom; the last-owner guard; a demoted
+  admin loses rights on the next request even with an old token; a removed member is
+  locked out at once.
+- **Sign-up, logout and rate limits**: transactional sign-up, duplicate and weak-password
+  rejection, single and all-device logout (including tokens the blacklist never saw),
+  failure-only per-username limits across many IPs, and a separate refresh limit.
+- **Row-level security** (PostgreSQL only): raw SQL and `all_tenants` see only the
+  active tenant, cross-tenant inserts and updates fail, the setting follows tenant
+  switches, survives savepoint rollbacks and reaches server-side cursors, connection
+  errors are wrapped, and the system checks report a superuser connection or a table
+  without a policy.
 - **Tasks**: onboarding enqueued on commit, idempotency, seeding only the target
   tenant, the periodic archive job, the beat schedule, and `seed_demo`.
 
 CI (`.github/workflows/ci.yml`) runs ruff, the backend suite against both SQLite and
-PostgreSQL 16, a migrations-are-current check, and the frontend tests and production
-build.
+PostgreSQL 16 (with a 95% coverage floor on the PostgreSQL run), a migrations-are-current check, OpenAPI schema
+validation, Django's deploy checks, and ESLint, Prettier, the frontend tests and the
+production build. Dependabot keeps pip, npm and GitHub Actions dependencies current.
 
 ## Extending it
 

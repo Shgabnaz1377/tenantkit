@@ -109,7 +109,11 @@ describe('themeToCssVars', () => {
   })
 
   it('derives soft/surface/border shades between background and text', () => {
-    const vars = themeToCssVars({ ...DEFAULT_THEME, background_color: '#FFFFFF', text_color: '#000000' })
+    const vars = themeToCssVars({
+      ...DEFAULT_THEME,
+      background_color: '#FFFFFF',
+      text_color: '#000000',
+    })
     expect(vars['--tk-color-surface']).toBe('#F5F5F5')
     expect(vars['--tk-color-border']).toBe('#D9D9D9')
     expect(vars['--tk-color-muted']).toBe('#666666')

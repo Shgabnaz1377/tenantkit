@@ -13,6 +13,7 @@ from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 
 from audit.log import Action, record
+from idempotency.mixins import IdempotentMixin
 from tenancy import plans
 from tenancy.mixins import TenantScopedViewMixin
 
@@ -33,6 +34,13 @@ IF_MATCH = OpenApiParameter(
     required=False,
     description="The project's ETag as you last saw it. If it has changed since, "
     "nothing is written and the answer is 412 with the current project.",
+)
+IDEMPOTENCY_KEY = OpenApiParameter(
+    "Idempotency-Key",
+    location=OpenApiParameter.HEADER,
+    required=False,
+    description="Any unique string per request. A retry with the same key gets the "
+    "first answer back (Idempotent-Replayed: true) instead of doing it twice.",
 )
 STALE = OpenApiResponse(description="If-Match didn't match: the project changed since.")
 
@@ -65,12 +73,13 @@ class CanDeleteProject(BasePermission):
         ],
         responses={200: ProjectSerializer, 304: OpenApiResponse(description="Not modified.")},
     ),
+    create=extend_schema(parameters=[IDEMPOTENCY_KEY]),
     update=extend_schema(parameters=[IF_MATCH], responses={200: ProjectSerializer, 412: STALE}),
     partial_update=extend_schema(
         parameters=[IF_MATCH], responses={200: ProjectSerializer, 412: STALE}
     ),
 )
-class ProjectViewSet(TenantScopedViewMixin, viewsets.ModelViewSet):
+class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewSet):
     """CRUD on the current tenant's projects.
 
     No class-level ``queryset``: ``Project.objects`` refuses to run without an
@@ -84,6 +93,7 @@ class ProjectViewSet(TenantScopedViewMixin, viewsets.ModelViewSet):
     ordering_fields = ["name", "created_at", "updated_at", "status"]
     permission_classes = [*TenantScopedViewMixin.permission_classes, CanDeleteProject]
     allow_api_keys = True
+    idempotent_actions = frozenset({"create", "restore"})
 
     def get_queryset(self):
         trashed = self.action in TRASH_ACTIONS
@@ -175,6 +185,7 @@ class ProjectViewSet(TenantScopedViewMixin, viewsets.ModelViewSet):
 
     @extend_schema(
         request=RestoreSerializer,
+        parameters=[IDEMPOTENCY_KEY],
         responses={
             200: ProjectSerializer,
             409: OpenApiResponse(description="A live project already has this name."),

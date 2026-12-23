@@ -56,6 +56,7 @@ INSTALLED_APPS = [
     "audit",
     "apikeys",
     "webhooks",
+    "idempotency",
 ]
 
 MIDDLEWARE = [
@@ -299,6 +300,8 @@ EMAIL_VERIFICATION_MAX_AGE = env_int("EMAIL_VERIFICATION_MAX_AGE", 7 * 24 * 3600
 PROJECT_ARCHIVE_AFTER_DAYS = env_int("PROJECT_ARCHIVE_AFTER_DAYS", 30)
 # Days a deleted project stays in the trash, restorable, before it is purged.
 PROJECT_TRASH_DAYS = env_int("PROJECT_TRASH_DAYS", 30)
+# How long a retry with the same Idempotency-Key gets the first answer back.
+IDEMPOTENCY_KEY_TTL_HOURS = env_int("IDEMPOTENCY_KEY_TTL_HOURS", 24)
 
 # --- Celery ----------------------------------------------------------------
 
@@ -334,6 +337,10 @@ CELERY_BEAT_SCHEDULE = {
     "prune-webhook-deliveries": {
         "task": "webhooks.tasks.prune_webhook_deliveries",
         "schedule": crontab(hour=4, minute=15),
+    },
+    "prune-idempotency-keys": {
+        "task": "idempotency.tasks.prune_idempotency_keys",
+        "schedule": crontab(minute=20),  # Hourly.
     },
     "flush-expired-tokens": {
         "task": "accounts.tasks.flush_expired_tokens",

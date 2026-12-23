@@ -763,6 +763,26 @@ project send it as a strong ETag: `ETag: "7"` (`projects/preconditions.py`).
   crosses someone else's, it shows what they saved and offers "Save mine over it" or
   "Start from theirs". A stale status change reloads the list and says why.
 
+### Safe retries: Idempotency-Key
+
+A client whose `POST /api/projects/` times out can't tell whether the project was
+made. If it sends an `Idempotency-Key` header (any unique string, such as a UUID) and
+retries with the same key, the retry gets the first answer back, with
+`Idempotent-Replayed: true`, and nothing is made twice (`idempotency/mixins.py`).
+
+- Project create and restore take it. Views opt in through `idempotent_actions`.
+  Answers that show a secret once (new API keys, webhook secrets, invite links)
+  deliberately don't, since keeping the answer would store the secret.
+- Keys are per sender (each user and each API key) and tenant, and are kept for
+  `IDEMPOTENCY_KEY_TTL_HOURS` (default 24). An hourly task forgets older ones.
+- The same key on a different request (method, path or body, compared as JSON so
+  key order and spacing don't matter) answers 422 `idempotency_key_reused`. While
+  the first request is still running, a retry answers 409 `idempotency_key_in_use`.
+- 2xx and 4xx answers are kept. 5xx, 429 and crashes free the key, so a retry runs
+  again.
+- Without the header nothing changes. The table has row-level security like every
+  tenant-scoped table.
+
 ## API overview
 
 All endpoints are under `/api/`. "Tenant" means the one resolved from the subdomain or
@@ -830,7 +850,7 @@ All endpoints are under `/api/`. "Tenant" means the one resolved from the subdom
 | `GET` | `/webhooks/{id}/deliveries/?status=&page=` | owner/admin | Recent deliveries, newest first |
 | `POST` | `/webhooks/{id}/deliveries/{delivery_id}/redeliver/` | owner/admin | Send a finished delivery again → 202 |
 | `GET` | `/projects/?status=&search=&ordering=&page=` | member | Paginated list of the tenant's projects |
-| `POST` | `/projects/` | member | Create (`name` is unique per tenant, case-insensitive) |
+| `POST` | `/projects/` | member | Create (`name` is unique per tenant, case-insensitive). Takes `Idempotency-Key` |
 | `GET`/`PATCH`/`PUT` | `/projects/{id}/` | member | Read or update; another tenant's id returns 404. Sends an `ETag`; honours `If-Match` (412 when stale) and `If-None-Match` (304) |
 | `DELETE` | `/projects/{id}/` | owner of project or tenant admin | Move to the trash; honours `If-Match` |
 | `GET` | `/projects/trash/?page=` | member | Projects in the trash, with `deleted_by` and `purge_at` |
@@ -908,7 +928,9 @@ backend/
   apikeys/       API keys: model, Api-Key authentication, API
   webhooks/      outgoing webhooks: endpoints, deliveries, signing, safe HTTP client
                  (net.py), retry and retention tasks
-  projects/      example tenant-scoped resource: model, API, periodic task
+  idempotency/   Idempotency-Key for creates: stored answers, view mixin, prune task
+  projects/      example tenant-scoped resource: model, API (ETags, trash),
+                 periodic tasks
   tests/         pytest suite
 frontend/
   src/theme/     applyTheme.js: theme → validated CSS variables

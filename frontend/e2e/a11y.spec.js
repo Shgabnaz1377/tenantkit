@@ -71,7 +71,9 @@ test.describe('in dark mode', () => {
       await page.goto(path)
       await page.waitForLoadState('networkidle')
       await expect(page.locator('#app main')).toBeVisible()
-      await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark')
+      // The Branding editor shows the theme as saved, so it stays light.
+      const scheme = path === '/branding' ? 'light' : 'dark'
+      await expect(page.locator('html')).toHaveCSS('color-scheme', scheme)
       expect(await violations(page)).toEqual([])
     })
   }

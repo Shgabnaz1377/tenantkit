@@ -35,8 +35,9 @@ async function mountAs(role, { pages = 1 } = {}) {
       }
       if (url === '/api/tenant/theme/') return jsonResponse(200, { tenant: 'acme' })
       if (url === '/api/projects/bulk/') {
-        bulkCalls.push(JSON.parse(init.body))
-        return answerBulk()
+        const body = JSON.parse(init.body)
+        bulkCalls.push(body)
+        return answerBulk(body)
       }
       if (init.method === 'PATCH') {
         patches.push({ url, ifMatch: init.headers['If-Match'], body: JSON.parse(init.body) })
@@ -276,6 +277,23 @@ describe('ProjectsView', () => {
         { ids: [1, 2], action: 'restore' },
       ])
       expect(wrapper.find('[data-testid=trashed]').exists()).toBe(false)
+    })
+
+    it('when one can’t come back, Undo brings back the rest and names it', async () => {
+      bulkCalls = []
+      answerBulk = (body) =>
+        body.action === 'restore' && body.ids.length === 2
+          ? jsonResponse(409, { detail: 'Name taken.', code: 'name_taken', ids: [2] })
+          : jsonResponse(200, { results: [] })
+      const { wrapper, requests } = await mountAs('admin')
+      await wrapper.find('input[aria-label="Select every project on this page"]').setValue(true)
+      await clickText(wrapper, 'Move to trash')
+      await flushPromises()
+      await clickText(wrapper, 'Undo')
+      await flushPromises()
+      expect(bulkCalls.map((b) => b.action)).toEqual(['trash', 'restore'])
+      expect(requests).toContain('POST /api/projects/1/restore/')
+      expect(wrapper.find('[role=alert]').text()).toBe('Restored 1, but not Theirs: Name taken.')
     })
 
     it('names the projects that stood in the way', async () => {

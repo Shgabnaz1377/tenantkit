@@ -19,6 +19,7 @@ from audit.log import Action, record
 from idempotency.mixins import IdempotentMixin
 from tenancy import plans
 from tenancy.mixins import TenantScopedViewMixin
+from tenancy.models import Tenant
 
 from . import preconditions
 from .models import Project
@@ -251,8 +252,8 @@ class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewS
         body.is_valid(raise_exception=True)
         ids, act = body.validated_data["ids"], body.validated_data["action"]
         if act == "restore":
-            # Takes the tenant lock first, like a single restore.
-            plans.enforce(request.tenant, "projects", adding=len(ids))
+            # The tenant lock first, so the name check below can't race a create.
+            Tenant.objects.select_for_update().filter(pk=request.tenant.pk).first()
         projects = list(
             Project.objects.select_related("owner")
             .filter(pk__in=ids, deleted_at__isnull=act != "restore")
@@ -284,6 +285,8 @@ class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewS
                     "other. Restore those one by one under another name.",
                     clashing,
                 )
+            # Last, so a wrong id or a missing right is reported as such.
+            plans.enforce(request.tenant, "projects", adding=len(projects))
         now = timezone.now()
         for project in projects:
             if act == "set_status":

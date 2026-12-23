@@ -71,7 +71,10 @@ class BulkSerializer(serializers.Serializer):
     ACTIONS = ["set_status", "trash", "restore"]
 
     ids = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), min_length=1, max_length=BULK_MAX
+        # Bounded by the id column (64-bit), so a huge number is a 400, not a database error.
+        child=serializers.IntegerField(min_value=1, max_value=2**63 - 1),
+        min_length=1,
+        max_length=BULK_MAX,
     )
     action = serializers.ChoiceField(choices=ACTIONS)
     status = serializers.ChoiceField(

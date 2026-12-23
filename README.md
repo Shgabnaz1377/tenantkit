@@ -749,7 +749,11 @@ uses it for the ticked projects, with Undo after a bulk trash.
   or not in the trash for a restore), 403 `permission_denied` (trash and restore
   need the project's owner or an admin, as for one project), or 409 `name_taken` (a
   restore would repeat a live name, or two restored projects share one).
-- Restoring checks the plan's project limit for all of them together.
+- Restoring checks the plan's project limit for all of them together, after the
+  checks above, so a wrong id or a missing right is reported as such.
+- Undo after a bulk trash restores what it can: if some can't come back (restored
+  meanwhile, purged, or their name is taken again), the rest are restored and the
+  page names the ones left.
 - Each project changed is audited (and sent to webhooks) as if done one by one, with
   `bulk: true` in the event's data. Every save bumps its ETag.
 - It takes `Idempotency-Key`, so a retried bulk request isn't done twice.

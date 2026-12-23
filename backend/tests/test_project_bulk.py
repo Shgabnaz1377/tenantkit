@@ -58,6 +58,7 @@ class TestBulk:
             {"ids": [1], "action": "set_status"},
             {"ids": [1], "action": "set_status", "status": "gone"},
             {"ids": ["x"], "action": "trash"},
+            {"ids": [2**64], "action": "trash"},
         ],
     )
     def test_bad_input(self, owner, body):
@@ -144,6 +145,16 @@ class TestRestoreNames:
         response = bulk(owner, ids=ids, action="restore")
         assert response.status_code == 403 and response.json()["code"] == "plan_limit"
         assert bulk(owner, ids=ids[:1], action="restore").status_code == 200
+
+    def test_a_wrong_id_is_reported_before_the_plan_limit(self, owner, acme, settings):
+        ids = make(owner, "A")
+        bulk(owner, ids=ids, action="trash")
+        make(owner, "B")
+        settings.PLANS = {"one": {"label": "One", "limits": {"projects": 1}}}
+        acme.plan = "one"
+        acme.save()
+        response = bulk(owner, ids=[*ids, 9999], action="restore")
+        assert response.status_code == 404 and response.json()["ids"] == [9999]
 
 
 @pytest.mark.django_db

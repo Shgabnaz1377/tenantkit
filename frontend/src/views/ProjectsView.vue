@@ -196,34 +196,67 @@ async function runBulk(action, extra = {}) {
 }
 
 function namesOf(ids) {
-  const byId = new Map(projects.value.map((p) => [p.id, p.name]))
-  return ids.map((id) => byId.get(id) ?? `#${id}`).join(', ')
+  return selectedNames(ids)
+    .map(([, name]) => name)
+    .join(', ')
 }
 
 async function setSelectionStatus() {
   if (await runBulk('set_status', { status: bulkStatus.value })) await load()
 }
 
+function selectedNames(ids) {
+  const byId = new Map(projects.value.map((p) => [p.id, p.name]))
+  return ids.map((id) => [id, byId.get(id) ?? `#${id}`])
+}
+
 async function trashSelection() {
   const ids = await runBulk('trash')
   if (!ids) return
-  trashed.value = { ids, label: ids.length === 1 ? `“${namesOf(ids)}”` : `${ids.length} projects` }
+  const names = Object.fromEntries(selectedNames(ids))
+  trashed.value = {
+    ids,
+    names,
+    label: ids.length === 1 ? `“${names[ids[0]]}”` : `${ids.length} projects`,
+  }
   trashVersion.value += 1
   await load()
 }
 
 async function undo() {
-  const { ids } = trashed.value
+  const { ids, names } = trashed.value
   error.value = ''
+  const restore = (some) =>
+    some.length === 1
+      ? api.post(`/projects/${some[0]}/restore/`)
+      : api.post('/projects/bulk/', { ids: some, action: 'restore' })
   try {
-    if (ids.length === 1) await api.post(`/projects/${ids[0]}/restore/`)
-    else await api.post('/projects/bulk/', { ids, action: 'restore' })
+    await restore(ids)
+  } catch (e) {
+    // All or nothing: when some can't come back (restored meanwhile, purged, or
+    // their name is taken again), bring back the rest and name the ones left.
+    const blocked = ids.length > 1 && [404, 409].includes(e.status) ? (e.data?.ids ?? []) : []
+    const rest = ids.filter((id) => !blocked.includes(id))
+    if (!blocked.length || !rest.length) {
+      error.value = e.message
+      return
+    }
+    try {
+      await restore(rest)
+    } catch (again) {
+      error.value = again.message
+      return
+    }
+    const left = blocked.map((id) => names?.[id] ?? `#${id}`).join(', ')
     trashed.value = null
     trashVersion.value += 1
     await load()
-  } catch (e) {
-    error.value = e.message
+    error.value = `Restored ${rest.length}, but not ${left}: ${e.message}`
+    return
   }
+  trashed.value = null
+  trashVersion.value += 1
+  await load()
 }
 
 function onRestored(project) {

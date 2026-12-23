@@ -173,3 +173,18 @@ class TestProjectCrud:
 
     def test_anonymous_is_rejected(self, api, acme):
         assert api.get("/api/projects/", HTTP_X_TENANT="acme").status_code == 401
+
+
+@pytest.mark.django_db
+def test_a_crashing_view_does_not_leave_its_tenant_active(alice, client_for, monkeypatch):
+    """A crash skips DRF's finalize_response; the tenant must still be reset, or the
+    thread's next request would start with it active."""
+    from projects.views import ProjectViewSet
+
+    def crash(self, serializer):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(ProjectViewSet, "perform_create", crash)
+    with pytest.raises(RuntimeError):
+        client_for("alice", "acme").post("/api/projects/", {"name": "x"}, format="json")
+    assert get_current_tenant() is None

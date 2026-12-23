@@ -270,7 +270,10 @@ important case, which is removing a user from a tenant.
 The per-username limit is what stops many IPs guessing one account's password. Each
 attempt reserves a slot with an atomic cache increment before the password is checked,
 so a burst of parallel guesses can't all slip past the check, and a successful sign-in
-hands its slot back, so the user's own sign-ins never use it up. Someone who keeps failing can
+hands its slot back, so the user's own sign-ins never use it up. The slot is taken
+inside the login view, after the per-IP limit, so a request refused for another reason
+costs nothing. The windows are fixed, so up to twice the rate can get through around a
+window boundary, which is still far too slow to guess a password. Someone who keeps failing can
 still delay the real user by one window: that is the cost of any per-account limit, and
 it is a delay, not a lockout. Refresh has its own, higher limit because it already needs
 a valid signed token, and many users behind one office NAT refresh often.

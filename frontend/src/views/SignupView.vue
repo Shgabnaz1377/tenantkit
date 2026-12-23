@@ -1,7 +1,7 @@
 <script setup>
 import { computed, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { signup } from '../auth/session.js'
+import { session, signup } from '../auth/session.js'
 import { fieldErrors } from '../api/client.js'
 
 const router = useRouter()
@@ -51,8 +51,12 @@ async function submit() {
 <template>
   <section class="card card--narrow">
     <h1>Create your account</h1>
-    <p class="muted">You become the owner of a new tenant. You can invite others later.</p>
-    <form class="form" novalidate @submit.prevent="submit">
+    <p v-if="session.hostTenant" class="notice" data-testid="signup-on-subdomain">
+      This address belongs to {{ session.themeTenantName ?? session.hostTenant }}. Create new
+      accounts on the main site, then ask an admin here to invite you.
+    </p>
+    <p v-else class="muted">You become the owner of a new tenant. You can invite others later.</p>
+    <form v-if="!session.hostTenant" class="form" novalidate @submit.prevent="submit">
       <label>
         Username
         <input v-model="form.username" name="username" autocomplete="username" required />

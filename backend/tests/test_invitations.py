@@ -204,3 +204,69 @@ def test_signup_refuses_at_sign_in_username(api):
     )
     assert response.status_code == 400
     assert "username" in response.json()
+
+
+@pytest.mark.django_db
+class TestInvitationRulesFromReview:
+    def test_admin_cannot_replace_an_owner_invitation(self, alice, carol, dave, acme, client_for):
+        invite(client_for("alice", "acme"), "dave", "owner")
+        response = invite(client_for("carol", "acme"), "dave", "member")
+        assert response.status_code == 403
+        with tenant_context(acme):
+            assert Invitation.objects.get().role == Role.OWNER
+
+    def test_owner_invitation_dies_with_the_inviters_ownership(self, alice, dave, acme, client_for):
+        invite(client_for("alice", "acme"), "dave", "owner")
+        # Alice hands over ownership and is demoted to admin before dave accepts.
+        erin = get_user_model().objects.create_user(username="erin", password=PASSWORD)
+        Membership.objects.create(user=erin, tenant=acme, role=Role.OWNER)
+        Membership.objects.filter(user=alice, tenant=acme).update(role=Role.ADMIN)
+        daves = client_for("dave", "globex")
+        assert daves.get(MINE).json() == []
+        invitation_id = Invitation.all_tenants.get().pk
+        assert daves.post(f"{MINE}{invitation_id}/accept/").status_code == 404
+        assert not Membership.objects.filter(user=dave, tenant=acme).exists()
+
+    def test_member_invitation_dies_when_the_inviter_leaves(
+        self, alice, carol, dave, acme, client_for
+    ):
+        invite(client_for("carol", "acme"), "dave", "member")
+        Membership.objects.filter(user=carol, tenant=acme).delete()
+        assert client_for("dave", "globex").get(MINE).json() == []
+
+    def test_admin_invitation_survives_while_inviter_is_admin(self, alice, carol, dave, client_for):
+        invite(client_for("carol", "acme"), "dave", "admin")
+        assert len(client_for("dave", "globex").get(MINE).json()) == 1
+
+    def test_second_invitation_to_a_tenant_already_joined_is_hidden(
+        self, alice, dave, acme, client_for
+    ):
+        client = client_for("alice", "acme")
+        invite(client, "dave", "member")
+        invite(client, "dave@example.com", "admin")
+        daves = client_for("dave", "globex")
+        offers = daves.get(MINE).json()
+        assert len(offers) == 2
+        daves.post(f"{MINE}{offers[0]['id']}/accept/")
+        assert daves.get(MINE).json() == []
+        second = offers[1]["id"]
+        assert daves.post(f"{MINE}{second}/accept/").status_code == 404
+
+    def test_deleting_the_invitee_keeps_the_invitation_listed(self, alice, dave, client_for):
+        client = client_for("alice", "acme")
+        invite(client, "dave")
+        invite(client, "ghost")
+        dave.delete()
+        assert {i["identifier"] for i in client.get(URL).json()} == {"dave", "ghost"}
+
+    def test_tenantless_user_can_accept(self, alice, acme, client_for, api):
+        loner = get_user_model().objects.create_user(username="loner", password=PASSWORD)
+        invite(client_for("alice", "acme"), "loner")
+        session = api.post(
+            "/api/auth/login/", {"username": "loner", "password": PASSWORD}, format="json"
+        ).json()
+        assert session["tenant"] is None
+        api.credentials(HTTP_AUTHORIZATION=f"Bearer {session['access']}")
+        (offer,) = api.get(MINE).json()
+        assert api.post(f"{MINE}{offer['id']}/accept/").status_code == 200
+        assert Membership.objects.filter(user=loner, tenant=acme).exists()

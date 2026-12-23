@@ -61,11 +61,17 @@ class LoginView(PublicAuthView):
         try:
             serializer.is_valid(raise_exception=True)
         except AuthenticationFailed:
-            for throttle in self.get_throttles():
-                if isinstance(throttle, LoginFailureThrottle):
-                    throttle.record_failure()
+            raise  # Wrong credentials: the attempt reserved by the throttle stays counted.
+        except Exception:
+            self._release_attempt()  # Anything else (403, 400) isn't a password guess.
             raise
+        self._release_attempt()
         return Response(serializer.validated_data)
+
+    def _release_attempt(self) -> None:
+        for throttle in self.get_throttles():
+            if isinstance(throttle, LoginFailureThrottle):
+                throttle.release()
 
 
 class SignupView(PublicAuthView):

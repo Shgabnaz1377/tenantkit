@@ -1,4 +1,5 @@
 from django.contrib import admin
+from django.core.exceptions import PermissionDenied
 
 from .models import AuditEvent
 
@@ -20,6 +21,17 @@ class AuditEventAdmin(admin.ModelAdmin):
     def has_change_permission(self, request, obj=None) -> bool:
         return False
 
-    def has_delete_permission(self, request, obj=None) -> bool:
+    def get_actions(self, request):
         # Retention is the prune_audit_log task's job; nobody edits history by hand.
-        return False
+        actions = super().get_actions(request)
+        actions.pop("delete_selected", None)
+        return actions
+
+    def has_delete_permission(self, request, obj=None) -> bool:
+        # Django's admin asks this when a superuser deletes a tenant (the events
+        # cascade with it); refusing would make tenants undeletable from the admin.
+        # Deleting events on their own is blocked in delete_view and get_actions.
+        return request.user.is_superuser
+
+    def delete_view(self, request, object_id, extra_context=None):
+        raise PermissionDenied("Audit events are removed by retention, not by hand.")

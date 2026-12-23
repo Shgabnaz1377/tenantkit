@@ -148,3 +148,31 @@ class TestRetention:
 
         assert prune_audit_log.delay().get() == 2
         assert list(AuditEvent.all_tenants.values_list("target_repr", flat=True)) == ["new"]
+
+
+@pytest.mark.django_db
+class TestAuditAdmin:
+    @pytest.fixture
+    def operator(self, client):
+        user = get_user_model().objects.create_superuser("ops", "ops@example.com", PASSWORD)
+        client.force_login(user)
+        return client
+
+    def test_superuser_can_delete_a_tenant_with_history(self, operator, acme, alice):
+        from tenancy.models import Tenant
+
+        AuditEvent.all_tenants.create(tenant=acme, action=Action.THEME_UPDATED)
+        url = f"/admin/tenancy/tenant/{acme.pk}/delete/"
+        page = operator.get(url)
+        assert page.status_code == 200
+        operator.post(url, {"post": "yes"})
+        assert not Tenant.objects.filter(pk=acme.pk).exists()
+        assert not AuditEvent.all_tenants.filter(tenant_id=acme.pk).exists()
+
+    def test_single_events_cannot_be_deleted_or_bulk_deleted(self, operator, acme):
+        event = AuditEvent.all_tenants.create(tenant=acme, action=Action.THEME_UPDATED)
+        assert operator.get(f"/admin/audit/auditevent/{event.pk}/delete/").status_code == 403
+        changelist = operator.get("/admin/audit/auditevent/")
+        assert changelist.status_code == 200
+        assert b"delete_selected" not in changelist.content
+        assert AuditEvent.all_tenants.filter(pk=event.pk).exists()

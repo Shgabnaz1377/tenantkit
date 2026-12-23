@@ -239,6 +239,13 @@ Then point `DATABASE_URL` at `tenantkit_app`.
   authorization, so revocation is immediate.
 - A token for tenant A sent with `X-Tenant: B` (or to `b.example.com`) is rejected with
   401 and `code: "tenant_mismatch"`.
+- A user who belongs to no tenant yet (invited but not joined, or who left their last
+  tenant) still signs in. The session's `tenant` is `null` and the access token has no
+  tenant claim. Such a token is accepted only by the few views that set
+  `allow_without_tenant = True`: the tenant list and create, "my invitations", and the
+  public theme. Every tenant-scoped endpoint refuses it. The web app sends these users
+  to the Tenants page, and accepting an invitation or creating a tenant moves the
+  session into it.
 
 - `POST /api/auth/logout/ {refresh}` revokes that refresh token (simplejwt's
   `token_blacklist`). Revoking a token that is already invalid succeeds, as RFC 7009
@@ -260,8 +267,10 @@ important case, which is removing a user from a tenant.
 | `THROTTLE_AUTH_USER_FAILURES` | login | failed attempts only, per username | 10/min |
 | `THROTTLE_AUTH_REFRESH` | refresh, logout | every call, per client IP | 300/min |
 
-The per-username limit is what stops many IPs guessing one account's password. It counts
-only failures, so the user's own sign-ins never use it up. Someone who keeps failing can
+The per-username limit is what stops many IPs guessing one account's password. Each
+attempt reserves a slot with an atomic cache increment before the password is checked,
+so a burst of parallel guesses can't all slip past the check, and a successful sign-in
+hands its slot back, so the user's own sign-ins never use it up. Someone who keeps failing can
 still delay the real user by one window: that is the cost of any per-account limit, and
 it is a delay, not a lockout. Refresh has its own, higher limit because it already needs
 a valid signed token, and many users behind one office NAT refresh often.
@@ -305,12 +314,45 @@ page and accepts or declines it. Invitations expire after `INVITATION_EXPIRY_DAY
 - Declining hides the invitation from the invited person only. The tenant keeps seeing
   it as pending until it expires, just like an invitation for an unknown address, because
   a disappearing invitation would reveal that a real account saw it.
+- An invitation is only as good as its sender's authority when it is accepted. If the
+  inviter has left the tenant or lost the admin role since (or, for an owner invitation,
+  is no longer an owner), the invitation stops being offered. An admin can't replace an
+  owner's pending owner invitation with one of their own.
+- Invitations to a tenant the person has already joined aren't offered, and deleting the
+  invited account leaves the invitation pending on the tenant's side, like any other.
 - The "my invitations" view is deliberately not tenant-scoped: those invitations belong
   to tenants the user isn't in yet, so it runs with no tenant active (with one active,
   row-level security would hide them).
 
 Sending invitation emails is left out on purpose: it needs an email provider and email
 verification. The place to add it is `members.invite`.
+
+### Audit log
+
+`audit.AuditEvent` records who did what in a tenant: invitations sent, withdrawn and
+accepted, role changes, removals and departures, theme changes, and projects created or
+deleted. Owners and admins read it at `GET /api/audit/` (and on the Activity page).
+
+- Events are written by `audit.log.record()` inside the same transaction as the change,
+  so a change that fails or is refused leaves no event, and an event never describes a
+  change that didn't happen.
+- It is a tenant-scoped model like any other, so the fail-closed manager and
+  row-level security keep one tenant's history away from another.
+- The actor's username is stored as text next to the foreign key, so the log still
+  reads correctly after an account is deleted.
+- Declining an invitation is deliberately not recorded: the tenant would learn that the
+  address belongs to a real account (see Invitations above).
+- Nothing in the app edits or deletes events. `prune_audit_log` (daily, Celery beat)
+  removes those older than `AUDIT_RETENTION_DAYS` (default 365). The Django admin shows
+  them read-only; a superuser deleting a tenant deletes its history with it.
+
+### Request ids and logs
+
+`config.observability.RequestIdMiddleware` gives each request an id and returns it in
+`X-Request-ID`. An incoming `X-Request-ID` from a load balancer is kept if it looks safe
+(8 to 64 characters of letters, digits, `.`, `_` or `-`), otherwise a fresh one is
+made. A logging filter adds `request_id` and `tenant` to every log line, so a single
+search finds everything one request did, and in which tenant.
 
 ### Theming via CSS variables
 
@@ -361,6 +403,7 @@ All endpoints are under `/api/`. "Tenant" means the one resolved from the subdom
 | `POST` | `/me/invitations/{id}/accept/` · `decline/` | user | Join the tenant, or say no |
 | `PATCH` | `/members/{id}/` | owner/admin | `{role}` changes a role |
 | `DELETE` | `/members/{id}/` | owner/admin, or self | Removes a member, or leaves the tenant |
+| `GET` | `/audit/?action=&page=` | owner/admin | The tenant's audit log, newest first |
 | `GET` | `/projects/?status=&search=&ordering=&page=` | member | Paginated list of the tenant's projects |
 | `POST` | `/projects/` | member | Create (`name` is unique per tenant, case-insensitive) |
 | `GET`/`PATCH`/`PUT` | `/projects/{id}/` | member | Read or update; another tenant's id returns 404 |
@@ -416,11 +459,13 @@ self-service sign-up for invite-only products.
 
 ```
 backend/
-  config/        settings (env-driven), test settings, urls, Celery app
+  config/        settings (env-driven), test settings, urls, Celery app,
+                 request ids and log context (observability.py)
   tenancy/       Tenant, Membership, TenantTheme, scoped manager, context,
                  resolution middleware, permissions, members rules, onboarding task,
                  seed_demo, row-level security (rls.py, db/postgresql/, checks.py)
   accounts/      JWT issuing (tenant claim), tenant-aware authentication, login/refresh/me
+  audit/         audit log: model, record(), admin-only API, retention task
   projects/      example tenant-scoped resource: model, API, periodic task
   tests/         pytest suite
 frontend/
@@ -428,7 +473,7 @@ frontend/
   src/api/       fetch client (bearer, X-Tenant, refresh-and-retry once)
   src/auth/      session store (tokens, tenant switching, theme loading)
   src/views/     Login, Sign-up, Projects (CRUD, search, paging), Members, Tenants,
-                 Branding (live theme editor)
+                 Branding (live theme editor), Activity (audit log)
   tests/         vitest
 ```
 

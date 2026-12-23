@@ -31,6 +31,18 @@ describe('createApiClient', () => {
     })
   })
 
+  it('returns a Blob for downloads, but still throws JSON errors', async () => {
+    const file = new Blob(['a,b\n'])
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, status: 200, blob: async () => file })
+      .mockResolvedValueOnce(jsonResponse(429, { detail: 'Slow down.' }))
+    const api = createApiClient({ fetchImpl })
+    await expect(api.get('/audit/export/', { blob: true })).resolves.toBe(file)
+    expect(fetchImpl.mock.calls[0][1].headers.Accept).toBe('*/*')
+    await expect(api.get('/audit/export/', { blob: true })).rejects.toThrow('Slow down.')
+  })
+
   it('can skip the token and the tenant header', async () => {
     const fetchImpl = vi.fn().mockResolvedValue(jsonResponse(200, {}))
     const api = createApiClient({ getAccessToken: () => 'tok', getTenant: () => 'acme', fetchImpl })

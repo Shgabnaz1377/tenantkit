@@ -1,6 +1,10 @@
 /** Save ``data`` as a pretty-printed JSON file named ``name``. */
 export function downloadJson(data, name) {
-  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
+  downloadBlob(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), name)
+}
+
+/** Save a Blob (e.g. from `api.get(path, { blob: true })`) as a file named ``name``. */
+export function downloadBlob(blob, name) {
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url

@@ -23,6 +23,11 @@ KINDS = {
         "Signing in there still needs your two-factor code, so nobody is in, but whoever "
         "it was knows your password.",
     ),
+    "api_key_created": (
+        "A new tenantkit API key was made",
+        "A new API key was made for your account. It can use your account's data in one "
+        "tenant without signing in.",
+    ),
     "password_changed": (
         "Your tenantkit password was changed",
         "Your password was changed, and every other device was signed out.",

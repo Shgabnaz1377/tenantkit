@@ -4,7 +4,15 @@ import { signIn } from './helpers.js'
 
 // Every page, checked with axe-core against WCAG 2.1 A and AA.
 const PUBLIC_PAGES = ['/login', '/signup', '/forgot-password']
-const SIGNED_IN_PAGES = ['/projects', '/members', '/tenants', '/branding', '/activity', '/account']
+const SIGNED_IN_PAGES = [
+  '/projects',
+  '/members',
+  '/tenants',
+  '/branding',
+  '/activity',
+  '/account',
+  '/api-keys',
+]
 
 async function violations(page) {
   const results = await new AxeBuilder({ page })

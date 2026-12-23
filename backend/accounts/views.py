@@ -242,6 +242,7 @@ class ResendVerificationView(APIView):
 
     permission_classes = [IsAuthenticated]
     allow_without_tenant = True
+    allow_api_keys = False  # A key is for data in one tenant, never the account.
 
     @extend_schema(
         tags=["auth"],

@@ -66,3 +66,36 @@ test.describe('invitations', () => {
     await expect(page.getByText('carol joined as admin')).toBeVisible()
   })
 })
+
+test.describe('API keys', () => {
+  test('a key made in the app reads its tenant, and only reads', async ({ page }) => {
+    await signIn(page, 'bob') // owner of globex
+    await page.getByRole('link', { name: 'API keys' }).click()
+    await page.fill('input[name=key_name]', 'Nightly report')
+    await page.getByRole('button', { name: 'Create key' }).click()
+    const key = await page.getByTestId('new-key-value').innerText()
+    expect(key).toMatch(/^tk_[0-9a-f]{12}_/)
+
+    const call = (method, body) =>
+      page.evaluate(
+        async ([k, m, b]) => {
+          const response = await fetch('/api/projects/', {
+            method: m,
+            headers: { Authorization: `Api-Key ${k}`, 'Content-Type': 'application/json' },
+            body: b ? JSON.stringify(b) : undefined,
+          })
+          return { status: response.status, body: await response.json() }
+        },
+        [key, method, body],
+      )
+    const read = await call('GET')
+    expect(read.status).toBe(200)
+    expect(read.body.results.length).toBeGreaterThan(0)
+    expect((await call('POST', { name: 'From a script' })).status).toBe(403)
+
+    await page.getByRole('button', { name: 'Done' }).click()
+    await page.getByTestId('keys').getByRole('button', { name: 'Revoke' }).click()
+    await expect(page.getByTestId('no-keys')).toBeVisible()
+    expect((await call('GET')).status).toBe(401)
+  })
+})

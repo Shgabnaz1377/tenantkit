@@ -413,3 +413,22 @@ export function endSession(id, password) {
 export async function endOtherSessions(password) {
   return (await api.post('/auth/sessions/end-others/', { password })).ended
 }
+
+// --- API keys (current tenant) ------------------------------------------------------
+
+export function listApiKeys() {
+  return api.get('/api-keys/')
+}
+
+/** Returns the new key's row, with `key` set: the only time it is shown. */
+export function createApiKey({ name, readOnly, expiresInDays }) {
+  return api.post('/api-keys/', {
+    name,
+    read_only: readOnly,
+    expires_in_days: expiresInDays || null,
+  })
+}
+
+export function revokeApiKey(id) {
+  return api.delete(`/api-keys/${id}/`)
+}

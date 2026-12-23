@@ -17,12 +17,13 @@ It covers the parts every B2B SaaS app has to get right from the start:
 - **Per-tenant theming** (colours, logo, font) served by an API and applied at runtime
   through CSS variables.
 - **Members, roles and invitations**: owners and admins invite people by username or
-  email, and nobody joins without accepting. Inviting can't be used to find out who has
-  an account. Roles change under a guard that a tenant can never lose its last owner.
-  Self-service sign-up creates a user and their first tenant in one step.
-- **Production-minded auth**: server-side logout (refresh-token revocation, "sign out
-  everywhere"), rate limits per IP and per username on sign-in, and hardened security
-  settings driven by environment variables.
+  confirmed email address, and nobody joins without accepting. Inviting can't be used to
+  find out who has an account. Roles change under a guard that a tenant can never lose
+  its last owner. Self-service sign-up creates a user and their first tenant in one
+  step.
+- **Production-minded auth**: email confirmation and password reset, server-side logout
+  (refresh-token revocation, "sign out everywhere"), rate limits per IP and per username
+  on sign-in, and hardened security settings driven by environment variables.
 - **Audit log per tenant** ("alice changed dave from member to admin") with an
   Activity page, plus request ids and tenant-aware log lines.
 - **OpenAPI 3 schema and Swagger UI** at `/api/docs/`, checked in CI.
@@ -119,8 +120,13 @@ anyone signs in. Most browsers resolve `*.localhost` to 127.0.0.1 without any se
 If you started the stack before row-level security was added, recreate the database
 volume once (`docker compose down -v`), so the init script can create the app role.
 
+Every email the app sends (address confirmation, password reset, invitations) lands in
+Mailpit at <http://localhost:8025>, so you can follow the links without a real mail
+server. Try "Forgot your password?" on the login page.
+
 Services: `postgres`, `redis`, `backend` (gunicorn, `127.0.0.1:8000`), `worker` (Celery), `beat`
-(Celery beat), and `frontend` (nginx serving the built SPA and proxying `/api`, :8080).
+(Celery beat), `mailpit` (catches outgoing mail, `127.0.0.1:8025`), and `frontend` (nginx
+serving the built SPA and proxying `/api`, :8080).
 
 ### Without Docker
 
@@ -328,8 +334,9 @@ page and accepts or declines it. Invitations expire after `INVITATION_EXPIRY_DAY
 
 - The inviting side gets the same answer whether or not an account matches, and only
   ever sees what it typed, so inviting can't be used to find out who has an account.
-- An address with `@` matches email only, never a username, and an email shared by
-  more than one account matches nobody. Sign-up refuses usernames containing `@`, so
+- An address with `@` matches a *verified* email address only, never a username, and an
+  address shared by more than one account matches nobody. Anyone can type any address
+  at sign-up, so until it is confirmed, an invitation to it must not reach that account. Sign-up refuses usernames containing `@`, so
   nobody can register someone else's address as a username to catch their invitations.
 - Declining hides the invitation from the invited person only. The tenant keeps seeing
   it as pending until it expires, just like an invitation for an unknown address, because
@@ -344,8 +351,32 @@ page and accepts or declines it. Invitations expire after `INVITATION_EXPIRY_DAY
   to tenants the user isn't in yet, so it runs with no tenant active (with one active,
   row-level security would hide them).
 
-Sending invitation emails is left out on purpose: it needs an email provider and email
-verification. The place to add it is `members.invite`.
+Invited people with a confirmed address also get an email (see Email below). An
+address with no account yet gets nothing: binding an invitation to an account created
+later would need that account's address confirmed first, and is left as an extension.
+
+### Email: verification, password reset, invitations
+
+- **Confirming an address.** Sign-up sends a link; the app shows a banner with "send
+  the link again" (at most once a minute) until it is used. The link is signed over the
+  user id and the address and lasts a week (`EMAIL_VERIFICATION_MAX_AGE`). What was
+  verified is stored as the address itself (`accounts.VerifiedEmail`), so changing
+  `User.email` makes the account unverified again without any extra bookkeeping.
+- **Password reset.** `POST /api/auth/password-reset/` takes a username or address and
+  always answers 202. The link uses Django's token generator, which is tied to the
+  password hash and last login, so it works once and expires after an hour
+  (`PASSWORD_RESET_TIMEOUT`). Setting the new password signs the user out on every
+  device, and also confirms the address, since the link was read there.
+- **Invitations** to an account with a confirmed address send it a short notice with a
+  link to the Tenants page.
+- Mail is sent by Celery tasks after the transaction commits, so a rolled-back change
+  sends nothing, and the time a request takes doesn't reveal whether an account exists.
+  Texts are plain-text templates in `accounts/templates/accounts/email/`.
+- SMTP settings come from `EMAIL_HOST` and friends. With no `EMAIL_HOST`, mail is printed
+  to the console.
+- Upgrading: accounts that existed before this start unverified, so invitations by email
+  stop reaching them until they confirm (invitations by username still work). The
+  banner asks them to.
 
 ### Audit log
 
@@ -410,6 +441,10 @@ All endpoints are under `/api/`. "Tenant" means the one resolved from the subdom
 | `POST` | `/auth/refresh/` | none | `{refresh, tenant?}` → `{access, tenant, tenants}`; also used to switch tenant |
 | `POST` | `/auth/logout/` | none | `{refresh, everywhere?}` → 204; revokes the refresh token(s) |
 | `GET` | `/auth/me/` | member | Current user, current membership, all memberships |
+| `POST` | `/auth/verify-email/` | none | `{token}` from the confirmation link → 204 |
+| `POST` | `/auth/verify-email/resend/` | user | Sends the link again (once a minute) → 202 |
+| `POST` | `/auth/password-reset/` | none | `{user}` (username or email) → always 202 |
+| `POST` | `/auth/password-reset/confirm/` | none | `{uid, token, password}` → 204; signs out everywhere |
 | `GET` | `/tenants/` | user | Tenants the user belongs to (with role) |
 | `POST` | `/tenants/` | user | `{slug, name}` creates a tenant; the caller becomes owner; onboarding is queued |
 | `GET` | `/tenant/current/` | none | `{tenant, name}` for this host or `X-Tenant`; `null` on the main site |
@@ -469,6 +504,9 @@ DJANGO_HSTS_SECONDS=31536000     # start lower (e.g. 3600) until HTTPS is proven
 DJANGO_NUM_PROXIES=1
 CACHE_URL=redis://redis:6379/2
 TENANT_BASE_DOMAIN=example.com
+APP_URL=https://example.com      # where links in emails point
+EMAIL_HOST=smtp.example.com      # plus EMAIL_PORT, EMAIL_HOST_USER, EMAIL_HOST_PASSWORD
+DEFAULT_FROM_EMAIL="Example <no-reply@example.com>"
 ```
 
 CI runs `manage.py check --deploy --fail-level WARNING` with these options, so a
@@ -516,7 +554,9 @@ npx playwright install chromium        # once
 E2E_PYTHON=../backend/.venv/bin/python npm run test:e2e
 ```
 
-They check that one sign-in reaches two tenants and the app re-themes on a switch, that
+They check that a new person can sign up, confirm their address from the email and
+reset a forgotten password (the backend writes mail to files the test reads), that one
+sign-in reaches two tenants and the app re-themes on a switch, that
 a project made in one tenant never shows in the other, that a token for one tenant is
 refused for another, and that an invited person can accept and join, with the join
 showing in the inviting tenant's activity log. CI runs them on PostgreSQL as an ordinary

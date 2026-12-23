@@ -331,6 +331,23 @@ select:focus,
   background: var(--tk-color-primary-soft);
 }
 
+.banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  padding: 0.5rem 1rem;
+  background: var(--tk-color-primary-soft);
+  border-bottom: 1px solid var(--tk-color-border);
+  font-size: 0.9rem;
+}
+
+.button--small {
+  padding: 0.3rem 0.7rem;
+  font-size: 0.85rem;
+}
+
 .field-error {
   color: #b91c1c;
   font-size: 0.85rem;

@@ -28,3 +28,31 @@ def onboard_tenant(self, tenant_id: int) -> dict:
 
     logger.info("Onboarded tenant %s", tenant.slug)
     return {"tenant": tenant.slug, "status": "onboarded"}
+
+
+@shared_task
+def send_invitation_email(invitation_id: int) -> bool:
+    """Tell the invited person, at their verified address. Runs with no tenant
+    active: the invitation is read across tenants on purpose."""
+    from accounts.emails import app_link, is_verified, send_template_mail
+
+    from .models import Invitation
+
+    invitation = (
+        Invitation.all_tenants.select_related("tenant", "invitee", "invited_by")
+        .filter(pk=invitation_id, declined_at__isnull=True, expires_at__gt=timezone.now())
+        .first()
+    )
+    invitee = invitation.invitee if invitation else None
+    if invitee is None or not invitee.is_active or not is_verified(invitee):
+        return False
+    context = {
+        "user": invitee,
+        "inviter": invitation.invited_by.username if invitation.invited_by else "Someone",
+        "tenant": invitation.tenant.name,
+        "role": invitation.get_role_display().lower(),
+        "expires_at": invitation.expires_at,
+        "link": app_link("/tenants"),
+    }
+    send_template_mail(invitee.email, "invitation", context)
+    return True

@@ -183,7 +183,7 @@ class TestSignOutEverywhereCutoff:
 
         # The cutoff lands in a later second than the tokens' iat.
         later = timezone.now() + timedelta(seconds=2)
-        monkeypatch.setattr("accounts.serializers.timezone.now", lambda: later)
+        monkeypatch.setattr("accounts.sessions.timezone.now", lambda: later)
         response = api.post(LOGOUT, {"refresh": current, "everywhere": True}, format="json")
         assert response.status_code == 204
         refused = api.post(REFRESH, {"refresh": old}, format="json")

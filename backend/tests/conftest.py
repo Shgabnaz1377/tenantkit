@@ -18,7 +18,9 @@ def globex(db):
 
 
 def _user(username, **memberships):
-    user = get_user_model().objects.create_user(username=username, password=PASSWORD)
+    user = get_user_model().objects.create_user(
+        username=username, email=f"{username}@example.com", password=PASSWORD
+    )
     for tenant, role in memberships.values():
         Membership.objects.create(user=user, tenant=tenant, role=role)
     return user

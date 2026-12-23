@@ -1,0 +1,2 @@
+{% autoescape off %}Invitation to join {{ tenant }} on tenantkit
+{% endautoescape %}

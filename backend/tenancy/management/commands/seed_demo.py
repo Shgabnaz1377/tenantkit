@@ -2,6 +2,7 @@ from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
+from accounts.emails import mark_verified
 from tenancy import members
 from tenancy.context import tenant_context
 from tenancy.models import Invitation, Membership, Tenant, TenantTheme
@@ -79,6 +80,7 @@ class Command(BaseCommand):
             if created or not user.has_usable_password():
                 user.set_password(password)
                 user.save()
+            mark_verified(user)  # Demo addresses are example.com; nobody can confirm them.
             for slug, role in roles.items():
                 Membership.objects.update_or_create(
                     user=user, tenant=tenants[slug], defaults={"role": role}

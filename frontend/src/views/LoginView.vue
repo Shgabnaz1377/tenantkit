@@ -55,6 +55,9 @@ async function submit() {
         {{ busy ? 'Signing in…' : 'Sign in' }}
       </button>
     </form>
+    <p class="small">
+      <RouterLink :to="{ name: 'forgot-password' }">Forgot your password?</RouterLink>
+    </p>
     <p v-if="!session.hostTenant" class="small">
       New here? <RouterLink :to="{ name: 'signup' }">Create an account and a tenant</RouterLink>
     </p>

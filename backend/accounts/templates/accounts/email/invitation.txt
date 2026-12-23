@@ -1,0 +1,10 @@
+{% autoescape off %}Hi {{ user.username }},
+
+{{ inviter }} invited you to join {{ tenant }} as {{ role }}.
+
+Sign in and open your Tenants page to accept or decline:
+
+{{ link }}
+
+The invitation expires on {{ expires_at|date:"j F Y" }}.
+{% endautoescape %}

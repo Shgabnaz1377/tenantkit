@@ -1,26 +1,33 @@
 from django.conf import settings
+from django.core.cache import cache
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import status
 from rest_framework.exceptions import AuthenticationFailed, NotFound, Throttled
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from tenancy.permissions import IsTenantMember
 from tenancy.serializers import MembershipTenantSerializer
 
+from . import emails
 from .serializers import (
     LoginResponseSerializer,
     LoginSerializer,
     LogoutSerializer,
     MeResponseSerializer,
     MeSerializer,
+    PasswordResetConfirmSerializer,
+    PasswordResetRequestSerializer,
     SessionResponseSerializer,
     SignupSerializer,
     TenantRefreshSerializer,
+    VerifyEmailSerializer,
 )
 from .throttles import AuthIPThrottle, AuthRefreshThrottle, FailedLoginLimit
 from .tokens import active_memberships
+
+RESEND_INTERVAL = 60  # seconds between verification mails
 
 
 class PublicAuthView(APIView):
@@ -115,6 +122,83 @@ class LogoutView(PublicAuthView):
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class PasswordResetRequestView(PublicAuthView):
+    """Email a password-reset link. The answer is the same whether or not an account matches."""
+
+    throttle_classes = [AuthIPThrottle]
+
+    @extend_schema(tags=["auth"], request=PasswordResetRequestSerializer, responses={202: None})
+    def post(self, request):
+        serializer = PasswordResetRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        emails.request_password_reset(serializer.validated_data["user"])
+        return Response(status=status.HTTP_202_ACCEPTED)
+
+
+class PasswordResetConfirmView(PublicAuthView):
+    """Set a new password from a reset link. Signs the user out on every device."""
+
+    throttle_classes = [AuthIPThrottle]
+
+    @extend_schema(
+        tags=["auth"],
+        request=PasswordResetConfirmSerializer,
+        responses={
+            204: None,
+            400: OpenApiResponse(description="Bad or expired link, or a weak password."),
+        },
+    )
+    def post(self, request):
+        serializer = PasswordResetConfirmSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        emails.reset_password(**serializer.validated_data)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class VerifyEmailView(PublicAuthView):
+    """Confirm an email address from the link in the verification mail."""
+
+    throttle_classes = [AuthIPThrottle]
+
+    @extend_schema(
+        tags=["auth"],
+        request=VerifyEmailSerializer,
+        responses={
+            204: None,
+            400: OpenApiResponse(description="Bad or expired link."),
+        },
+    )
+    def post(self, request):
+        serializer = VerifyEmailSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        emails.verify(serializer.validated_data["token"])
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class ResendVerificationView(APIView):
+    """Send the verification mail again (at most once a minute)."""
+
+    permission_classes = [IsAuthenticated]
+    allow_without_tenant = True
+
+    @extend_schema(
+        tags=["auth"],
+        request=None,
+        responses={
+            202: None,
+            204: OpenApiResponse(description="Already verified, or no address on file."),
+            429: OpenApiResponse(description="Sent less than a minute ago."),
+        },
+    )
+    def post(self, request):
+        if not request.user.email or emails.is_verified(request.user):
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        if not cache.add(f"verify_resend_{request.user.pk}", 1, RESEND_INTERVAL):
+            raise Throttled(wait=RESEND_INTERVAL)
+        emails.send_verification(request.user)
+        return Response(status=status.HTTP_202_ACCEPTED)
 
 
 class MeView(APIView):

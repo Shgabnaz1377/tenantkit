@@ -1,0 +1,9 @@
+{% autoescape off %}Hi {{ user.username }},
+
+Please confirm that {{ user.email }} is your address:
+
+{{ link }}
+
+Until you do, invitations sent to this address can't reach your account.
+If you didn't create an account, you can ignore this email.
+{% endautoescape %}

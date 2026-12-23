@@ -53,14 +53,17 @@ def normalize_identifier(identifier: str) -> str:
 def resolve_invitee(identifier: str):
     """The account an invitation is for, or None. Never reported back to the inviter.
 
-    An identifier with ``@`` is an email address and matches email only; anything
-    else matches username only. (Sign-up refuses usernames containing ``@``, so a
+    An identifier with ``@`` is an email address and matches a *verified* address
+    only (anyone can type any address at sign-up); anything else matches
+    username only. (Sign-up refuses usernames containing ``@``, so a
     stranger can't register someone else's address as a username.) An email that
     more than one account uses matches nobody rather than a guess.
     """
     users = get_user_model().objects.filter(is_active=True)
     if "@" in identifier:
-        matches = list(users.filter(email__iexact=identifier)[:2])
+        matches = list(
+            users.filter(email__iexact=identifier, verified_email__email__iexact=identifier)[:2]
+        )
         return matches[0] if len(matches) == 1 else None
     return users.filter(username__iexact=identifier).first()
 
@@ -101,6 +104,10 @@ def invite(actor: Membership, identifier: str, role: str) -> Invitation:
         actor=actor.user,
         data={"identifier": identifier, "role": role},
     )
+    if invitee is not None:
+        from .tasks import send_invitation_email
+
+        transaction.on_commit(lambda: send_invitation_email.delay(invitation.pk))
     return invitation
 
 

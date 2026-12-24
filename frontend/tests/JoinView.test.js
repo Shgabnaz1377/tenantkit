@@ -38,6 +38,18 @@ beforeEach(() => {
 })
 
 describe('JoinView', () => {
+  it('says so when joined but the tenant asks for two-factor first', async () => {
+    api.previewInviteLink.mockResolvedValueOnce(preview)
+    api.joinWithLink.mockResolvedValueOnce({ slug: 'acme', entered: false, reason: 'two_factor' })
+    const { wrapper, router } = await mountAt('/join?token=tok')
+    await wrapper.find('button').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.name).toBe('join')
+    expect(wrapper.get('[data-testid=joined]').text()).toContain('You joined Acme')
+    expect(wrapper.find('[role=alert]').exists()).toBe(false)
+    expect(wrapper.find('button').exists()).toBe(false)
+  })
+
   it('joins and goes to projects', async () => {
     api.previewInviteLink.mockResolvedValueOnce(preview)
     const { wrapper, router } = await mountAt('/join?token=tok')

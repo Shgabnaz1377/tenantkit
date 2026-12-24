@@ -682,6 +682,27 @@ describe('fixes from a bug hunt', () => {
 })
 
 describe('fixes from the second pass', () => {
+  it('joining by link into a tenant that asks for two-factor still counts as joined', async () => {
+    const s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/join/tok/': jsonResponse(201, { slug: 'initech' }),
+      'GET /api/tenants/': jsonResponse(200, SESSION.tenants),
+      'POST /api/auth/refresh/': jsonResponse(403, {
+        detail: 'Turn on two-factor first.',
+        code: 'two_factor_required',
+        tenant: 'initech',
+      }),
+    })
+    await s.login('alice', 'pw')
+    expect(await s.joinWithLink('tok')).toEqual({
+      slug: 'initech',
+      entered: false,
+      reason: 'two_factor',
+    })
+    expect(s.session.tenant).toBe('acme')
+  })
+
   const GLOBEX = { ...SESSION, tenant: { slug: 'globex', name: 'Globex', role: 'member' } }
 
   it('someone removed from their tenant moves out of it', async () => {

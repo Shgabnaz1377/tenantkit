@@ -115,6 +115,13 @@ async function mountAs(role, { pages = 1 } = {}) {
           results: [{ ...project(1, 'Mine', 'alice'), ...mine }, project(2, 'Theirs', 'bob')],
         })
       }
+      // The server's list: globex was joined in another tab.
+      const acme = { slug: 'acme', name: 'Acme', role, onboarded: true }
+      const globex = { slug: 'globex', name: 'Globex', role: 'member', onboarded: true }
+      if (init.method === 'GET' && url === '/api/tenants/') return jsonResponse(200, [acme, globex])
+      if (init.method === 'POST' && url === '/api/auth/refresh/') {
+        return jsonResponse(200, { access: 'a2', tenant: globex, tenants: [acme, globex] })
+      }
       throw new Error(`Unexpected request: ${init.method} ${url}`)
     }),
   )
@@ -156,9 +163,19 @@ describe('ProjectsView', () => {
 
   it('a link for a tenant they are not in says so', async () => {
     route.query = { tenant: 'elsewhere', due: 'soon' }
+    const { wrapper, requests } = await mountAs('member')
+    route.query = {}
+    expect(requests).toContain('GET /api/tenants/') // Asked again before refusing.
+    expect(wrapper.get('[role=alert]').text()).toBe('That link is for a tenant you are not in.')
+  })
+
+  it('a link for a tenant joined in another tab moves into it', async () => {
+    route.query = { tenant: 'globex', due: 'soon' }
     const { wrapper } = await mountAs('member')
     route.query = {}
-    expect(wrapper.get('[role=alert]').text()).toBe('That link is for a tenant you are not in.')
+    const { session } = await import('../src/auth/session.js')
+    expect(session.tenant).toBe('globex')
+    expect(wrapper.find('[role=alert]').exists()).toBe(false)
   })
 
   it('from the Members page: one member’s projects, until asked for everyone’s', async () => {

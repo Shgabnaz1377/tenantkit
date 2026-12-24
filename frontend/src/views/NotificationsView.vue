@@ -18,17 +18,23 @@ const loading = ref(false)
 const error = ref('')
 const onlyUnread = ref(false)
 
+// Only the newest load may fill the list: an answer for the filter as it was
+// (ticked, then unticked) that comes back last is dropped.
+let latest = 0
+
 async function load(more = false) {
+  const ticket = ++latest
   loading.value = true
   error.value = ''
   try {
     const page = await listNotifications(more ? next.value : null, { unread: onlyUnread.value })
+    if (ticket !== latest) return
     items.value = more ? [...items.value, ...page.results] : page.results
     next.value = cursorOf(page.next)
   } catch (e) {
-    error.value = e.message
+    if (ticket === latest) error.value = e.message
   } finally {
-    loading.value = false
+    if (ticket === latest) loading.value = false
   }
 }
 

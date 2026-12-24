@@ -44,6 +44,23 @@ async function mountWith(results, next = null) {
 }
 
 describe('NotificationsView', () => {
+  it('drops a late answer for the filter as it was', async () => {
+    let first
+    s.listNotifications.mockResolvedValueOnce({ results: [mention, invitation], next: null })
+    const wrapper = mount(NotificationsView)
+    await flushPromises()
+    s.listNotifications
+      .mockReturnValueOnce(new Promise((resolve) => (first = resolve)))
+      .mockResolvedValueOnce({ results: [mention, invitation], next: null })
+    const box = wrapper.get('input[type=checkbox]')
+    await box.setValue(true) // Only unread...
+    await box.setValue(false) // ...and back, before the first answer came.
+    await flushPromises()
+    first({ results: [mention], next: null })
+    await flushPromises()
+    expect(wrapper.findAll('[data-testid=notifications] li')).toHaveLength(2)
+  })
+
   it('lists them, unread first in bold, with the excerpt', async () => {
     const wrapper = await mountWith([mention, invitation])
     const rows = wrapper.findAll('[data-testid=notifications] li')

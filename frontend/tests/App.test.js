@@ -1,0 +1,73 @@
+import { describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createMemoryHistory, createRouter } from 'vue-router'
+
+const s = vi.hoisted(() => ({ finishLogout: null }))
+vi.mock('../src/auth/session.js', async () => {
+  const { reactive } = await import('vue')
+  const session = reactive({ refresh: 'r', tenant: 'acme', theme: {}, unread: 0, tenants: [] })
+  return {
+    session,
+    isAuthenticated: () => Boolean(session.refresh),
+    hasTenant: () => Boolean(session.tenant),
+    canManageTenant: () => false,
+    refreshUnread: vi.fn(),
+    switchTenant: vi.fn(),
+    // Clears at once, like the real one; the server's answer is slow.
+    logout: vi.fn(() => {
+      session.refresh = null
+      session.tenant = null
+      return new Promise((resolve) => (s.finishLogout = resolve))
+    }),
+  }
+})
+vi.mock('../src/components/TenantSwitcher.vue', () => ({ default: { template: '<span />' } }))
+vi.mock('../src/components/VerifyEmailBanner.vue', () => ({ default: { template: '<span />' } }))
+vi.mock('../src/components/TwoFactorRequiredBanner.vue', () => ({
+  default: { template: '<span />' },
+}))
+
+const { default: App } = await import('../src/App.vue')
+
+function routerWith() {
+  const page = (name) => ({ name, template: `<p>${name}</p>` })
+  const names = ['projects', 'members', 'tenants', 'account', 'notifications', 'branding']
+  const routes = [
+    { path: '/login', name: 'login', component: page('login'), meta: { public: true } },
+    {
+      path: '/forgot-password',
+      name: 'forgot-password',
+      component: page('forgot'),
+      meta: { public: true },
+    },
+    ...names.map((name) => ({ path: `/${name}`, name, component: page(name) })),
+    ...['activity', 'api-keys', 'webhooks', 'plan'].map((name) => ({
+      path: `/${name}`,
+      name,
+      component: page(name),
+    })),
+  ]
+  return createRouter({ history: createMemoryHistory(), routes })
+}
+
+describe('App', () => {
+  it('logging out goes to the login page at once, and stays put after', async () => {
+    const router = routerWith()
+    router.push('/projects')
+    await router.isReady()
+    const wrapper = mount(App, { global: { plugins: [router] } })
+    await flushPromises()
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text() === 'Log out')
+      .trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.name).toBe('login')
+    // They move on before the server has answered the logout...
+    await router.push('/forgot-password')
+    s.finishLogout()
+    await flushPromises()
+    // ...and are not sent back.
+    expect(router.currentRoute.value.name).toBe('forgot-password')
+  })
+})

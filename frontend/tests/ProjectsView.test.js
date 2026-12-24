@@ -151,6 +151,19 @@ describe('ProjectsView', () => {
     expect(wrapper.get('[role=alert]').text()).toBe('That link is for a tenant you are not in.')
   })
 
+  it('from the Members page: one member’s projects, until asked for everyone’s', async () => {
+    route.query = { owner: 'dave' }
+    const { wrapper, requests } = await mountAs('member')
+    route.query = {}
+    const lists = () => requests.filter((r) => r.startsWith('GET /api/projects/?'))
+    expect(lists().at(-1)).toContain('owner=dave')
+    expect(wrapper.get('[data-testid=owner-filter]').text()).toContain('owned by dave')
+    await wrapper.get('[data-testid=owner-filter] button').trigger('click')
+    await flushPromises()
+    expect(lists().at(-1)).not.toContain('owner=')
+    expect(wrapper.find('[data-testid=owner-filter]').exists()).toBe(false)
+  })
+
   it('says so when the linked project is gone', async () => {
     route.query = { comments: '99' }
     const { wrapper } = await mountAs('member')
@@ -437,6 +450,33 @@ describe('ProjectsView', () => {
       await flushPromises()
       expect(bulkCalls).toEqual([{ ids: [1, 2], action: 'set_status', status: 'archived' }])
       expect(wrapper.find('[data-testid=bulk-bar]').text()).toContain('Select all')
+    })
+
+    it('gives the ticked projects to someone in one request', async () => {
+      bulkCalls = []
+      answerBulk = () => jsonResponse(200, { results: [] })
+      const { wrapper } = await mountAs('admin')
+      await tick(wrapper, 'Mine').setValue(true)
+      await tick(wrapper, 'Theirs').setValue(true)
+      const picker = wrapper.get('select[name=bulk-owner]')
+      await picker.trigger('focus')
+      await flushPromises()
+      expect(picker.findAll('option').map((o) => o.text())).toEqual([
+        'someone…',
+        'alice',
+        'carl',
+        'dave',
+      ]) // Not a deactivated account.
+      await picker.setValue('dave')
+      await clickText(wrapper, 'Give')
+      await flushPromises()
+      expect(bulkCalls).toEqual([{ ids: [1, 2], action: 'set_owner', user: 'dave' }])
+    })
+
+    it('a member can only give away a selection that is all theirs', async () => {
+      const { wrapper } = await mountAs('member')
+      await tick(wrapper, 'Theirs').setValue(true)
+      expect(wrapper.find('select[name=bulk-owner]').exists()).toBe(false)
     })
 
     it('offers the trash only when every ticked project could be deleted', async () => {

@@ -129,3 +129,67 @@ class TestChangeOwner:
         client.credentials(HTTP_AUTHORIZATION=f"Api-Key {key}")
         response = client.post(f"{PROJECTS}{project['id']}/owner/", {"user": "dave"}, format="json")
         assert response.status_code == 200
+
+
+BULK = "/api/projects/bulk/"
+
+
+@pytest.mark.django_db
+class TestInBulk:
+    def test_gives_them_all_and_logs_each(self, owner, dave, erin, client_for):
+        ids = [make(owner, name)["id"] for name in ("A", "B")]
+        response = owner.post(
+            BULK, {"ids": ids, "action": "set_owner", "user": "erin"}, format="json"
+        )
+        assert response.status_code == 200
+        assert {p["owner"] for p in response.json()["results"]} == {"erin"}
+        events = AuditEvent.all_tenants.filter(action="project.owner_changed")
+        assert [e.data for e in events] == [{"from": "alice", "to": "erin", "bulk": True}] * 2
+        inbox = client_for("erin", "acme").get(INBOX).json()["results"]
+        assert len(inbox) == 2
+
+    def test_a_member_only_their_own(self, owner, dave, erin, client_for):
+        mine = make(client_for("dave", "acme"), "Daves")["id"]
+        theirs = make(owner, "Alices")["id"]
+        response = client_for("dave", "acme").post(
+            BULK, {"ids": [mine, theirs], "action": "set_owner", "user": "erin"}, format="json"
+        )
+        assert response.status_code == 403
+        assert response.json()["ids"] == [theirs]
+        assert not Project.all_tenants.filter(owner__username="erin").exists()
+
+    @pytest.mark.parametrize(("user", "code"), [(None, 400), ("", 400), ("bob", 400)])
+    def test_needs_an_active_member(self, owner, bob, user, code):
+        body = {"ids": [make(owner)["id"]], "action": "set_owner"}
+        if user is not None:
+            body["user"] = user
+        response = owner.post(BULK, body, format="json")
+        assert response.status_code == code
+        assert "user" in response.json()
+
+
+@pytest.mark.django_db
+class TestFindingTheirProjects:
+    def test_the_list_filters_by_owner(self, owner, dave, client_for):
+        make(owner, "Alices")
+        make(client_for("dave", "acme"), "Daves")
+        names = [p["name"] for p in owner.get(f"{PROJECTS}?owner=DAVE").json()["results"]]
+        assert names == ["Daves"]
+
+    def test_members_say_how_many_they_own(self, owner, dave, client_for):
+        make(owner, "A")
+        make(owner, "B")
+        trashed = make(owner, "C")
+        owner.delete(f"{PROJECTS}{trashed['id']}/")
+        make(client_for("dave", "acme"), "D")
+        counts = {m["username"]: m["projects_owned"] for m in owner.get("/api/members/").json()}
+        assert counts["alice"] == 2  # Not the one in the trash.
+        assert counts["dave"] == 1
+
+    def test_not_counting_other_tenants(self, alice, bob, client_for):
+        make(client_for("alice", "globex"), "In globex")
+        counts = {
+            m["username"]: m["projects_owned"]
+            for m in client_for("alice", "acme").get("/api/members/").json()
+        }
+        assert counts["alice"] == 0

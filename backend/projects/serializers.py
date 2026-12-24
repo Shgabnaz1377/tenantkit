@@ -90,7 +90,7 @@ BULK_MAX = 100
 class BulkSerializer(serializers.Serializer):
     """One change to many projects: all of them, or none."""
 
-    ACTIONS = ["set_status", "trash", "restore"]
+    ACTIONS = ["set_status", "trash", "restore", "set_owner"]
 
     ids = serializers.ListField(
         # Bounded by the id column (64-bit), so a huge number is a 400, not a database error.
@@ -102,6 +102,11 @@ class BulkSerializer(serializers.Serializer):
     status = serializers.ChoiceField(
         choices=Project.Status.choices, required=False, help_text="For set_status."
     )
+    user = serializers.CharField(
+        max_length=150,
+        required=False,
+        help_text="For set_owner: username of an active member to give them to.",
+    )
 
     def validate_ids(self, value: list[int]) -> list[int]:
         return sorted(set(value))
@@ -109,6 +114,8 @@ class BulkSerializer(serializers.Serializer):
     def validate(self, attrs):
         if attrs["action"] == "set_status" and "status" not in attrs:
             raise serializers.ValidationError({"status": ["Say which status to set."]})
+        if attrs["action"] == "set_owner" and not attrs.get("user", "").strip():
+            raise serializers.ValidationError({"user": ["Say who to give them to."]})
         return attrs
 
 

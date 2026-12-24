@@ -14,7 +14,7 @@ from drf_spectacular.utils import (
 )
 from rest_framework import filters, mixins, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
+from rest_framework.exceptions import NotFound, PermissionDenied
 from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 
@@ -23,9 +23,9 @@ from config.pagination import OldestFirstCursorPagination
 from idempotency.mixins import IdempotentMixin
 from tenancy import plans
 from tenancy.mixins import TenantScopedViewMixin
-from tenancy.models import Membership, Tenant
+from tenancy.models import Tenant
 
-from . import importer, mentions, preconditions
+from . import importer, mentions, ownership, preconditions
 from .models import Comment, Project
 from .serializers import (
     BulkResultSerializer,
@@ -115,6 +115,7 @@ class CanDeleteProject(BasePermission):
             OpenApiParameter(
                 "status", enum=Project.Status.values, description="Only projects in this status."
             ),
+            OpenApiParameter("owner", str, description="Only projects this username owns."),
             OpenApiParameter(
                 "due",
                 enum=sorted(DUE_FILTERS),
@@ -166,6 +167,9 @@ class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewS
         status = self.request.query_params.get("status")
         if status in Project.Status.values:
             queryset = queryset.filter(status=status)
+        owner = self.request.query_params.get("owner")
+        if owner:
+            queryset = queryset.filter(owner__username__iexact=owner)
         due = self.request.query_params.get("due")
         if due in DUE_FILTERS:
             today = timezone.localdate()
@@ -272,46 +276,13 @@ class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewS
     def change_owner(self, request, pk=None):
         """Hand the project to another member. Its owner or a tenant admin. The new
         owner is told in their Notifications, and gets its due reminders from now."""
-        from notifications.models import Notification
-        from notifications.services import notify
-
         project = self.get_object()
         if not (project.owner_id == request.user.pk or request.membership.can_manage):
             raise PermissionDenied("Only the project's owner or a tenant admin can hand it on.")
         body = OwnerSerializer(data=request.data)
         body.is_valid(raise_exception=True)
-        membership = (
-            Membership.objects.filter(
-                tenant=request.tenant,
-                user__username__iexact=body.validated_data["user"].strip(),
-                user__is_active=True,
-            )
-            .select_related("user")
-            .first()
-        )
-        if membership is None:
-            raise ValidationError({"user": "Choose an active member of this tenant."})
-        new = membership.user
-        if new.pk != project.owner_id:
-            before = project.owner.get_username() if project.owner else None
-            project.owner = new
-            project.reminded_for = None  # The new owner hears about the date too.
-            project.save(update_fields=["owner", "reminded_for", "updated_at"])
-            record(
-                request.tenant,
-                Action.PROJECT_OWNER_CHANGED,
-                actor=request.user,
-                target=project,
-                data={"from": before, "to": new.get_username()},
-            )
-            notify(
-                [new],
-                Notification.Kind.PROJECT_ASSIGNED,
-                tenant=request.tenant,
-                actor=request.user,
-                project=project,
-                data={"from": before},
-            )
+        user = ownership.new_owner(request.tenant, body.validated_data["user"])
+        ownership.hand_on(project, user, tenant=request.tenant, actor=request.user)
         return Response(ProjectSerializer(project).data)
 
     @extend_schema(
@@ -364,11 +335,11 @@ class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewS
     @action(detail=False, methods=["post"])
     @transaction.atomic
     def bulk(self, request):
-        """Set the status of, trash or restore up to 100 projects in one go.
+        """Set the status of, trash, restore or hand on up to 100 projects in one go.
 
         All or nothing: if any project can't be changed, none is, and the answer
-        lists the ids that stood in the way. Trash and restore need the same
-        rights as for one project (its owner, or a tenant admin). Each project
+        lists the ids that stood in the way. Trash, restore and set_owner need
+        the same rights as for one project (its owner, or a tenant admin). Each project
         changed is audited as if done one by one."""
         body = BulkSerializer(data=request.data)
         body.is_valid(raise_exception=True)
@@ -388,7 +359,7 @@ class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewS
             return self._bulk_refusal(
                 status.HTTP_404_NOT_FOUND, "not_found", f"Some projects aren't {where}.", missing
             )
-        if act in ("trash", "restore") and not request.membership.can_manage:
+        if act in ("trash", "restore", "set_owner") and not request.membership.can_manage:
             denied = [p.pk for p in projects if p.owner_id != request.user.pk]
             if denied:
                 return self._bulk_refusal(
@@ -409,9 +380,15 @@ class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewS
                 )
             # Last, so a wrong id or a missing right is reported as such.
             plans.enforce(request.tenant, "projects", adding=len(projects))
+        if act == "set_owner":
+            user = ownership.new_owner(request.tenant, body.validated_data["user"])
         now = timezone.now()
         for project in projects:
-            if act == "set_status":
+            if act == "set_owner":
+                ownership.hand_on(
+                    project, user, tenant=request.tenant, actor=request.user, bulk=True
+                )
+            elif act == "set_status":
                 project.status = body.validated_data["status"]
                 project.save(update_fields=["status", "updated_at"])
             elif act == "trash":

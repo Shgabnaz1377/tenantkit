@@ -876,6 +876,13 @@ change goes in the activity log (`project.owner_changed`, from and to), the new 
 gets a line in their Notifications, and the project's due reminders go to them from then
 on. Giving it to its current owner changes nothing.
 
+- Many at once: `POST /api/projects/bulk/` with `action: "set_owner"` and `user`, under
+  the same rules, all or none. On the Projects page, tick them and use **Give to** in
+  the bulk bar.
+- Before someone leaves: the Members page says how many projects each member owns
+  (`projects_owned`, not counting the trash), linking to `/projects?owner=<name>`, the
+  list filtered to theirs (`GET /api/projects/?owner=`), ready to tick and give away.
+
 ### Due dates
 
 A project can have a due date (`due_on`, a calendar day; set it when adding or editing

@@ -72,6 +72,9 @@ class MemberSerializer(serializers.ModelSerializer):
         help_text="The account is active. A deactivated one can't sign in or be mentioned.",
     )
     is_you = serializers.SerializerMethodField(help_text="This is the caller's own membership.")
+    projects_owned = serializers.SerializerMethodField(
+        help_text="Live projects in this tenant they own (not counting the trash)."
+    )
     two_factor = serializers.SerializerMethodField(
         help_text="Two-factor sign-in is on. Shown to owners and admins only; null otherwise."
     )
@@ -87,8 +90,19 @@ class MemberSerializer(serializers.ModelSerializer):
             "joined_at",
             "is_active",
             "is_you",
+            "projects_owned",
             "two_factor",
         ]
+
+    def get_projects_owned(self, obj) -> int:
+        value = getattr(obj, "owned", None)
+        if value is None:  # Not annotated (a single member, just changed): count.
+            from projects.models import Project
+
+            value = Project.all_tenants.filter(
+                tenant_id=obj.tenant_id, owner_id=obj.user_id, deleted_at__isnull=True
+            ).count()
+        return value
 
     def get_two_factor(self, obj) -> bool | None:
         request = self.context.get("request")

@@ -30,8 +30,9 @@ const hasNext = ref(false)
 const loading = ref(false)
 const error = ref('')
 const filter = ref('')
-// From a due reminder: /projects?due=soon.
+// From a due reminder: /projects?due=soon. From the Members page: ?owner=dave.
 const dueFromLink = useRoute().query.due
+const owner = ref(String(useRoute().query.owner ?? ''))
 const due = ref(DUES.some(([value]) => value === dueFromLink) ? dueFromLink : '')
 const search = ref('')
 const ordering = ref('-created_at')
@@ -71,6 +72,7 @@ async function load() {
     const params = new URLSearchParams({ page: String(page.value), ordering: ordering.value })
     if (filter.value) params.set('status', filter.value)
     if (due.value) params.set('due', due.value)
+    if (owner.value) params.set('owner', owner.value)
     if (search.value.trim()) params.set('search', search.value.trim())
     const data = await api.get(`/projects/?${params}`)
     if (ticket !== latest) return
@@ -262,6 +264,28 @@ function namesOf(ids) {
     .join(', ')
 }
 
+// "Give to" in the bulk bar: the members to offer, loaded when first needed.
+const bulkOwner = ref('')
+const bulkOwners = ref(null)
+
+async function loadBulkOwners() {
+  if (bulkOwners.value) return
+  try {
+    const all = await api.get('/members/')
+    bulkOwners.value = all
+      .filter((m) => m.is_active !== false)
+      .map((m) => m.username)
+      .sort((a, b) => a.localeCompare(b))
+  } catch (e) {
+    error.value = e.message
+  }
+}
+
+async function giveSelection() {
+  if (!bulkOwner.value) return
+  if (await runBulk('set_owner', { user: bulkOwner.value })) await load()
+}
+
 async function setSelectionStatus() {
   if (await runBulk('set_status', { status: bulkStatus.value })) await load()
 }
@@ -370,11 +394,14 @@ watch(
     trashed.value = null
     linked.value = null
     handing.value = null
+    bulkOwners.value = null
+    bulkOwner.value = ''
+    owner.value = ''
     selected.value = new Set()
     restart()
   },
 )
-watch([filter, due, ordering], restart)
+watch([filter, due, owner, ordering], restart)
 </script>
 
 <template>
@@ -450,6 +477,12 @@ watch([filter, due, ordering], restart)
     </form>
     <ProjectImport @imported="restart" />
 
+    <p v-if="owner" class="notice inline" data-testid="owner-filter">
+      <span>Projects owned by {{ owner }}.</span>
+      <button class="button button--ghost button--small" type="button" @click="owner = ''">
+        Show everyone's
+      </button>
+    </p>
     <p v-if="error" class="alert" role="alert">{{ error }}</p>
     <div v-if="trashed" class="notice inline" role="status" data-testid="trashed">
       <span>Moved {{ trashed.label }} to the trash.</span>
@@ -458,7 +491,7 @@ watch([filter, due, ordering], restart)
     </div>
     <p v-if="loading" class="muted">Loading…</p>
     <p v-else-if="!projects.length" class="muted">
-      {{ search || filter || due ? 'No projects match.' : 'No projects here yet.' }}
+      {{ search || filter || due || owner ? 'No projects match.' : 'No projects here yet.' }}
     </p>
 
     <div v-if="projects.length" class="bulk-bar" data-testid="bulk-bar">
@@ -481,6 +514,27 @@ watch([filter, due, ordering], restart)
         </label>
         <button class="button button--ghost" type="button" @click="setSelectionStatus">
           Apply
+        </button>
+        <label v-if="canTrashSelection" class="inline">
+          Give to
+          <select
+            v-model="bulkOwner"
+            name="bulk-owner"
+            @focus="loadBulkOwners"
+            @pointerdown="loadBulkOwners"
+          >
+            <option value="" disabled>someone…</option>
+            <option v-for="name in bulkOwners ?? []" :key="name" :value="name">{{ name }}</option>
+          </select>
+        </label>
+        <button
+          v-if="canTrashSelection"
+          class="button button--ghost"
+          type="button"
+          :disabled="!bulkOwner"
+          @click="giveSelection"
+        >
+          Give
         </button>
         <button
           v-if="canTrashSelection"

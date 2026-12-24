@@ -340,8 +340,13 @@ async function openLinked() {
   const { tenant, comments, ...rest } = route.query
   if (!comments && !tenant) return false
   router.replace({ query: rest })
-  const elsewhere =
-    tenant && tenant !== session.tenant && session.tenants.some((t) => t.slug === tenant)
+  const known = session.tenants.some((t) => t.slug === tenant)
+  if (tenant && !known) {
+    // Left it, or signed in as someone else: don't pass this tenant's list off as it.
+    linkError.value = 'That link is for a tenant you are not in.'
+    return false
+  }
+  const elsewhere = tenant && tenant !== session.tenant
   try {
     if (elsewhere) await switchTenant(tenant) // The tenant watcher below loads the list.
     if (comments) {

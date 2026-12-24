@@ -238,3 +238,55 @@ class TestReminderMail:
         assert send_due_reminder_email(alice.pk, [project["id"]]) == 0
         assert send_due_reminder_email(alice.pk + 999, [project["id"]]) == 0
         assert mailoutbox == []
+
+    def test_one_bad_project_spares_the_rest_and_is_tried_again(
+        self, remind, owner, verified, mailoutbox, monkeypatch
+    ):
+        import notifications.services as services
+
+        make(owner, "Apollo", day(1))
+        make(owner, "Gemini", day(1))
+        real = services.notify
+
+        def flaky(users, kind, *, project, **kwargs):
+            if project.name == "Apollo":
+                raise RuntimeError("database hiccup")
+            return real(users, kind, project=project, **kwargs)
+
+        monkeypatch.setattr(services, "notify", flaky)
+        assert remind() == 1
+        assert "Gemini" in mailoutbox[0].body and "Apollo" not in mailoutbox[0].body
+        assert Project.all_tenants.get(name="Apollo").reminded_for is None
+        monkeypatch.setattr(services, "notify", real)
+        assert remind() == 1  # Apollo, this time.
+
+    def test_a_failed_send_is_retried(self, owner, verified, alice, monkeypatch):
+        from celery.exceptions import Retry
+
+        import accounts.emails as emails
+        from projects.tasks import send_due_reminder_email
+
+        project = make(owner, "Apollo", day(1))
+        tries = []
+
+        def down(*args, **kwargs):
+            tries.append(1)
+            raise OSError("mail server said no")
+
+        monkeypatch.setattr(emails, "send_template_mail", down)
+        # Celery schedules it again (tests propagate that as Retry).
+        with pytest.raises(Retry, match="Retry in 600s"):
+            send_due_reminder_email.apply(args=[alice.pk, [project["id"]]])
+        assert len(tries) == 1
+
+    def test_a_name_with_a_line_break_still_makes_a_subject(
+        self, remind, owner, verified, mailoutbox
+    ):
+        make(owner, "Launch\nplan", day(1))
+        remind()
+        assert mailoutbox[0].subject == "Launch plan is due tomorrow"
+
+    def test_the_setting_is_in_the_account_export(self, owner, verified, client_for):
+        owner.patch("/api/auth/preferences/", {"due_reminders": False}, format="json")
+        export = owner.get("/api/auth/account/export/").json()
+        assert export["email_verification"]["mail_on_due_reminders"] is False

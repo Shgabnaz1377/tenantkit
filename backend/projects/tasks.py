@@ -89,6 +89,7 @@ def send_mention_emails(comment_id: int, user_ids: list[int]) -> int:
         app_link,
         first_in_cooldown,
         is_verified,
+        one_line,
         send_template_mail,
         unsubscribe_context,
     )
@@ -121,7 +122,7 @@ def send_mention_emails(comment_id: int, user_ids: list[int]) -> int:
         context = {
             "user": user,
             "author": comment.author_username,
-            "project": comment.project.name,
+            "project": one_line(comment.project.name),
             "tenant": tenant.name,
             "body": comment.body if len(comment.body) <= 500 else comment.body[:500] + "…",
             "link": app_link("/projects", tenant=tenant.slug, comments=comment.project_id),
@@ -166,31 +167,51 @@ def remind_due_projects() -> int:
 
     sent = 0
     mail: dict[int, list[int]] = {}  # One mail per owner, listing everything due.
-    for project in due:
-        with transaction.atomic():
-            # Only an owner still in the tenant; mark it either way, to not look again.
-            if Membership.objects.filter(tenant=project.tenant, user=project.owner).exists():
+    try:
+        for project in due:
+            try:
+                with transaction.atomic():
+                    # Only an owner still in the tenant; mark it either way, to not
+                    # look again.
+                    member = Membership.objects.filter(
+                        tenant=project.tenant, user=project.owner
+                    ).exists()
+                    if member:
+                        sent += notify(
+                            [project.owner],
+                            Notification.Kind.PROJECT_DUE,
+                            tenant=project.tenant,
+                            project=project,
+                            data={"due_on": project.due_on.isoformat()},
+                        )
+                    Project.all_tenants.filter(pk=project.pk).update(reminded_for=project.due_on)
+            except Exception:
+                # One bad project mustn't hold up everyone else's reminders; it is
+                # not marked, so the next run tries it again.
+                logger.exception("Could not remind about project %s", project.pk)
+                continue
+            if member:
                 mail.setdefault(project.owner_id, []).append(project.pk)
-                sent += notify(
-                    [project.owner],
-                    Notification.Kind.PROJECT_DUE,
-                    tenant=project.tenant,
-                    project=project,
-                    data={"due_on": project.due_on.isoformat()},
-                )
-            Project.all_tenants.filter(pk=project.pk).update(reminded_for=project.due_on)
-    for user_id, project_ids in mail.items():
-        queue(send_due_reminder_email, user_id, project_ids)
+    finally:
+        # Whatever happened above, mail what was marked: it won't be looked at again.
+        for user_id, project_ids in mail.items():
+            queue(send_due_reminder_email, user_id, project_ids)
     return sent
 
 
-@shared_task
-def send_due_reminder_email(user_id: int, project_ids: list[int]) -> int:
+@shared_task(bind=True, max_retries=3, default_retry_delay=600)
+def send_due_reminder_email(self, user_id: int, project_ids: list[int]) -> int:
     """Mail an owner the projects of theirs due today or tomorrow, if they want it.
     Checked again here: still theirs, still active, still due. Returns 1 if sent."""
     from django.contrib.auth import get_user_model
 
-    from accounts.emails import app_link, is_verified, send_template_mail, unsubscribe_context
+    from accounts.emails import (
+        app_link,
+        is_verified,
+        one_line,
+        send_template_mail,
+        unsubscribe_context,
+    )
     from accounts.models import wants_mail
 
     user = get_user_model().objects.filter(pk=user_id, is_active=True).first()
@@ -215,7 +236,7 @@ def send_due_reminder_email(user_id: int, project_ids: list[int]) -> int:
         return 0
     lines = [
         {
-            "name": p.name,
+            "name": one_line(p.name),
             "tenant": p.tenant.name,
             "when": "today" if p.due_on == today else "tomorrow",
             "link": app_link("/projects", tenant=p.tenant.slug, due="soon"),
@@ -224,5 +245,10 @@ def send_due_reminder_email(user_id: int, project_ids: list[int]) -> int:
     ]
     context = {"user": user, "projects": lines}
     context["unsubscribe"], headers = unsubscribe_context(user, "due_reminders")
-    send_template_mail(user.email, "due_reminder", context, headers=headers)
+    try:
+        send_template_mail(user.email, "due_reminder", context, headers=headers)
+    except Exception as exc:
+        # The projects are already marked: retry, or the owner never hears.
+        logger.exception("Could not mail due reminders to user %s", user_id)
+        raise self.retry(exc=exc) from exc
     return 1

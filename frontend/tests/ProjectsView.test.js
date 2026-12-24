@@ -144,6 +144,13 @@ describe('ProjectsView', () => {
     expect(lists[0]).toContain('due=soon')
   })
 
+  it('a link for a tenant they are not in says so', async () => {
+    route.query = { tenant: 'elsewhere', due: 'soon' }
+    const { wrapper } = await mountAs('member')
+    route.query = {}
+    expect(wrapper.get('[role=alert]').text()).toBe('That link is for a tenant you are not in.')
+  })
+
   it('says so when the linked project is gone', async () => {
     route.query = { comments: '99' }
     const { wrapper } = await mountAs('member')

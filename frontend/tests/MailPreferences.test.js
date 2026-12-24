@@ -35,6 +35,22 @@ describe('MailPreferences', () => {
     expect(wrapper.get('input[name=mail_mentions]').element.checked).toBe(true)
   })
 
+  it('two boxes saving at once keep each their own change', async () => {
+    prefs.get.mockResolvedValueOnce({ mentions: true, due_reminders: true })
+    let first
+    prefs.set.mockReturnValueOnce(new Promise((resolve) => (first = resolve)))
+    prefs.set.mockResolvedValueOnce({ mentions: false, due_reminders: false })
+    const wrapper = mount(MailPreferences)
+    await flushPromises()
+    await wrapper.get('input[name=mail_mentions]').setValue(false)
+    await wrapper.get('input[name=mail_due_reminders]').setValue(false)
+    await flushPromises()
+    first({ mentions: false, due_reminders: true }) // Answered before the second change.
+    await flushPromises()
+    expect(wrapper.get('input[name=mail_due_reminders]').element.checked).toBe(false)
+    expect(wrapper.get('input[name=mail_mentions]').element.checked).toBe(false)
+  })
+
   it('puts the box back when saving fails', async () => {
     prefs.get.mockResolvedValueOnce({ mentions: true })
     prefs.set.mockRejectedValueOnce(new ApiError(503, { detail: 'Try again.' }))

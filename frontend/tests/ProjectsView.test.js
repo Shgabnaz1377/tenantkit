@@ -135,7 +135,8 @@ describe('ProjectsView', () => {
     route.query = {}
     expect(replace).toHaveBeenCalledWith({ query: { status: 'x' } })
     expect(wrapper.get('[data-testid=linked-comments]').text()).toContain('Comments on Mine')
-    expect(requests).toContain('GET /api/projects/1/comments/')
+    // The comments panel is fetched on first use, so its request comes a moment later.
+    await vi.waitFor(() => expect(requests).toContain('GET /api/projects/1/comments/'))
     expect(requests.filter((r) => r.startsWith('GET /api/projects/?'))).toHaveLength(1)
     await wrapper.get('[data-testid=linked-comments] button').trigger('click')
     expect(wrapper.find('[data-testid=linked-comments]').exists()).toBe(false)

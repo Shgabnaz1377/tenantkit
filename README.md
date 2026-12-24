@@ -1195,7 +1195,8 @@ frontend/
                  Branding (live theme editor), Activity (audit log), Account,
                  API keys, Webhooks, Plan,
                  password reset and email confirmation pages
-  src/router/    routes; Login and Projects ship in the first download, every
+  src/router/    routes; Login and Projects ship in the first download (a
+                 project's comments and history panels load when opened), every
                  other page is its own chunk (a stale one after a deploy
                  reloads the page once)
   tests/         vitest

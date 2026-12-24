@@ -28,7 +28,9 @@ export function describeEvent(event) {
     case 'theme.updated':
       return `${who} changed the theme (${Object.keys(event.data).join(', ')})`
     case 'project.created':
-      return `${who} created project “${what}”`
+      return event.data.copied_from
+        ? `${who} created project “${what}” as a copy of “${event.data.copied_from}”`
+        : `${who} created project “${what}”`
     case 'project.trashed':
       return `${who} moved project “${event.data.name ?? what}” to the trash`
     case 'project.restored':

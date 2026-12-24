@@ -898,6 +898,18 @@ on, trashed, restored. Any member can read it (`GET /api/projects/{id}/history/`
 cursor), unlike the whole log, which is for owners and admins. It reaches back as far
 as the log keeps events (`AUDIT_RETENTION_DAYS`).
 
+### Duplicating a project
+
+**Duplicate** under a project, or `POST /api/projects/{id}/duplicate/`, makes a new
+project from it: same description and due date, status active, owned by whoever asked.
+
+- It's named "Apollo (copy)", then "Apollo (copy 2)" and so on (cut to fit 200
+  characters), or `{name}` if you send one; a name a live project has is 409
+  `name_taken`.
+- Any member may duplicate a project they can see. The plan's project limit applies.
+- It's logged as `project.created` with `copied_from` (the source's name and id), and
+  the request takes `Idempotency-Key`. Comments and history stay with the original.
+
 ### Handing a project on
 
 A project's owner, or a tenant owner or admin, can give it to another member: **Hand
@@ -1089,6 +1101,7 @@ All endpoints are under `/api/`. "Tenant" means the one resolved from the subdom
 | `GET` | `/projects/trash/?page=` | member | Projects in the trash, with `deleted_by` and `purge_at` |
 | `POST` | `/projects/{id}/restore/` · `purge/` | owner of project or tenant admin | `{name?}` takes it out of the trash (409 if the name is taken) · delete it for good |
 | `POST` | `/projects/{id}/owner/` | owner of project or tenant admin | `{user}`: give it to another active member |
+| `POST` | `/projects/{id}/duplicate/` | member | `{name?}`: a new active copy, owned by you |
 | `GET` | `/projects/{id}/history/` | member | What happened to the project, newest first (by cursor) |
 
 Example:

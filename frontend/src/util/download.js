@@ -16,6 +16,8 @@ export function downloadBlob(blob, name) {
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-export function today() {
-  return new Date().toISOString().slice(0, 10)
+/** Today's date where the user is, as YYYY-MM-DD (toISOString() would give UTC's). */
+export function today(now = new Date()) {
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
 }

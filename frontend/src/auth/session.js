@@ -183,6 +183,7 @@ export const session = readonly(state)
 function adoptStored() {
   const stored = load()
   if (!stored.refresh || stored.refresh === state.refresh) return false
+  const before = state.tenant
   Object.assign(state, {
     access: stored.access ?? null,
     refresh: stored.refresh,
@@ -190,6 +191,8 @@ function adoptStored() {
     tenants: stored.tenants ?? [],
     user: stored.user ?? null,
   })
+  // Another tab signed in to another tenant: brand the page for it.
+  if (state.tenant !== before) void loadTheme()
   return true
 }
 
@@ -238,30 +241,47 @@ export async function detectHostTenant() {
   return state.hostTenant
 }
 
-export async function loadTheme() {
+// Only the newest loadTheme() may paint: an older answer (for the tenant before a
+// switch, say) that arrives late is dropped, and its caller gets the newest one's
+// theme instead (the Branding page fills its form from it). A local preview
+// (setTheme) counts as newest too.
+let latestTheme = 0
+let newestLoad = null
+
+export function loadTheme() {
+  const load = paintTheme(++latestTheme)
+  newestLoad = load
+  return load
+}
+
+async function paintTheme(ticket) {
   if (!state.hostTenant && !state.tenant) {
     // Main site, nobody signed in: nothing to brand, so don't ask (it would 404).
     state.theme = resolveTheme()
     state.themeTenantName = null
+    document.title = 'tenantkit'
     repaint()
     return state.theme
   }
+  let theme = null
   try {
-    const theme = await api.get('/tenant/theme/')
-    state.theme = resolveTheme(theme)
-    state.themeTenantName = theme.tenant_name
-    document.title = theme.tenant_name ? `${theme.tenant_name} · tenantkit` : 'tenantkit'
+    theme = await api.get('/tenant/theme/')
   } catch {
     // No tenant for this request (e.g. plain localhost before login): defaults.
-    state.theme = resolveTheme()
-    state.themeTenantName = null
   }
+  // Superseded: newestLoad is a later call's (never this one), or null after a preview.
+  if (ticket !== latestTheme) return newestLoad ?? state.theme
+  state.theme = resolveTheme(theme ?? undefined)
+  state.themeTenantName = theme?.tenant_name ?? null
+  document.title = theme?.tenant_name ? `${theme.tenant_name} · tenantkit` : 'tenantkit'
   repaint()
   return state.theme
 }
 
 /** Preview or adopt a theme locally (the Branding page uses this while editing). */
 export function setTheme(theme) {
+  latestTheme += 1 // A load still on its way mustn't paint over the preview.
+  newestLoad = null
   state.theme = resolveTheme(theme)
   repaint()
 }
@@ -399,6 +419,8 @@ export async function acceptInvitation(invitation) {
 /** Returns true when the session moved into `slug`. */
 async function enterIfTenantless(slug) {
   if (state.tenant) return false
+  // On another tenant's subdomain the switch can only be refused: stay out.
+  if (state.hostTenant && slug !== state.hostTenant) return false
   await switchTenant(slug)
   return true
 }
@@ -441,9 +463,9 @@ function clearSession() {
   state.user = null
   state.unread = 0
   persist()
-  // Back to the default theme, still light or dark as chosen.
-  state.theme = resolveTheme()
-  repaint()
+  // Back to the default theme, still light or dark as chosen; on a tenant's
+  // subdomain, back to that tenant's (its login page is still branded).
+  void loadTheme()
 }
 
 /**

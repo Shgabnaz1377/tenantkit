@@ -37,6 +37,13 @@ class AuthIPThrottle(_PerIPThrottle):
     scope = "auth_ip"
 
 
+class UnsubscribeIPThrottle(_PerIPThrottle):
+    """Unsubscribe links. Mail apps send one-click unsubscribes from a few shared
+    servers, so this has a large budget of its own; the tokens are signed."""
+
+    scope = "unsubscribe_ip"
+
+
 class JoinIPThrottle(_PerIPThrottle):
     """Invite-link preview and join. Its own budget: a team joining from one office
     address shouldn't use up everyone's sign-ins, and the tokens are too long to

@@ -69,7 +69,7 @@ function newestMail(address, after) {
         .slice(1)
         .join('\n\n')
       const link = body.match(/https?:\/\/\S+/)?.[0] ?? null
-      return { subject, body, link }
+      return { subject, body, link, raw }
     }
   }
   return null

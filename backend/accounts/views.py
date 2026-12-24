@@ -1,8 +1,15 @@
+from collections.abc import Mapping
+
 from django.conf import settings
 from django.contrib.auth import password_validation
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
-from drf_spectacular.utils import OpenApiResponse, PolymorphicProxySerializer, extend_schema
+from drf_spectacular.utils import (
+    OpenApiParameter,
+    OpenApiResponse,
+    PolymorphicProxySerializer,
+    extend_schema,
+)
 from rest_framework import status
 from rest_framework.exceptions import (
     APIException,
@@ -11,6 +18,7 @@ from rest_framework.exceptions import (
     Throttled,
     ValidationError,
 )
+from rest_framework.parsers import FormParser, JSONParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
@@ -55,11 +63,19 @@ from .serializers import (
     TwoFactorSetupResponseSerializer,
     TwoFactorSetupSerializer,
     TwoFactorStatusSerializer,
+    UnsubscribedSerializer,
+    UnsubscribeSerializer,
     VerifyEmailSerializer,
     new_session,
 )
 from .sessions import end_all_sessions
-from .throttles import AuthIPThrottle, AuthRefreshThrottle, FailedLoginLimit, confirm_password
+from .throttles import (
+    AuthIPThrottle,
+    AuthRefreshThrottle,
+    FailedLoginLimit,
+    UnsubscribeIPThrottle,
+    confirm_password,
+)
 from .tokens import SESSION_CLAIM, active_memberships
 
 
@@ -284,6 +300,38 @@ class VerifyEmailView(PublicAuthView):
         serializer.is_valid(raise_exception=True)
         emails.verify(serializer.validated_data["token"])
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class UnsubscribeView(PublicAuthView):
+    """Turn off one kind of optional mail from the link in it, without signing in.
+
+    The token comes in the JSON body (the SPA's unsubscribe page) or in the URL:
+    mail apps send RFC 8058's one-click POST, a form body
+    ``List-Unsubscribe=One-Click``, to the List-Unsubscribe address. A GET does
+    nothing, so link scanners can't unsubscribe anyone.
+    """
+
+    throttle_classes = [UnsubscribeIPThrottle]
+    parser_classes = [JSONParser, FormParser]
+
+    @extend_schema(
+        tags=["auth"],
+        request=UnsubscribeSerializer,
+        parameters=[OpenApiParameter("token", str, description="Instead of the body (one-click).")],
+        responses={
+            200: UnsubscribedSerializer,
+            400: OpenApiResponse(description="Bad link."),
+        },
+    )
+    def post(self, request):
+        body = request.data if isinstance(request.data, Mapping) else {}
+        data = body if "token" in body else request.query_params
+        serializer = UnsubscribeSerializer(data={"token": data.get("token", "")})
+        serializer.is_valid(raise_exception=True)
+        if not serializer.validated_data.get("token"):
+            raise ValidationError({"token": "This unsubscribe link is not valid."})
+        kind = emails.unsubscribe(serializer.validated_data["token"])
+        return Response(UnsubscribedSerializer({"kind": kind}).data)
 
 
 class ResendVerificationView(APIView):

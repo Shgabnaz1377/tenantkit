@@ -181,6 +181,7 @@ REST_FRAMEWORK = {
         "auth_user_failures": os.environ.get("THROTTLE_AUTH_USER_FAILURES", "10/min"),
         "auth_refresh": os.environ.get("THROTTLE_AUTH_REFRESH", "300/min"),
         "join_ip": os.environ.get("THROTTLE_JOIN_IP", "120/min"),
+        "unsubscribe_ip": os.environ.get("THROTTLE_UNSUBSCRIBE_IP", "600/min"),
         # Exports read a whole tenant (or account) at once.
         "export": os.environ.get("THROTTLE_EXPORT", "10/hour"),
         # Wrong two-factor codes, per username. Per day: someone who has the password
@@ -278,6 +279,9 @@ TENANT_PURGE_AFTER_DAYS = env_int("TENANT_PURGE_AFTER_DAYS", 30)
 
 # Where links in emails point: the SPA's address on the main site.
 APP_URL = os.environ.get("APP_URL", "http://localhost:5173")
+# Where the API answers, for the few links that go straight to it (one-click
+# unsubscribe). The same host as the SPA by default: nginx and Vite pass /api/ on.
+API_URL = os.environ.get("API_URL", "") or APP_URL
 # SMTP when EMAIL_HOST is set (docker compose uses Mailpit); otherwise mail is
 # printed to the console, which is enough for development and tests.
 # EMAIL_BACKEND overrides both (the end-to-end tests write mail to files).

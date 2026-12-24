@@ -85,7 +85,13 @@ def send_mention_emails(comment_id: int, user_ids: list[int]) -> int:
     """
     from django.contrib.auth import get_user_model
 
-    from accounts.emails import app_link, first_in_cooldown, is_verified, send_template_mail
+    from accounts.emails import (
+        app_link,
+        first_in_cooldown,
+        is_verified,
+        send_template_mail,
+        unsubscribe_context,
+    )
     from accounts.models import wants_mail
     from tenancy.models import Membership
 
@@ -120,8 +126,9 @@ def send_mention_emails(comment_id: int, user_ids: list[int]) -> int:
             "body": comment.body if len(comment.body) <= 500 else comment.body[:500] + "…",
             "link": app_link("/projects", tenant=tenant.slug, comments=comment.project_id),
         }
+        context["unsubscribe"], headers = unsubscribe_context(user, "mentions")
         try:
-            send_template_mail(user.email, "mention", context)
+            send_template_mail(user.email, "mention", context, headers=headers)
         except Exception:
             # One bad address or a mail server hiccup mustn't cost the others theirs;
             # and the cooldown is given back, so the next mention can reach this one.

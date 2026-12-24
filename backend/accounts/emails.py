@@ -38,7 +38,7 @@ from django.contrib.auth.tokens import default_token_generator
 from django.core import signing
 from django.core.cache import cache
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.core.mail import send_mail
+from django.core.mail import EmailMessage
 from django.db import transaction
 from django.template.loader import render_to_string
 from django.utils.crypto import constant_time_compare, salted_hmac
@@ -82,11 +82,58 @@ def app_link(path: str, **params) -> str:
     return f"{settings.APP_URL.rstrip('/')}{path}?{urlencode(params)}"
 
 
-def send_template_mail(to: str, template: str, context: dict) -> None:
+def send_template_mail(
+    to: str, template: str, context: dict, *, headers: dict | None = None
+) -> None:
     context = {"app_url": settings.APP_URL, **context}
     subject = render_to_string(f"accounts/email/{template}_subject.txt", context).strip()
     body = render_to_string(f"accounts/email/{template}.txt", context)
-    send_mail(subject, body, None, [to])
+    EmailMessage(subject, body, None, [to], headers=headers).send()
+
+
+# --- Unsubscribing from optional mails ---------------------------------------
+#
+# Each optional mail carries a link that turns that kind off without signing in,
+# and List-Unsubscribe headers (RFC 2369, RFC 8058) so a mail app's own
+# "Unsubscribe" button does the same with one POST. The link doesn't expire:
+# an old mail should still work. It only ever turns a kind *off*.
+
+UNSUBSCRIBE_SALT = "tenantkit.accounts.unsubscribe"
+OPTIONAL_MAILS = ("mentions",)  # Fields of EmailPreferences.
+
+
+def unsubscribe_token(user, kind: str) -> str:
+    assert kind in OPTIONAL_MAILS, kind
+    return signing.dumps({"u": user.pk, "k": kind}, salt=UNSUBSCRIBE_SALT)
+
+
+def unsubscribe_context(user, kind: str) -> tuple[str, dict]:
+    """The page link for the mail's text, and the headers for mail apps."""
+    token = unsubscribe_token(user, kind)
+    one_click = (
+        f"{settings.API_URL.rstrip('/')}/api/auth/unsubscribe/?{urlencode({'token': token})}"
+    )
+    headers = {
+        "List-Unsubscribe": f"<{one_click}>",
+        "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+    }
+    return app_link("/unsubscribe", token=token), headers
+
+
+def unsubscribe(token: str) -> str:
+    """Turn off the kind of mail ``token`` names; returns that kind."""
+    from .models import EmailPreferences
+
+    try:
+        data = signing.loads(token, salt=UNSUBSCRIBE_SALT)
+    except signing.BadSignature:
+        raise ValidationError({"token": "This unsubscribe link is not valid."}) from None
+    kind = data.get("k")
+    user = get_user_model().objects.filter(pk=data.get("u")).first()
+    if user is None or kind not in OPTIONAL_MAILS:
+        raise ValidationError({"token": "This unsubscribe link is not valid."})
+    EmailPreferences.objects.update_or_create(user=user, defaults={kind: False})
+    return kind
 
 
 # --- Verification -------------------------------------------------------------

@@ -72,7 +72,7 @@ export function createApiClient({
     if (response.status === 401 && token && retry && onUnauthorized) {
       // A retry after the refresh would run in the tenant switched to: refuse,
       // whether the switch came before the refresh or during it.
-      const refreshed = !moved() && (await onUnauthorized({ pinned: withTenant }))
+      const refreshed = !moved() && (await onUnauthorized({ pinned: withTenant && tenant != null }))
       if (refreshed && !moved()) {
         return request(method, path, body, {
           retry: false,
@@ -90,7 +90,7 @@ export function createApiClient({
         })
         // Told through onError too: the page that sent it shows another tenant
         // now and drops its own errors. (A read is just dropped: nothing to tell.)
-        if (onError) await onError(error, { tenant })
+        if (onError) await onError(error, { tenant, method })
         throw error
       }
     }
@@ -102,7 +102,7 @@ export function createApiClient({
     if (!response.ok) {
       const error = new ApiError(response.status, data)
       if (elsewhere) onSettledElsewhere({ tenant, error })
-      if (onError) await onError(error, { tenant })
+      if (onError) await onError(error, { tenant, method })
       throw error
     }
     if (elsewhere) onSettledElsewhere({ tenant, error: null })

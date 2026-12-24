@@ -216,8 +216,11 @@ async function saveEdit() {
     await load()
   } catch (e) {
     if (tenant !== session.tenant) return
-    if (e.status === 412 && e.data?.current) editing.value.theirs = e.data.current
-    else error.value = e.message
+    // The form may be gone (cancelled, or closed by a switch away and back).
+    if (e.status === 412 && e.data?.current) {
+      if (editing.value?.id === id) editing.value.theirs = e.data.current
+      else error.value = e.message
+    } else error.value = e.message
   }
 }
 

@@ -635,6 +635,23 @@ describe('fixes from a bug hunt', () => {
     expect(s.session.tenant).toBe('globex')
   })
 
+  it('a change refused because its tenant was closed says so page-wide', async () => {
+    const s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, SESSION),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/projects/': jsonResponse(404, {
+        detail: "Unknown tenant 'acme'.",
+        code: 'unknown_tenant',
+      }),
+      'POST /api/auth/refresh/': jsonResponse(200, GLOBEX),
+    })
+    await s.login('alice', 'pw')
+    await expect(s.api.post('/projects/', { name: 'x' })).rejects.toThrow('Unknown tenant')
+    expect(s.session.tenant).toBe('globex')
+    // The page that sent it now shows Globex and drops the error: told here instead.
+    expect(s.session.flash).toBe("Not done in Acme: Unknown tenant 'acme'.")
+  })
+
   it('refreshing and switching name the tenant in the body only', async () => {
     const s = await freshSession({
       'POST /api/auth/login/': jsonResponse(200, SESSION),

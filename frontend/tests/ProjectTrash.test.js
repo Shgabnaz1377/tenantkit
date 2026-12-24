@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 
 const api = { get: vi.fn(), post: vi.fn() }
-vi.mock('../src/auth/session.js', () => ({ api }))
+const session = vi.hoisted(() => ({ tenant: 'acme' }))
+vi.mock('../src/auth/session.js', () => ({ api, session }))
 
 const { default: ProjectTrash } = await import('../src/components/ProjectTrash.vue')
 const { ApiError } = await import('../src/api/client.js')
@@ -47,6 +48,20 @@ describe('ProjectTrash', () => {
     expect(api.get).toHaveBeenLastCalledWith('/projects/trash/?page=2')
     expect(wrapper.findAll('[data-testid=trash] li')).toHaveLength(2)
     expect(button(wrapper, 'Show more')).toBeUndefined()
+  })
+
+  it('a refused restore answered after a switch offers no rename in the new tenant', async () => {
+    api.get.mockResolvedValue({ results: [item(1, 'Apollo')], next: null })
+    let refuse
+    api.post.mockReturnValueOnce(new Promise((resolve, reject) => (refuse = reject)))
+    const wrapper = await opened()
+    await button(wrapper, 'Restore').trigger('click')
+    session.tenant = 'globex'
+    refuse(new ApiError(409, { detail: 'There is already…', code: 'name_taken', name: 'Apollo' }))
+    await flushPromises()
+    session.tenant = 'acme'
+    expect(button(wrapper, 'Restore as')).toBeUndefined()
+    expect(wrapper.find('[role=alert]').exists()).toBe(false)
   })
 
   it('offers a new name when a live project has the old one', async () => {

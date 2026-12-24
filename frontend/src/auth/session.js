@@ -142,18 +142,27 @@ export const api = createApiClient({
     else if (!state.flashFailed)
       state.flash = `Done in ${name}, after this page moved to another tenant.`
   },
-  onError: (error, { tenant } = {}) => {
+  onError: (error, { tenant, method } = {}) => {
     if (error.data?.code === 'tenant_changed') {
       if (state.refresh) sayFailed(error.message)
       return undefined
     }
-    if (isTwoFactorRefusal(error) && error.data.tenant === state.tenant) return leaveBlockedTenant()
+    // Moving out of the tenant: the page that sent this shows another one by the
+    // time it hears back, and drops the error, so say here that a change failed.
+    const leave = () => {
+      if (method && method !== 'GET' && state.refresh) {
+        const name = state.tenants.find((t) => t.slug === state.tenant)?.name ?? state.tenant
+        sayFailed(`Not done in ${name}: ${error.message}`)
+      }
+      return leaveBlockedTenant()
+    }
+    if (isTwoFactorRefusal(error) && error.data.tenant === state.tenant) return leave()
     // The current tenant was closed (or suspended) meanwhile: every request names
     // it and fails, so move to another one, or to none. Only if the request was for
     // the tenant the session is in now: a late answer for one already left says
     // nothing about this one.
     if (isGoneTenant(error) && (tenant === undefined || tenant === state.tenant)) {
-      return leaveBlockedTenant()
+      return leave()
     }
     return undefined
   },

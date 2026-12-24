@@ -1,6 +1,6 @@
 <script setup>
 import { ref, watch } from 'vue'
-import { api } from '../auth/session.js'
+import { api, session } from '../auth/session.js'
 
 // Projects in the trash: restore them, or delete them for good.
 const props = defineProps({
@@ -45,13 +45,16 @@ async function toggle() {
 }
 
 async function restore(project, name = undefined) {
+  const tenant = session.tenant // Outcomes for a tenant since left are not this panel's.
   error.value = ''
   try {
     await api.post(`/projects/${project.id}/restore/`, name ? { name } : {})
+    if (tenant !== session.tenant) return
     renaming.value = null
     await load()
     emit('restored', project)
   } catch (e) {
+    if (tenant !== session.tenant) return
     if (e.status === 409 && e.data?.code === 'name_taken') {
       renaming.value = { id: project.id, name: `${e.data.name} (restored)` }
     }
@@ -61,12 +64,13 @@ async function restore(project, name = undefined) {
 
 async function purge(project) {
   if (!window.confirm(`Delete “${project.name}” for good? This can't be undone.`)) return
+  const tenant = session.tenant
   error.value = ''
   try {
     await api.post(`/projects/${project.id}/purge/`)
-    await load()
+    if (tenant === session.tenant) await load()
   } catch (e) {
-    error.value = e.message
+    if (tenant === session.tenant) error.value = e.message
   }
 }
 

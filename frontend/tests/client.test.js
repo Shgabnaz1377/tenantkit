@@ -250,6 +250,21 @@ describe('fieldErrors', () => {
     expect(settled).not.toHaveBeenCalled()
   })
 
+  it('a request sent in no tenant may go again after a refresh, whatever moved', async () => {
+    const onUnauthorized = vi.fn(async () => true)
+    const api = createApiClient({
+      getAccessToken: () => 'tok',
+      getTenant: () => null,
+      onUnauthorized,
+      fetchImpl: vi
+        .fn()
+        .mockResolvedValueOnce(jsonResponse(401, {}))
+        .mockResolvedValueOnce(jsonResponse(200, [])),
+    })
+    await api.get('/tenants/')
+    expect(onUnauthorized).toHaveBeenCalledWith({ pinned: false })
+  })
+
   it('says nothing to a session that began after the request was sent', async () => {
     let tenant = 'acme'
     let switches = 0

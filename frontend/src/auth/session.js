@@ -563,7 +563,8 @@ export async function closeTenant(slug, password, code = '') {
   if (state.hostTenant) {
     // This page's subdomain belongs to the closed tenant and no longer resolves,
     // so no session can continue here. The user's other tenants are on the main site.
-    clearSession()
+    // Signed out on the server too, not just here: the refresh token would still work.
+    await logout()
     return null
   }
   return afterLeavingTenant()

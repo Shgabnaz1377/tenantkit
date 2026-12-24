@@ -682,6 +682,22 @@ describe('fixes from a bug hunt', () => {
 })
 
 describe('fixes from the second pass', () => {
+  it('closing a tenant from its own subdomain revokes the session on the server', async () => {
+    const s = await freshSession({
+      'GET /api/tenant/current/': jsonResponse(200, { tenant: 'acme' }),
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/tenant/close/': jsonResponse(204, null),
+      'POST /api/auth/logout/': jsonResponse(204, null),
+    })
+    await s.detectHostTenant()
+    await s.login('alice', 'pw')
+    expect(await s.closeTenant('acme', 'pw')).toBeNull()
+    expect(s.isAuthenticated()).toBe(false)
+    const logout = s.fetchMock.mock.calls.find(([url]) => url === '/api/auth/logout/')
+    expect(JSON.parse(logout[1].body).refresh).toBe('ref-1')
+  })
+
   it('a superseded theme load hands back the newest theme, not the old one', async () => {
     let slow
     let calls = 0

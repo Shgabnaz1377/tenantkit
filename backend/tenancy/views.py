@@ -1,6 +1,6 @@
 import csv
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Count, Exists, OuterRef, Subquery
 from django.db.models.functions import Coalesce
 from django.http import HttpResponse
@@ -93,8 +93,12 @@ class TenantListCreateView(generics.ListCreateAPIView):
     def create(self, request, *args, **kwargs):
         serializer = TenantCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        with transaction.atomic():
-            membership = create_tenant(request.user, **serializer.validated_data)
+        try:
+            with transaction.atomic():
+                membership = create_tenant(request.user, **serializer.validated_data)
+        except IntegrityError as exc:
+            # Lost a race with another request for the same slug.
+            raise ValidationError({"slug": ["That address was just taken. Try another."]}) from exc
         data = MembershipTenantSerializer(membership).data
         return Response(data, status=status.HTTP_201_CREATED)
 

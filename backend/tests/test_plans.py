@@ -83,13 +83,27 @@ class TestLimits:
         response = owner.post("/api/invitations/", {"user": "dave"}, format="json")
         assert response.status_code == 403 and response.json()["resource"] == "members"
 
-    def test_expired_and_declined_invitations_free_their_seat(self, owner, acme):
+    def test_expired_invitations_free_their_seat(self, owner, acme):
+        make_user("dave"), make_user("erin")
+        owner.post("/api/invitations/", {"user": "dave"}, format="json")
+        from django.utils import timezone
+
+        Invitation.all_tenants.update(expires_at=timezone.now())
+        assert owner.post("/api/invitations/", {"user": "erin"}, format="json").status_code == 201
+
+    def test_a_declined_invitation_holds_its_seat_until_it_expires(self, owner, acme):
+        # It still shows as pending, so freeing its seat would tell the tenant that
+        # this person exists and said no.
         make_user("dave"), make_user("erin")
         owner.post("/api/invitations/", {"user": "dave"}, format="json")
         from django.utils import timezone
 
         Invitation.all_tenants.update(declined_at=timezone.now())
-        assert owner.post("/api/invitations/", {"user": "erin"}, format="json").status_code == 201
+        response = owner.post("/api/invitations/", {"user": "erin"}, format="json")
+        assert response.status_code == 403 and response.json()["code"] == "plan_limit"
+        # Sending it again replaces it, in the seat it already holds, exactly as for
+        # one still pending.
+        assert owner.post("/api/invitations/", {"user": "dave"}, format="json").status_code == 201
 
     def test_accepting_after_the_plan_shrank(self, owner, acme, login):
         make_user("dave")

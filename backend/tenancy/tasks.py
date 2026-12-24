@@ -34,7 +34,13 @@ def onboard_tenant(self, tenant_id: int) -> dict:
 def send_invitation_email(invitation_id: int) -> bool:
     """Tell the invited person, at their verified address. Runs with no tenant
     active: the invitation is read across tenants on purpose."""
-    from accounts.emails import app_link, first_in_cooldown, is_verified, send_template_mail
+    from accounts.emails import (
+        app_link,
+        first_in_cooldown,
+        is_verified,
+        one_line,
+        send_template_mail,
+    )
 
     from .models import Invitation
 
@@ -52,7 +58,7 @@ def send_invitation_email(invitation_id: int) -> bool:
     context = {
         "user": invitee,
         "inviter": invitation.invited_by.username if invitation.invited_by else "Someone",
-        "tenant": invitation.tenant.name,
+        "tenant": one_line(invitation.tenant.name),  # It goes into the subject.
         "role": invitation.get_role_display().lower(),
         "expires_at": invitation.expires_at,
         "link": app_link("/tenants"),

@@ -179,7 +179,8 @@ describe('ProjectComments mention suggestions', () => {
     box = await typeAt(wrapper, '@dave @d')
     expect(wrapper.findAll('[role="option"]')).toHaveLength(2)
     await box.trigger('keydown', { key: 'Escape' })
-    expect(wrapper.get('[data-testid="mention-suggestions"]').isVisible()).toBe(false)
+    // Hidden by v-show. (jsdom computes no style for a detached element, so isVisible can't tell.)
+    expect(wrapper.get('[data-testid="mention-suggestions"]').element.style.display).toBe('none')
     expect(api.get).toHaveBeenCalledTimes(2) // The comments, then the members.
   })
 

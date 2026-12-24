@@ -15,7 +15,7 @@ from drf_spectacular.utils import (
 )
 from rest_framework import filters, mixins, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import NotFound, PermissionDenied
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 
@@ -84,7 +84,15 @@ NULLABLE_ORDERING = {"due_on"}
 # Writes to one project: its row is locked while If-Match is checked and the write made.
 WRITE_ACTIONS = {"update", "partial_update", "destroy", "change_owner"}
 # Answers that carry one project, and so its ETag.
-ETAG_ACTIONS = {"retrieve", "create", "update", "partial_update", "restore", "change_owner"}
+ETAG_ACTIONS = {
+    "retrieve",
+    "create",
+    "update",
+    "partial_update",
+    "restore",
+    "change_owner",
+    "duplicate",
+}
 
 IF_MATCH = OpenApiParameter(
     "If-Match",
@@ -160,7 +168,7 @@ class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewS
     ordering_fields = ["name", "created_at", "updated_at", "status", "due_on"]
     permission_classes = [*TenantScopedViewMixin.permission_classes, CanDeleteProject]
     allow_api_keys = True
-    idempotent_actions = frozenset({"create", "restore", "bulk", "import_csv"})
+    idempotent_actions = frozenset({"create", "restore", "bulk", "import_csv", "duplicate"})
 
     def get_queryset(self):
         trashed = self.action in TRASH_ACTIONS
@@ -316,6 +324,50 @@ class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewS
             409: OpenApiResponse(description="A live project already has this name."),
         },
     )
+    @extend_schema(
+        request=RestoreSerializer,
+        parameters=[IDEMPOTENCY_KEY],
+        responses={
+            201: ProjectSerializer,
+            409: OpenApiResponse(description="The name asked for is taken (code name_taken)."),
+        },
+    )
+    @action(detail=True, methods=["post"])
+    @transaction.atomic
+    def duplicate(self, request, pk=None):
+        """Make a new, active project from this one: its description and due date,
+        owned by you. Named ``name`` if given, else "<name> (copy)", "(copy 2)"...
+        Any member; the plan's project limit applies."""
+        source = self.get_object()
+        lock_tenant(request.tenant)  # So the name chosen below can't race a create.
+        plans.enforce(request.tenant, "projects")
+        body = RestoreSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        name = body.validated_data.get("name")
+        if name and _taken(name):
+            return Response(
+                {
+                    "detail": f"There is already a project called “{name}”.",
+                    "code": "name_taken",
+                    "name": name,
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
+        project = Project.objects.create(
+            name=name or _copy_name(source.name),
+            description=source.description,
+            due_on=source.due_on,
+            owner=request.user,
+        )
+        record(
+            request.tenant,
+            Action.PROJECT_CREATED,
+            actor=request.user,
+            target=project,
+            data={"copied_from": source.name, "copied_from_id": source.pk},
+        )
+        return Response(ProjectSerializer(project).data, status=status.HTTP_201_CREATED)
+
     @action(detail=True, methods=["post"])
     @transaction.atomic
     def restore(self, request, pk=None):
@@ -683,3 +735,18 @@ def _owners(tenant, rows) -> dict:
         for m in members
         if m.user.get_username().lower() in wanted
     }
+
+
+def _taken(name: str) -> bool:
+    return Project.objects.filter(name__iexact=name, deleted_at__isnull=True).exists()
+
+
+def _copy_name(name: str) -> str:
+    """The first free "<name> (copy)", "<name> (copy 2)"..., cut to fit the column."""
+    limit = Project._meta.get_field("name").max_length
+    for n in range(1, 1000):
+        suffix = " (copy)" if n == 1 else f" (copy {n})"
+        candidate = name[: limit - len(suffix)].rstrip() + suffix
+        if not _taken(candidate):
+            return candidate
+    raise ValidationError({"name": "Choose a name for the copy."})

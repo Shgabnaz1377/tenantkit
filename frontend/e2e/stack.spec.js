@@ -474,6 +474,21 @@ test.describe('CSV import', () => {
   })
 })
 
+test.describe('duplicate', () => {
+  test('copies a project with its description, as a new active one', async ({ page }) => {
+    await signIn(page, 'alice')
+    const name = `Template ${Date.now()}`
+    await page.fill('input[name=name]', name)
+    await page.fill('input[name=description]', 'Checklist for every launch')
+    await page.getByRole('button', { name: 'Add', exact: true }).click()
+    await page.getByRole('button', { name: `Duplicate ${name}`, exact: true }).click()
+    await expect(page.getByTestId('copied')).toContainText(`Made “${name} (copy)”, owned by you.`)
+    const copy = page.locator('.list__item', { hasText: `${name} (copy)` })
+    await expect(copy).toContainText('Checklist for every launch')
+    await expect(page.getByLabel(`Status of ${name} (copy)`)).toHaveValue('active')
+  })
+})
+
 test.describe('comments', () => {
   test('comments on a project, edits it, and deletes it', async ({ page }) => {
     await signIn(page, 'alice')

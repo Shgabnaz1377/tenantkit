@@ -63,6 +63,9 @@ async function mountAs(role, { pages = 1 } = {}) {
         handed.push({ url, ifMatch: init.headers['If-Match'], body: JSON.parse(init.body) })
         return answerHand()
       }
+      if (init.method === 'POST' && url === '/api/projects/1/duplicate/') {
+        return jsonResponse(201, project(6, 'Mine (copy)', 'alice'))
+      }
       if (init.method === 'POST' && url === '/api/projects/') {
         posts.push(JSON.parse(init.body))
         return jsonResponse(201, project(5, 'New', 'alice'))
@@ -197,6 +200,18 @@ describe('ProjectsView', () => {
     expect(downloads.downloadBlob).toHaveBeenCalledWith(
       expect.any(Blob),
       'acme-projects-2026-12-24.csv',
+    )
+  })
+
+  it('duplicates a project and says what it made', async () => {
+    const { wrapper, requests } = await mountAs('member')
+    const before = requests.filter((r) => r.startsWith('GET /api/projects/?')).length
+    await wrapper.get('button[aria-label="Duplicate Mine"]').trigger('click')
+    await flushPromises()
+    expect(requests).toContain('POST /api/projects/1/duplicate/')
+    expect(requests.filter((r) => r.startsWith('GET /api/projects/?')).length).toBe(before + 1)
+    expect(wrapper.get('[data-testid=copied]').text()).toContain(
+      'Made “Mine (copy)”, owned by you.',
     )
   })
 

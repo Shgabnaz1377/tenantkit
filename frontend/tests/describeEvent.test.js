@@ -59,6 +59,11 @@ describe('describeEvent', () => {
       'Project “Roadmap” was emptied from the trash',
     ],
     ['project.trashed', { name: 'Roadmap' }, 'alice moved project “Roadmap” to the trash'],
+    [
+      'project.created',
+      { copied_from: 'Apollo', copied_from_id: 3 },
+      'alice created project “dave” as a copy of “Apollo”',
+    ],
     ['project.restored', {}, 'alice restored project “dave” from the trash'],
     [
       'project.restored',

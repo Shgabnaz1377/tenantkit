@@ -155,6 +155,22 @@ async function create() {
   }
 }
 
+// The copy just made, for its notice: its name.
+const copied = ref('')
+
+async function duplicate(project) {
+  error.value = ''
+  copied.value = ''
+  try {
+    const copy = await api.post(`/projects/${project.id}/duplicate/`, {})
+    copied.value = copy.name
+    // Newest first shows it at the top; other orders show it where it falls.
+    await load()
+  } catch (e) {
+    error.value = e.message
+  }
+}
+
 // Writes say which version they change, so nobody overwrites an edit they never saw.
 const ifMatch = (version) => ({ headers: { 'If-Match': `"${version}"` } })
 
@@ -533,6 +549,10 @@ watch([filter, due, owner, ordering], restart)
       </button>
     </p>
     <p v-if="error" class="alert" role="alert">{{ error }}</p>
+    <div v-if="copied" class="notice inline" role="status" data-testid="copied">
+      <span>Made “{{ copied }}”, owned by you.</span>
+      <button class="button button--ghost" type="button" @click="copied = ''">Dismiss</button>
+    </div>
     <div v-if="trashed" class="notice inline" role="status" data-testid="trashed">
       <span>Moved {{ trashed.label }} to the trash.</span>
       <button class="button button--ghost" type="button" @click="undo">Undo</button>
@@ -707,6 +727,14 @@ watch([filter, due, owner, ordering], restart)
               @click="historyFor = historyFor === project.id ? null : project.id"
             >
               History
+            </button>
+            <button
+              class="button button--ghost"
+              type="button"
+              :aria-label="`Duplicate ${project.name}`"
+              @click="duplicate(project)"
+            >
+              Duplicate
             </button>
             <button
               v-if="canDelete(project)"

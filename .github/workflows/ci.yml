@@ -76,6 +76,8 @@ jobs:
           DJANGO_HSTS_INCLUDE_SUBDOMAINS: "1"
           DJANGO_HSTS_PRELOAD: "1"
           DJANGO_SSL_REDIRECT: "1"
+          # Production sends real mail; Django 6's deploy check refuses the console backend.
+          EMAIL_HOST: smtp.example.com
       - run: pytest --cov --cov-report=term --cov-report=xml ${{ matrix.database == 'postgres' && '--cov-fail-under=95' || '' }}
       - uses: actions/upload-artifact@v7
         if: matrix.database == 'postgres'

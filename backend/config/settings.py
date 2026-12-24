@@ -184,6 +184,8 @@ REST_FRAMEWORK = {
         "unsubscribe_ip": os.environ.get("THROTTLE_UNSUBSCRIBE_IP", "600/min"),
         # Exports read a whole tenant (or account) at once.
         "export": os.environ.get("THROTTLE_EXPORT", "10/hour"),
+        # The projects CSV: one tenant's projects, downloaded as people work.
+        "project_export": os.environ.get("THROTTLE_PROJECT_EXPORT", "60/hour"),
         # Wrong two-factor codes, per username. Per day: someone who has the password
         # gets ~7,000 guesses a year, about a 2% chance against a 6-digit code.
         "two_factor_failures": os.environ.get("THROTTLE_TWO_FACTOR_FAILURES", "20/day"),

@@ -38,6 +38,7 @@ REST_FRAMEWORK = {
         "join_ip": "1000/min",
         "unsubscribe_ip": "1000/min",
         "export": "1000/min",
+        "project_export": "1000/min",
         "two_factor_failures": "1000/min",
     },
 }

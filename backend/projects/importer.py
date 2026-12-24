@@ -64,6 +64,9 @@ class Row:
 def parse(text: str) -> list[Row]:
     """Rows of ``text``, each with its own errors. Raises ``FileError``."""
     text = text.removeprefix("\ufeff")
+    # The reader refuses fields over 128 KiB by default, and descriptions have no
+    # limit: let a field be as long as the file (the request size bounds that).
+    csv.field_size_limit(max(csv.field_size_limit(), len(text)))
     reader = csv.reader(io.StringIO(text, newline=""))
     try:
         header = next(reader)
@@ -72,7 +75,8 @@ def parse(text: str) -> list[Row]:
     except csv.Error as exc:
         raise FileError(f"This isn't a readable CSV file: {exc}.") from None
     columns = [column.strip().lower() for column in header]
-    unknown = [c for c in columns if c not in COLUMNS]
+    # A blank column name is a spreadsheet's trailing comma: ignored, with its values.
+    unknown = [c for c in columns if c and c not in COLUMNS]
     if unknown:
         raise FileError(
             f"Unknown column(s): {', '.join(unknown)}. "
@@ -80,7 +84,8 @@ def parse(text: str) -> list[Row]:
         )
     if "name" not in columns:
         raise FileError("The first line must name the columns, and one must be 'name'.")
-    if len(set(columns)) != len(columns):
+    named = [c for c in columns if c]
+    if len(set(named)) != len(named):
         raise FileError("A column is named twice.")
 
     limit = settings.PROJECT_IMPORT_MAX_ROWS

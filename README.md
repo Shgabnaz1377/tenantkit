@@ -293,6 +293,7 @@ important case, which is removing a user from a tenant.
 | `THROTTLE_JOIN_IP` | invite-link preview and join | every call, per client IP | 120/min |
 | `THROTTLE_UNSUBSCRIBE_IP` | unsubscribe links (mail apps send these from shared servers) | every call, per client IP | 600/min |
 | `THROTTLE_EXPORT` | tenant and account export | every call, per user | 10/hour |
+| `THROTTLE_PROJECT_EXPORT` | the projects CSV download | every call, per user | 60/hour |
 | `THROTTLE_TWO_FACTOR_FAILURES` | two-factor codes | wrong codes only, per username | 20/day |
 
 The per-username limit is what stops many IPs guessing one account's password. Each

@@ -46,6 +46,7 @@ from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from rest_framework.exceptions import AuthenticationFailed, ValidationError
 
+from . import locks
 from .models import VerifiedEmail, wants_mail
 from .sessions import end_all_sessions
 
@@ -360,9 +361,12 @@ def confirm_email_change(token: str):
         or not constant_time_compare(_password_stamp(user), data.get("pw", ""))
     ):
         raise ValidationError({"token": [BAD_LINK]})
-    if _address_taken(user, data["to"]):
-        raise ValidationError({"token": ["Another account now uses that address."]})
     with transaction.atomic():
+        # Checked under the address's lock: two confirmations of one address at
+        # once must not both take it.
+        locks.hold("email", data["to"])
+        if _address_taken(user, data["to"]):
+            raise ValidationError({"token": ["Another account now uses that address."]})
         user.email = data["to"]
         user.save(update_fields=["email"])
         mark_verified(user)  # The link was opened from the new inbox.

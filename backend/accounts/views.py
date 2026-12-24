@@ -391,11 +391,17 @@ class EmailPreferencesView(AccountView):
     def patch(self, request):
         serializer = EmailPreferencesSerializer(data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
-        prefs = self._prefs(request.user)
-        for field, value in serializer.validated_data.items():
-            setattr(prefs, field, value)
-        prefs.save()
-        return Response(EmailPreferencesSerializer(prefs).data)
+        from .models import EmailPreferences
+
+        # Only the fields sent are written: the page saves each box on its own, and
+        # two at once must not write back each other's old value (or both insert).
+        with transaction.atomic():
+            EmailPreferences.objects.get_or_create(user=request.user)
+            if serializer.validated_data:
+                EmailPreferences.objects.filter(user=request.user).update(
+                    **serializer.validated_data
+                )
+        return Response(EmailPreferencesSerializer(self._prefs(request.user)).data)
 
 
 class ChangePasswordView(AccountView):

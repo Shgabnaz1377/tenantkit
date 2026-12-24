@@ -1,0 +1,116 @@
+"""Fixes from the 35th bug-hunt pass (backend)."""
+
+import threading
+
+import pytest
+from django.contrib.auth import get_user_model
+from django.db import connection, transaction
+
+from accounts.models import EmailPreferences
+from apikeys.models import ApiKey
+from audit.log import Action
+from audit.models import AuditEvent
+from tenancy.models import Membership
+
+from .conftest import PASSWORD, _user
+from .test_api_keys import make_key
+from .test_invite_links import LINKS
+
+pytestmark = pytest.mark.django_db
+
+
+def test_ending_every_session_logs_each_api_key_it_removes(alice, client_for):
+    acme = client_for("alice", "acme")
+    make_key(acme, name="CI")
+    make_key(client_for("alice", "globex"), name="Deploy")
+    response = acme.post(
+        "/api/auth/password/",
+        {"current_password": PASSWORD, "new_password": "a much newer pass 42"},
+        format="json",
+    )
+    assert response.status_code == 200, response.content
+    assert not ApiKey.all_tenants.filter(user=alice).exists()
+    logged = AuditEvent.all_tenants.filter(action=Action.API_KEY_REVOKED)
+    assert sorted((e.tenant.slug, e.data["name"], e.data["reason"]) for e in logged) == [
+        ("acme", "CI", "sessions_ended"),
+        ("globex", "Deploy", "sessions_ended"),
+    ]
+
+
+def test_signing_in_ignores_the_case_of_the_username(alice, api):
+    response = api.post(
+        "/api/auth/login/", {"username": "ALICE", "password": PASSWORD}, format="json"
+    )
+    assert response.status_code == 200, response.content
+    assert response.json()["user"]["username"] == "alice"
+
+
+def test_names_differing_only_in_case_still_sign_in_exactly(acme, api):
+    # From before signup refused such names: neither may sign in as the other.
+    _user("Max")
+    get_user_model().objects.create_user(username="max", email="m2@example.com", password="x")
+    response = api.post(
+        "/api/auth/login/", {"username": "Max", "password": PASSWORD}, format="json"
+    )
+    assert response.status_code == 200, response.content
+    assert response.json()["user"]["username"] == "Max"
+    response = api.post(
+        "/api/auth/login/", {"username": "MAX", "password": PASSWORD}, format="json"
+    )
+    assert response.status_code == 401
+
+
+def test_a_link_whose_maker_was_demoted_is_listed_as_not_working(alice, acme, client_for):
+    carol = _user("carol", a=(acme, Membership.Role.ADMIN))
+    made = client_for("carol", "acme").post(LINKS, {"role": "member"}, format="json")
+    assert made.status_code == 201, made.content
+    assert made.json()["usable"] is True
+    Membership.objects.filter(user=carol, tenant=acme).update(role=Membership.Role.MEMBER)
+    listed = client_for("alice", "acme").get(LINKS).json()
+    rows = listed["results"] if isinstance(listed, dict) else listed
+    assert [row["usable"] for row in rows] == [False]
+
+
+def test_saving_one_mail_preference_keeps_another_saved_meanwhile(alice, client_for, monkeypatch):
+    from accounts import views
+
+    session = client_for("alice", "acme")
+    real = views.EmailPreferencesView._prefs
+
+    def stale(self, user):
+        loaded = real(self, user)
+        # Another box saved while this request was on its way.
+        EmailPreferences.objects.update_or_create(user=user, defaults={"mentions": False})
+        return loaded
+
+    monkeypatch.setattr(views.EmailPreferencesView, "_prefs", stale)
+    response = session.patch("/api/auth/preferences/", {"due_reminders": False}, format="json")
+    assert response.status_code == 200, response.content
+    prefs = EmailPreferences.objects.get(user=alice)
+    assert (prefs.mentions, prefs.due_reminders) == (False, False)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.skipif(connection.vendor != "postgresql", reason="SQLite runs one writer at a time")
+def test_a_held_address_waits_for_the_holder(acme):
+    from accounts import locks
+
+    got = []
+
+    def other():
+        try:
+            with transaction.atomic(), connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0))",
+                    ["tenantkit.email:x@acme.com"],
+                )
+                got.append(cursor.fetchone()[0])
+        finally:
+            connection.close()
+
+    with transaction.atomic():
+        locks.hold("email", "X@Acme.com")  # Folded: the same address in any case.
+        thread = threading.Thread(target=other)
+        thread.start()
+        thread.join(timeout=30)
+    assert got == [False]

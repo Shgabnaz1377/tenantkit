@@ -129,4 +129,41 @@ describe('fieldErrors', () => {
     await expect(api.get('/projects/')).rejects.toThrow('No.')
     expect(seen).toEqual(['two_factor_required'])
   })
+
+  it('does not retry in another tenant after a switch during the refresh', async () => {
+    let tenant = 'acme'
+    const fetchImpl = vi.fn().mockResolvedValue(jsonResponse(401, {}))
+    const api = createApiClient({
+      getAccessToken: () => 'tok',
+      getTenant: () => tenant,
+      onUnauthorized: async () => {
+        tenant = 'globex' // The user switched while the token was refreshed.
+        return true
+      },
+      fetchImpl,
+    })
+    await expect(api.patch('/tenant/security/', {})).rejects.toMatchObject({
+      status: 401,
+      data: { code: 'tenant_changed' },
+    })
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not refresh for a request whose tenant was already left', async () => {
+    let tenant = 'acme'
+    const onUnauthorized = vi.fn(async () => true)
+    const fetchImpl = vi.fn(async () => {
+      tenant = 'globex' // Switched while the request was out.
+      return jsonResponse(401, {})
+    })
+    const api = createApiClient({
+      getAccessToken: () => 'tok',
+      getTenant: () => tenant,
+      onUnauthorized,
+      fetchImpl,
+    })
+    await expect(api.post('/api-keys/', {})).rejects.toMatchObject({ status: 401 })
+    expect(onUnauthorized).not.toHaveBeenCalled()
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
 })

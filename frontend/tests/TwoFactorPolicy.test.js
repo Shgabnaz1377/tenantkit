@@ -116,4 +116,15 @@ describe('TwoFactorPolicy', () => {
     expect(wrapper.emitted('changed')).toBeUndefined()
     session.tenant = 'acme'
   })
+
+  it('says when the new tenant’s setting can’t be loaded', async () => {
+    mocks.get
+      .mockResolvedValueOnce({ require_two_factor: false, members_without_two_factor: 0 })
+      .mockRejectedValueOnce(new Error('Server error.'))
+    const wrapper = await mountIt()
+    session.tenant = 'globex'
+    await flushPromises()
+    expect(wrapper.get('[role=alert]').text()).toBe('Server error.')
+    session.tenant = 'acme'
+  })
 })

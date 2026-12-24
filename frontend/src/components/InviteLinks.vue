@@ -1,6 +1,12 @@
 <script setup>
 import { onMounted, reactive, ref, watch } from 'vue'
-import { createInviteLink, listInviteLinks, revokeInviteLink, session } from '../auth/session.js'
+import {
+  createInviteLink,
+  currentMembership,
+  listInviteLinks,
+  revokeInviteLink,
+  session,
+} from '../auth/session.js'
 import { fieldErrors } from '../api/client.js'
 
 // Owners and admins: links anyone can use to join, within limits.
@@ -40,6 +46,8 @@ watch(
 async function create() {
   Object.assign(state, { busy: true, errors: {}, error: '' })
   copied.value = false
+  const tenant = session.tenant
+  const tenantName = currentMembership()?.name ?? tenant
   try {
     const link = await createInviteLink({
       role: form.role,
@@ -47,10 +55,16 @@ async function create() {
       maxUses: Number(form.maxUses) || null,
       allowedDomain: form.allowedDomain.trim(),
     })
+    if (tenant !== session.tenant) {
+      // Switched meanwhile: the link is shown only now, so show it, saying whose it is.
+      created.value = { id: link.id, url: link.url, elsewhere: tenantName }
+      return
+    }
     created.value = { id: link.id, url: link.url }
     Object.assign(form, { maxUses: '', allowedDomain: '' })
     await load()
   } catch (e) {
+    if (tenant !== session.tenant) return
     state.errors = fieldErrors(e)
     state.error = Object.keys(state.errors).length ? '' : e.message
   } finally {
@@ -65,12 +79,13 @@ async function copy() {
 
 async function revoke(link) {
   state.error = ''
+  const tenant = session.tenant
   try {
     await revokeInviteLink(link.id)
     if (created.value?.id === link.id) created.value = null
     await load()
   } catch (e) {
-    state.error = e.message
+    if (tenant === session.tenant) state.error = e.message
   }
 }
 
@@ -92,6 +107,9 @@ function limits(link) {
 
     <div v-if="created" class="notice" data-testid="new-invite-link">
       <p><strong>Copy this link now.</strong> It won't be shown again.</p>
+      <p v-if="created.elsewhere" data-testid="new-invite-link-elsewhere">
+        It joins people to {{ created.elsewhere }}, not the tenant you are in now.
+      </p>
       <p>
         <code class="secret" data-testid="new-invite-link-url">{{ created.url }}</code>
       </p>

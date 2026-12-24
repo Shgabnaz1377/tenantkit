@@ -7,6 +7,7 @@ const api = {
   listInviteLinks: vi.fn(),
   createInviteLink: vi.fn(),
   revokeInviteLink: vi.fn(),
+  currentMembership: () => ({ name: 'Acme', slug: 'acme' }),
   session: reactive({ tenant: 'acme' }),
 }
 vi.mock('../src/auth/session.js', () => api)
@@ -106,5 +107,20 @@ describe('InviteLinks', () => {
     await wrapper.find('form').trigger('submit')
     await flushPromises()
     expect(wrapper.find('.field-error').text()).toContain('example.com')
+  })
+
+  it('a link made just before a switch is shown once, saying which tenant it joins', async () => {
+    let made
+    api.listInviteLinks.mockResolvedValue([])
+    api.createInviteLink.mockReturnValueOnce(new Promise((resolve) => (made = resolve)))
+    const wrapper = mount(InviteLinks, { props: { isOwner: false } })
+    await flushPromises()
+    await wrapper.find('form').trigger('submit')
+    api.session.tenant = 'globex'
+    await flushPromises()
+    made({ id: 9, url: 'https://app.example.com/join?token=abc' })
+    await flushPromises()
+    expect(wrapper.get('[data-testid=new-invite-link-elsewhere]').text()).toContain('Acme')
+    api.session.tenant = 'acme'
   })
 })

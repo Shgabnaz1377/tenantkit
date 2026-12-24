@@ -53,7 +53,16 @@ export function createApiClient({
     })
 
     if (response.status === 401 && token && retry && onUnauthorized) {
-      if (await onUnauthorized()) {
+      // The retry must run in the tenant the request was for: after a switch
+      // (before or during the refresh) it would act in another tenant.
+      const moved = () => withTenant && (getTenant() ?? null) !== (tenant ?? null)
+      if (!moved() && (await onUnauthorized())) {
+        if (moved()) {
+          throw new ApiError(401, {
+            detail: 'You switched tenant while this was being sent, so it was not done.',
+            code: 'tenant_changed',
+          })
+        }
         return request(method, path, body, {
           retry: false,
           auth,

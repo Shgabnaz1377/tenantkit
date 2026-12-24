@@ -99,6 +99,7 @@ watch(
         </button>
       </form>
     </template>
-    <p v-if="error" class="alert" role="alert">{{ error }}</p>
   </section>
+  <!-- Outside the section: after a switch there is no policy to show, but the error is. -->
+  <p v-if="error" class="alert" role="alert">{{ error }}</p>
 </template>

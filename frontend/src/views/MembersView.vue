@@ -31,11 +31,12 @@ const downloading = ref(false)
 async function downloadCsv() {
   downloading.value = true
   error.value = ''
+  const tenant = session.tenant // The file is named for the tenant it came from.
   try {
     const file = await api.get('/members/export/', { blob: true })
-    downloadBlob(file, `${session.tenant}-members-${today()}.csv`)
+    downloadBlob(file, `${tenant}-members-${today()}.csv`)
   } catch (e) {
-    error.value = e.message
+    if (tenant === session.tenant) error.value = e.message
   } finally {
     downloading.value = false
   }
@@ -138,9 +139,14 @@ async function remove(member) {
     return run(() => api.delete(`/members/${member.id}/`), `Removed ${member.username}.`)
 
   error.value = ''
+  const slug = session.tenant
   try {
     await api.delete(`/members/${member.id}/`)
-    const slug = session.tenant
+    if (slug !== session.tenant) {
+      // Switched meanwhile: the session is elsewhere already; just drop the tenant left.
+      await loadTenants()
+      return
+    }
     const next = await afterLeavingTenant()
     if (!session.access) {
       // Left from the tenant's own subdomain: signed out here, see the main site.
@@ -150,7 +156,7 @@ async function remove(member) {
     // The router sends a session with no tenant left to the Tenants page.
     router.push({ name: next ? 'projects' : 'tenants' })
   } catch (e) {
-    error.value = e.message
+    if (slug === session.tenant) error.value = e.message
   }
 }
 

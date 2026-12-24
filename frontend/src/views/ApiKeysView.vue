@@ -35,12 +35,13 @@ function startRename(row) {
 
 async function saveRename(row) {
   renaming.error = ''
+  const tenant = session.tenant
   try {
     await renameApiKey(row.id, renaming.name.trim())
     renaming.id = null
     await load()
   } catch (e) {
-    renaming.error = fieldErrors(e).name || e.message
+    if (tenant === session.tenant) renaming.error = fieldErrors(e).name || e.message
   }
 }
 
@@ -106,12 +107,13 @@ async function copy() {
 async function revoke(row) {
   if (!window.confirm(`Revoke “${row.name}”? Anything using it stops working at once.`)) return
   state.error = ''
+  const tenant = session.tenant
   try {
     await revokeApiKey(row.id)
     if (created.value?.id === row.id) created.value = null
     await load()
   } catch (e) {
-    state.error = e.message
+    if (tenant === session.tenant) state.error = e.message
   }
 }
 </script>

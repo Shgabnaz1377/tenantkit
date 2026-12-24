@@ -211,11 +211,15 @@ class TestChangingPlans:
         assert AuditEvent.all_tenants.filter(action="tenant.plan_changed").count() == 1
 
 
+# Django 6's model checks ask the database what it supports (JSON fields).
+@pytest.mark.django_db
 def test_checks_warn_about_the_old_webhook_setting(monkeypatch):
     monkeypatch.setenv("WEBHOOKS_PER_TENANT", "10")
     assert "tenancy.W010" in {e.id for e in checks.run_checks()}
 
 
+# Django 6's model checks ask the database what it supports (JSON fields).
+@pytest.mark.django_db
 def test_checks_catch_bad_plan_settings(settings):
     settings.DEFAULT_PLAN = "nope"
     settings.PLANS = {"x": {"limits": {"seats": 3}}}

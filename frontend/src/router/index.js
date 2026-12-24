@@ -1,23 +1,25 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { hasTenant, isAuthenticated } from '../auth/session.js'
+// Sign-in and Projects (where most visits land) are in the first download; every
+// other page is its own chunk, fetched the first time it's opened.
 import LoginView from '../views/LoginView.vue'
 import ProjectsView from '../views/ProjectsView.vue'
-import TenantsView from '../views/TenantsView.vue'
-import BrandingView from '../views/BrandingView.vue'
-import MembersView from '../views/MembersView.vue'
-import ActivityView from '../views/ActivityView.vue'
-import SignupView from '../views/SignupView.vue'
-import ForgotPasswordView from '../views/ForgotPasswordView.vue'
-import ResetPasswordView from '../views/ResetPasswordView.vue'
-import VerifyEmailView from '../views/VerifyEmailView.vue'
-import AccountView from '../views/AccountView.vue'
-import ConfirmEmailChangeView from '../views/ConfirmEmailChangeView.vue'
-import ApiKeysView from '../views/ApiKeysView.vue'
-import WebhooksView from '../views/WebhooksView.vue'
-import PlanView from '../views/PlanView.vue'
-import JoinView from '../views/JoinView.vue'
-import NotificationsView from '../views/NotificationsView.vue'
-import UnsubscribeView from '../views/UnsubscribeView.vue'
+const TenantsView = () => import('../views/TenantsView.vue')
+const BrandingView = () => import('../views/BrandingView.vue')
+const MembersView = () => import('../views/MembersView.vue')
+const ActivityView = () => import('../views/ActivityView.vue')
+const SignupView = () => import('../views/SignupView.vue')
+const ForgotPasswordView = () => import('../views/ForgotPasswordView.vue')
+const ResetPasswordView = () => import('../views/ResetPasswordView.vue')
+const VerifyEmailView = () => import('../views/VerifyEmailView.vue')
+const AccountView = () => import('../views/AccountView.vue')
+const ConfirmEmailChangeView = () => import('../views/ConfirmEmailChangeView.vue')
+const ApiKeysView = () => import('../views/ApiKeysView.vue')
+const WebhooksView = () => import('../views/WebhooksView.vue')
+const PlanView = () => import('../views/PlanView.vue')
+const JoinView = () => import('../views/JoinView.vue')
+const NotificationsView = () => import('../views/NotificationsView.vue')
+const UnsubscribeView = () => import('../views/UnsubscribeView.vue')
 
 const routes = [
   { path: '/', redirect: { name: 'projects' } },
@@ -76,3 +78,18 @@ router.beforeEach((to) => {
   if (to.meta.tenant && !hasTenant()) return { name: 'tenants' }
   return true
 })
+
+// After a deploy, an open tab may ask for a page chunk the server no longer has.
+// Load that page afresh instead (once per path, so a real outage can't loop).
+export function reloadOnStaleChunk(error, to) {
+  const stale =
+    /dynamically imported module|Importing a module script failed|error loading dynamically/i
+  if (!stale.test(error?.message ?? '')) return false
+  const key = `chunk-reload:${to.fullPath}`
+  if (sessionStorage.getItem(key)) return false
+  sessionStorage.setItem(key, '1')
+  window.location.assign(to.fullPath)
+  return true
+}
+
+router.onError(reloadOnStaleChunk)

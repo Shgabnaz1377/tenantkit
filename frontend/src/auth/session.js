@@ -114,6 +114,14 @@ export const api = createApiClient({
   getAccessToken: () => state.access,
   getTenant: () => state.tenant,
   onUnauthorized: () => refreshAccess(),
+  // The page that sent it shows another tenant now (and drops its outcome), so the
+  // whole app says how it went.
+  onSettledElsewhere: ({ tenant, error }) => {
+    const name = state.tenants.find((t) => t.slug === tenant)?.name ?? tenant
+    state.flash = error
+      ? `In ${name}, after you switched away: ${error.message}`
+      : `Done in ${name}, after you switched away.`
+  },
   onError: (error) => {
     if (error.data?.code === 'tenant_changed') {
       state.flash = error.message
@@ -362,9 +370,15 @@ export async function refreshAccess(tenant = state.tenant) {
     if (tenant) body.tenant = tenant
     // The tenant goes in the body only: a header naming a tenant that was closed
     // meanwhile would be refused before the refresh could move the session on.
-    applySession(
-      await api.post('/auth/refresh/', body, { auth: false, retry: false, tenant: false }),
-    )
+    const data = await api.post('/auth/refresh/', body, {
+      auth: false,
+      retry: false,
+      tenant: false,
+    })
+    // Switched meanwhile: this answer is for the tenant left, and applying it
+    // would quietly undo the switch.
+    if ((state.tenant ?? null) !== (tenant ?? null)) return false
+    applySession(data)
     return true
   } catch (error) {
     if (error.status === 401) {

@@ -166,8 +166,34 @@ describe('fieldErrors', () => {
       onUnauthorized,
       fetchImpl,
     })
-    await expect(api.post('/api-keys/', {})).rejects.toMatchObject({ status: 401 })
+    await expect(api.post('/api-keys/', {})).rejects.toMatchObject({
+      status: 401,
+      data: { code: 'tenant_changed' },
+    })
     expect(onUnauthorized).not.toHaveBeenCalled()
     expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports a change that finishes after its tenant was left, not a read', async () => {
+    let tenant = 'acme'
+    const settled = vi.fn()
+    const fetchImpl = vi.fn(async (url) => {
+      tenant = 'globex'
+      return url.startsWith('/api/bad')
+        ? jsonResponse(400, { detail: 'No.' })
+        : jsonResponse(200, {})
+    })
+    const api = createApiClient({ getTenant: () => tenant, onSettledElsewhere: settled, fetchImpl })
+    await api.post('/members/', {})
+    tenant = 'acme'
+    await api.get('/members/')
+    tenant = 'acme'
+    await expect(api.patch('/bad/', {})).rejects.toMatchObject({ status: 400 })
+    expect(settled.mock.calls.map(([{ tenant: t, error }]) => [t, error?.message ?? null])).toEqual(
+      [
+        ['acme', null],
+        ['acme', 'No.'],
+      ],
+    )
   })
 })

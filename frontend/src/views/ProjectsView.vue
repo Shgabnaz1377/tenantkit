@@ -97,11 +97,12 @@ const downloading = ref(false)
 async function downloadCsv() {
   downloading.value = true
   error.value = ''
+  const tenant = session.tenant // The file is named for the tenant it came from.
   try {
     const file = await api.get(`/projects/export/?${filters()}`, { blob: true })
-    downloadBlob(file, `${session.tenant}-projects-${today()}.csv`)
+    downloadBlob(file, `${tenant}-projects-${today()}.csv`)
   } catch (e) {
-    error.value = e.message
+    if (tenant === session.tenant) error.value = e.message
   } finally {
     downloading.value = false
   }

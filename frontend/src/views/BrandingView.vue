@@ -65,8 +65,11 @@ watch(
 async function save() {
   saving.value = true
   error.value = ''
+  const tenant = session.tenant
   try {
     await api.patch('/tenant/theme/', { ...form })
+    // Switched meanwhile: saved for the tenant left (the app says so), not this one.
+    if (tenant !== session.tenant) return
     await loadTheme()
     resetForm()
     // After the watcher has seen resetForm's changes (the server writes colours
@@ -74,7 +77,7 @@ async function save() {
     await nextTick()
     saved.value = true
   } catch (e) {
-    error.value = e.message
+    if (tenant === session.tenant) error.value = e.message
   } finally {
     saving.value = false
   }

@@ -25,6 +25,9 @@ export function createApiClient({
   getTenant = () => null,
   onUnauthorized = null,
   onError = null,
+  // Called when a change (not a GET) finishes after the tenant it was sent for
+  // was left: the page that sent it shows another tenant by then.
+  onSettledElsewhere = null,
   fetchImpl = (...args) => globalThis.fetch(...args),
 } = {}) {
   async function request(
@@ -52,21 +55,14 @@ export function createApiClient({
       body: body === undefined ? undefined : JSON.stringify(body),
     })
 
+    // The tenant the request was for is no longer the session's.
+    const moved = () => withTenant && (getTenant() ?? null) !== (tenant ?? null)
+
     if (response.status === 401 && token && retry && onUnauthorized) {
-      // The retry must run in the tenant the request was for: after a switch
-      // (before or during the refresh) it would act in another tenant.
-      const moved = () => withTenant && (getTenant() ?? null) !== (tenant ?? null)
-      if (!moved() && (await onUnauthorized())) {
-        if (moved()) {
-          const error = new ApiError(401, {
-            detail: 'You switched tenant while this was being sent, so it was not done.',
-            code: 'tenant_changed',
-          })
-          // Told through onError too: the page that sent it may be showing
-          // another tenant now and drop its own errors.
-          if (onError) await onError(error)
-          throw error
-        }
+      // A retry after the refresh would run in the tenant switched to: refuse,
+      // whether the switch came before the refresh or during it.
+      const refreshed = !moved() && (await onUnauthorized())
+      if (refreshed && !moved()) {
         return request(method, path, body, {
           retry: false,
           auth,
@@ -75,16 +71,28 @@ export function createApiClient({
           headers: extraHeaders,
         })
       }
+      if (moved() && method !== 'GET') {
+        const error = new ApiError(401, {
+          detail: 'You switched tenant while this was being sent, so it was not done.',
+          code: 'tenant_changed',
+        })
+        // Told through onError too: the page that sent it shows another tenant
+        // now and drops its own errors. (A read is just dropped: nothing to tell.)
+        if (onError) await onError(error)
+        throw error
+      }
     }
 
-    // `blob: true` returns the body as a Blob (downloads); errors are still JSON.
+    const elsewhere = method !== 'GET' && moved() && onSettledElsewhere
     if (blob && response.ok) return response.blob()
     const data = response.status === 204 ? null : await response.json().catch(() => null)
     if (!response.ok) {
       const error = new ApiError(response.status, data)
+      if (elsewhere) onSettledElsewhere({ tenant, error })
       if (onError) await onError(error)
       throw error
     }
+    if (elsewhere) onSettledElsewhere({ tenant, error: null })
     return data
   }
 

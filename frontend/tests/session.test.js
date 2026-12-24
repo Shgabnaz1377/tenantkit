@@ -682,6 +682,49 @@ describe('fixes from a bug hunt', () => {
 })
 
 describe('fixes from the second pass', () => {
+  it('a refresh answer that comes after a tenant switch does not undo the switch', async () => {
+    let slow
+    const s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/refresh/': (body) =>
+        body.tenant === 'acme'
+          ? new Promise((resolve) => (slow = resolve))
+          : jsonResponse(200, {
+              access: 'acc-globex',
+              tenant: SESSION.tenants[1],
+              tenants: SESSION.tenants,
+            }),
+    })
+    await s.login('alice', 'pw')
+    const refreshing = s.refreshAccess('acme')
+    await s.switchTenant('globex')
+    slow(jsonResponse(200, { access: 'acc-acme-2', tenant: SESSION.tenant }))
+    expect(await refreshing).toBe(false)
+    expect(s.session.tenant).toBe('globex')
+    expect(s.session.access).toBe('acc-globex')
+  })
+
+  it('a change that finishes after a switch is reported page-wide', async () => {
+    let s
+    s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/refresh/': jsonResponse(200, {
+        access: 'acc-globex',
+        tenant: SESSION.tenants[1],
+        tenants: SESSION.tenants,
+      }),
+      'POST /api/invitations/': async () => {
+        await s.switchTenant('globex') // While the invitation is on its way.
+        return jsonResponse(201, {})
+      },
+    })
+    await s.login('alice', 'pw')
+    await s.api.post('/invitations/', { user: 'bob' })
+    expect(s.session.flash).toBe('Done in Acme, after you switched away.')
+  })
+
   it('closing a tenant from its own subdomain revokes the session on the server', async () => {
     const s = await freshSession({
       'GET /api/tenant/current/': jsonResponse(200, { tenant: 'acme' }),

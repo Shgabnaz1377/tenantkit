@@ -632,7 +632,7 @@ export async function afterLeavingTenant(tries = 3) {
     applyRefreshed(data, refresh)
     await loadTheme()
     return state.tenant
-  } catch {
+  } catch (error) {
     if (renewed()) return afterLeavingTenant(tries - 1)
     if (moved()) return state.tenant
     // Refused for an older token, tries used up: the newer session stays, moved
@@ -641,10 +641,16 @@ export async function afterLeavingTenant(tries = 3) {
       await refreshWithoutTenant()
       // Moved out, or another person's session taken up meanwhile (theirs stays).
       if (moved()) return state.tenant
-      // Still in the tenant left, and nothing moves it out: end the session, as
-      // below, rather than keep naming a tenant this user is no longer in.
+    } else if (error?.status === 401) {
+      // This session's own token is dead: nothing can continue.
+      await logout()
+      return null
     }
-    await logout()
+    // Couldn't move out now (offline, a server error, or a newer session that
+    // must not be revoked): keep the session but name no tenant, rather than the
+    // one just left. The next request's answer moves it on.
+    state.tenant = null
+    persist()
     return null
   }
 }

@@ -1003,6 +1003,24 @@ describe('fixes from a bug hunt', () => {
     expect(sent.at(-1)).toEqual({ refresh: s.session.refresh, tenant: 'globex' })
   })
 
+  it('a server error after leaving a tenant keeps the session, in no tenant', async () => {
+    let signedOut = false
+    const s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/refresh/': jsonResponse(503, { detail: 'Try again.' }),
+      'POST /api/auth/logout/': () => {
+        signedOut = true
+        return jsonResponse(204, null)
+      },
+    })
+    await s.login('alice', 'pw')
+    expect(await s.afterLeavingTenant()).toBe(null)
+    expect(signedOut).toBe(false)
+    expect(s.session.refresh).toBe('ref-1')
+    expect(s.session.tenant).toBe(null)
+  })
+
   it('refreshing and switching name the tenant in the body only', async () => {
     const s = await freshSession({
       'POST /api/auth/login/': jsonResponse(200, SESSION),

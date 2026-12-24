@@ -116,6 +116,28 @@ class TestVerification:
 
 @pytest.mark.django_db
 class TestPasswordReset:
+    @pytest.fixture(autouse=True)
+    def _confirmed(self, request):
+        """Reset links go only to confirmed addresses; alice's and bob's are, here."""
+        for name in ("alice", "bob"):
+            if name in request.fixturenames:
+                mark_verified(request.getfixturevalue(name))
+
+    def test_no_link_to_an_address_never_confirmed(self, db, api, commit, mailoutbox):
+        from accounts.models import VerifiedEmail
+
+        from .conftest import _user
+
+        typo = _user("tom")
+        typo.email = "tom@exmaple.com"  # Mistyped at sign-up; someone else's inbox.
+        typo.save()
+        VerifiedEmail.objects.filter(user=typo).delete()
+        for identifier in ("tom", "tom@exmaple.com"):
+            with commit():
+                response = api.post(RESET, {"user": identifier}, format="json")
+            assert response.status_code == 202  # The same answer as for anyone.
+        assert mailoutbox == []
+
     @pytest.mark.parametrize("identifier", ["alice", "ALICE", "alice@example.com"])
     def test_request_sends_a_link(self, alice, api, commit, mailoutbox, identifier):
         with commit():

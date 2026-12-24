@@ -71,7 +71,9 @@ def _creator_still_entitled():
     """Whoever made the link may still make it: an owner, or an admin for a member
     link. Like an invitation, a link is only as good as its maker's authority when
     it is used, so a demoted, removed or deleted maker's links stop working."""
-    maker = Membership.objects.filter(tenant=OuterRef("tenant"), user=OuterRef("created_by"))
+    maker = Membership.objects.filter(
+        tenant=OuterRef("tenant"), user=OuterRef("created_by"), user__is_active=True
+    )
     return Exists(maker.filter(role=Membership.Role.OWNER)) | (
         Q(role=Membership.Role.MEMBER) & Exists(maker.filter(role=Membership.Role.ADMIN))
     )

@@ -11,7 +11,9 @@ from .signals import tenant_onboarding
 logger = logging.getLogger(__name__)
 
 
-@shared_task(bind=True, max_retries=3, default_retry_delay=10)
+# Retried on any error (a database blip, a receiver failing): the work is undone
+# with the transaction, and a tenant left unonboarded would say "onboarding…" forever.
+@shared_task(bind=True, autoretry_for=(Exception,), max_retries=3, default_retry_delay=10)
 def onboard_tenant(self, tenant_id: int) -> dict:
     """Seed a new tenant's defaults. Idempotent: a second run is a no-op."""
     with transaction.atomic():

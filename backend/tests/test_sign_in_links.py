@@ -131,12 +131,23 @@ class TestSignIn:
         response = use(api, link_params(mailoutbox[0])["link"], tenant="acme")
         assert response.json()["tenant"]["slug"] == "acme"
 
-    def test_a_tenant_she_is_not_in(self, alice, api):
+    def test_a_link_for_a_tenant_she_is_not_in_signs_in_to_her_default(self, alice, api):
+        # The tenant in a link is whatever its requester typed: anyone can ask for
+        # one in alice's name. It mustn't make her link useless.
         from tenancy.models import Tenant
 
         Tenant.objects.create(slug="initech", name="Initech")
         token = token_of(sign_in_link(alice, "initech"))
-        assert use(api, token).status_code == 403
+        response = use(api, token)
+        assert response.status_code == 200
+        assert response.json()["tenant"]["slug"] == "acme"
+
+    def test_asking_at_use_for_a_tenant_she_is_not_in_is_refused(self, alice, api):
+        from tenancy.models import Tenant
+
+        Tenant.objects.create(slug="initech", name="Initech")
+        token = token_of(sign_in_link(alice))
+        assert use(api, token, tenant="initech").status_code == 403
         assert use(api, token, tenant="acme").status_code == 200  # Not spent by the 403.
 
     def test_a_password_sign_in_kills_earlier_links(self, alice, api, login):

@@ -216,7 +216,10 @@ def _inviter_still_entitled():
     """The inviter is still an owner or admin of the tenant, and an owner if the
     invitation is for the owner role. An invitation is only as good as the
     authority of whoever sent it, at the moment it is accepted."""
-    inviter = Membership.objects.filter(tenant=OuterRef("tenant"), user=OuterRef("invited_by"))
+    # A deactivated account's authority goes with it, though its memberships stay.
+    inviter = Membership.objects.filter(
+        tenant=OuterRef("tenant"), user=OuterRef("invited_by"), user__is_active=True
+    )
     return Exists(inviter.filter(role=Role.OWNER)) | (
         ~Q(role=Role.OWNER) & Exists(inviter.filter(role=Role.ADMIN))
     )

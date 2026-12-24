@@ -146,7 +146,9 @@ class SignInLinkLoginSerializer(serializers.Serializer):
         request = self.context.get("request")
         with transaction.atomic():  # Holds the user row's lock until last_login changes.
             user, link_tenant = emails.read_sign_in_link(attrs["token"])
-            if not attrs.get("tenant") and link_tenant:
+            # The link's tenant is whatever its requester typed: one this user isn't
+            # in would make the link useless (403), so it then falls back to the default.
+            if not attrs.get("tenant") and link_tenant and find_membership(user, link_tenant):
                 attrs["tenant"] = link_tenant
             membership = _sign_in_membership(user, _requested_slug(attrs, request))
             if two_factor.is_enabled(user):

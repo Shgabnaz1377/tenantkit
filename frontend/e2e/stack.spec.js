@@ -274,6 +274,33 @@ test.describe('handing a project on', () => {
       `alice gave you ${name} to own in Acme Robotics`,
     )
   })
+
+  test('from the Members page, every project a member owns goes to someone else', async ({
+    page,
+  }) => {
+    await signIn(page, 'alice')
+    const name = `Reassigned ${Date.now()}`
+    await page.fill('input[name=name]', name)
+    await page.getByRole('button', { name: 'Add', exact: true }).click()
+    const row = page.locator('.list__item', { hasText: name })
+    await row.getByRole('button', { name: `Hand on ${name}` }).click()
+    await row.locator('select[name=new-owner]').selectOption('carol')
+    await row.getByRole('button', { name: 'Give', exact: true }).click()
+    await expect(row).toContainText('Owner: carol')
+
+    await page.getByRole('link', { name: 'Members' }).click()
+    const carol = page.locator('.list__item', { hasText: 'carol' }).first()
+    await carol.getByTestId('member-projects').click()
+    await expect(page.getByTestId('owner-filter')).toContainText('owned by carol')
+    await expect(row).toBeVisible()
+    await page.getByLabel('Select every project on this page').check()
+    await page.locator('select[name=bulk-owner]').focus()
+    await page.locator('select[name=bulk-owner]').selectOption('alice')
+    await page.getByRole('button', { name: 'Give', exact: true }).click()
+    await expect(page.getByText('No projects match.')).toBeVisible()
+    await page.getByRole('button', { name: "Show everyone's" }).click()
+    await expect(row).toContainText('Owner: alice')
+  })
 })
 
 test.describe('invite links', () => {

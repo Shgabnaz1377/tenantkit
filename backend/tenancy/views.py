@@ -1,5 +1,6 @@
 from django.db import transaction
-from django.db.models import Exists, OuterRef
+from django.db.models import Count, Exists, OuterRef, Subquery
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiResponse, extend_schema, extend_schema_view
 from rest_framework import generics, mixins, status, viewsets
@@ -40,6 +41,22 @@ from .serializers import (
     TenantThemeSerializer,
 )
 from .services import create_tenant
+
+
+def _projects_owned():
+    """How many live projects in the membership's tenant its user owns."""
+    from projects.models import Project
+
+    owned = (
+        Project.all_tenants.filter(
+            tenant=OuterRef("tenant"), owner=OuterRef("user"), deleted_at__isnull=True
+        )
+        .order_by()
+        .values("owner")
+        .annotate(n=Count("pk"))
+        .values("n")
+    )
+    return Coalesce(Subquery(owned), 0)
 
 
 def _has_two_factor():
@@ -134,7 +151,7 @@ class MemberViewSet(
         return (
             Membership.objects.filter(tenant=self.request.tenant)
             .select_related("user", "tenant")
-            .annotate(has_two_factor=_has_two_factor())
+            .annotate(has_two_factor=_has_two_factor(), owned=_projects_owned())
             .order_by("created_at", "id")
         )
 

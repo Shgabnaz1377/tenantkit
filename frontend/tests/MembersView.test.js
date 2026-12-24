@@ -8,7 +8,24 @@ function jsonResponse(status, body) {
 const MEMBERS = [
   { id: 1, user_id: 10, username: 'alice', email: 'a@x.io', role: 'owner', is_you: false },
   { id: 2, user_id: 11, username: 'carol', email: 'c@x.io', role: 'admin', is_you: false },
-  { id: 3, user_id: 12, username: 'dave', email: '', role: 'member', is_you: false },
+  {
+    id: 3,
+    user_id: 12,
+    username: 'dave',
+    email: '',
+    role: 'member',
+    is_you: false,
+    projects_owned: 2,
+  },
+  {
+    id: 4,
+    user_id: 13,
+    username: 'gone',
+    email: '',
+    role: 'member',
+    is_you: false,
+    is_active: false,
+  },
 ]
 
 const INVITATIONS = [
@@ -47,7 +64,14 @@ async function mountAs(role, you) {
   const session = await import('../src/auth/session.js')
   await session.login(you, 'pw')
   const { default: MembersView } = await import('../src/views/MembersView.vue')
-  const wrapper = mount(MembersView, { global: { mocks: { $router: {} } } })
+  const wrapper = mount(MembersView, {
+    global: {
+      mocks: { $router: {} },
+      stubs: {
+        RouterLink: { props: ['to'], template: '<a :data-to="JSON.stringify(to)"><slot /></a>' },
+      },
+    },
+  })
   await flushPromises()
   return { wrapper, fetchMock }
 }
@@ -58,13 +82,25 @@ const rowOf = (wrapper, username) =>
 describe('MembersView', () => {
   it('lets an owner change any role, including granting owner', async () => {
     const { wrapper } = await mountAs('owner', 'alice')
-    expect(wrapper.findAll('li select')).toHaveLength(3)
+    expect(wrapper.findAll('li select')).toHaveLength(4)
     const options = rowOf(wrapper, 'dave')
       .findAll('option')
       .map((o) => o.text())
     expect(options).toEqual(['member', 'admin', 'owner'])
     expect(rowOf(wrapper, 'alice').text()).toContain('you')
     expect(rowOf(wrapper, 'alice').text()).toContain('Leave')
+  })
+
+  it('links to the projects a member owns, and marks a deactivated account', async () => {
+    const { wrapper } = await mountAs('member', 'dave')
+    const link = rowOf(wrapper, 'dave').get('[data-testid=member-projects]')
+    expect(link.text()).toBe('Owns 2 projects')
+    expect(JSON.parse(link.attributes('data-to'))).toEqual({
+      name: 'projects',
+      query: { owner: 'dave' },
+    })
+    expect(rowOf(wrapper, 'alice').find('[data-testid=member-projects]').exists()).toBe(false)
+    expect(rowOf(wrapper, 'gone').text()).toContain('deactivated')
   })
 
   it('does not let an admin edit an owner or grant owner', async () => {

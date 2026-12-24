@@ -129,6 +129,15 @@ watch(() => session.tenant, load)
           >
             {{ member.two_factor ? 'two-factor on' : 'no two-factor' }}
           </span>
+          <span v-if="member.is_active === false" class="badge">deactivated</span>
+          <RouterLink
+            v-if="member.projects_owned"
+            class="small"
+            data-testid="member-projects"
+            :to="{ name: 'projects', query: { owner: member.username } }"
+          >
+            Owns {{ member.projects_owned }} project{{ member.projects_owned === 1 ? '' : 's' }}
+          </RouterLink>
         </div>
         <div class="list__actions">
           <select

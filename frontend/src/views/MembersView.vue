@@ -156,6 +156,9 @@ async function remove(member) {
       return
     }
     const next = await afterLeavingTenant()
+    // Another person's page by now (a sign-out here, from the tenant's own
+    // subdomain, still goes on to the login page).
+    if (sessionId !== session.sessionId && session.refresh) return
     if (!session.access) {
       // Left from the tenant's own subdomain: signed out here, see the main site.
       router.push({ name: 'login', query: { left: slug } })

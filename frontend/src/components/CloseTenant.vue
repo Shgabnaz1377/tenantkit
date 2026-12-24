@@ -27,10 +27,15 @@ async function submit() {
   Object.assign(state, { busy: true, errors: {}, error: '' })
   const tenant = session.tenant
   const switches = session.switches
+  const sessionId = session.sessionId
   try {
     await closeTenant(form.slug.trim(), form.password, form.code.trim())
-    // The user switched meanwhile and is busy elsewhere: leave them there.
-    if (session.switches !== switches) return
+    // The user switched meanwhile and is busy elsewhere, or this is another
+    // person's page by now: leave it be.
+    // (Closing signs out on the tenant's own subdomain: that still goes on.)
+    if (session.switches !== switches || (session.sessionId !== sessionId && session.refresh)) {
+      return
+    }
     if (session.access) {
       // The router sends a session with no tenant left to the Tenants page.
       router.push({ name: 'projects' })

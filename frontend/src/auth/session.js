@@ -636,7 +636,8 @@ export async function afterLeavingTenant(tries = 3) {
     // out of the tenant left with its own token.
     if (state.refresh !== refresh) {
       await refreshWithoutTenant()
-      if (state.tenant !== tenant) return state.tenant
+      // Moved out, or another person's session taken up meanwhile (theirs stays).
+      if (moved()) return state.tenant
       // Still in the tenant left, and nothing moves it out: end the session, as
       // below, rather than keep naming a tenant this user is no longer in.
     }

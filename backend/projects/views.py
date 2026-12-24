@@ -53,6 +53,7 @@ def lock_tenant(tenant: Tenant) -> None:
 # These see only projects in the trash; every other action sees only live ones.
 TRASH_ACTIONS = {"trash", "restore", "purge"}
 DUE_FILTERS = {"overdue", "soon"}
+EXPORT_FILTERS = ("status", "owner", "due", "search", "ordering")
 
 
 class StableOrdering(filters.OrderingFilter):
@@ -590,6 +591,13 @@ class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewS
         )
         projects = self.filter_queryset(self.get_queryset()).annotate(
             owner_is_member=Exists(member)
+        )
+        # Logged like the activity log's own download: who took a copy, with which filters.
+        record(
+            request.tenant,
+            Action.PROJECTS_EXPORTED,
+            actor=request.user,
+            data={k: v for k, v in request.query_params.items() if k in EXPORT_FILTERS},
         )
         stamp = timezone.now().strftime("%Y-%m-%d")
         name = f"{request.tenant.slug}-projects-{stamp}.csv"

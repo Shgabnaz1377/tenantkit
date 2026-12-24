@@ -1,6 +1,6 @@
 <script setup>
 import { cursorOf } from '../util/cursor.js'
-import { onMounted, reactive, ref } from 'vue'
+import { onMounted, reactive, ref, watch } from 'vue'
 import {
   createWebhook,
   currentMembership,
@@ -11,6 +11,7 @@ import {
   pingWebhook,
   redeliverWebhook,
   rotateWebhookSecret,
+  session,
   updateWebhook,
 } from '../auth/session.js'
 import { fieldErrors } from '../api/client.js'
@@ -39,6 +40,17 @@ onMounted(async () => {
     state.error = e.message
   }
 })
+
+// Another tenant, other webhooks: drop the old one's secret and deliveries.
+watch(
+  () => session.tenant,
+  () => {
+    secret.value = null
+    open.value = null
+    state.error = ''
+    run(load)
+  },
+)
 
 async function run(action) {
   state.error = ''
@@ -79,6 +91,7 @@ async function copy() {
 }
 
 const rotate = (hook) =>
+  window.confirm(`Make a new secret for ${hook.url}? The old one stops working at once.`) &&
   run(async () => {
     const { secret: value } = await rotateWebhookSecret(hook.id)
     showSecret(hook, value)
@@ -91,6 +104,7 @@ const toggle = (hook) =>
   })
 
 const remove = (hook) =>
+  window.confirm(`Remove the webhook to ${hook.url}? Nothing more will be sent to it.`) &&
   run(async () => {
     await deleteWebhook(hook.id)
     if (secret.value?.id === hook.id) secret.value = null

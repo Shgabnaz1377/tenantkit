@@ -610,3 +610,71 @@ describe('notifications', () => {
     expect(s.session.unread).toBe(0)
   })
 })
+
+describe('fixes from a bug hunt', () => {
+  const GLOBEX = { ...SESSION, tenant: { slug: 'globex', name: 'Globex', role: 'member' } }
+
+  it('a tenant closed meanwhile moves the session to another one', async () => {
+    const s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, SESSION),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'GET /api/projects/': jsonResponse(404, {
+        detail: "Unknown tenant 'acme'.",
+        code: 'unknown_tenant',
+      }),
+      'POST /api/auth/refresh/': (body, init) => {
+        expect(body).toEqual({ refresh: 'ref-1' })
+        expect(init.headers['X-Tenant']).toBeUndefined()
+        return jsonResponse(200, GLOBEX)
+      },
+    })
+    await s.login('alice', 'pw')
+    await expect(s.api.get('/projects/')).rejects.toThrow('Unknown tenant')
+    expect(s.session.tenant).toBe('globex')
+  })
+
+  it('refreshing and switching name the tenant in the body only', async () => {
+    const s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, SESSION),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/refresh/': (body, init) => {
+        expect(init.headers['X-Tenant']).toBeUndefined()
+        return jsonResponse(200, body.tenant === 'globex' ? GLOBEX : SESSION)
+      },
+    })
+    await s.login('alice', 'pw')
+    expect(await s.refreshAccess()).toBe(true)
+    await s.switchTenant('globex')
+    expect(s.session.tenant).toBe('globex')
+  })
+
+  it('accepting into a tenant that asks for two-factor still counts as joined', async () => {
+    const s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, tenant: null }),
+      'POST /api/me/invitations/5/accept/': jsonResponse(200, {}),
+      'GET /api/tenants/': jsonResponse(200, SESSION.tenants),
+      'POST /api/auth/refresh/': jsonResponse(403, {
+        detail: 'Acme asks every member to use two-factor sign-in.',
+        code: 'two_factor_required',
+        tenant: 'acme',
+      }),
+    })
+    await s.login('dave', 'pw')
+    expect(await s.acceptInvitation({ id: 5, tenant: 'acme' })).toBe(false)
+    expect(s.session.tenant).toBeNull()
+  })
+
+  it('notification pages keep their cursor and filter', async () => {
+    const urls = []
+    const s = await freshSession({
+      'GET /api/me/notifications/?cursor=abc&unread=true': () => {
+        urls.push('ok')
+        return jsonResponse(200, { results: [] })
+      },
+      'GET /api/me/notifications/': jsonResponse(200, { results: [] }),
+    })
+    await s.listNotifications('abc', { unread: true })
+    await s.listNotifications()
+    expect(urls).toEqual(['ok'])
+  })
+})

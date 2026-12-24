@@ -41,6 +41,12 @@ function routerWith() {
       meta: { public: true },
     },
     ...names.map((name) => ({ path: `/${name}`, name, component: page(name) })),
+    {
+      path: '/reset-password',
+      name: 'reset-password',
+      component: page('reset'),
+      meta: { open: true },
+    },
     ...['activity', 'api-keys', 'webhooks', 'plan'].map((name) => ({
       path: `/${name}`,
       name,
@@ -69,5 +75,18 @@ describe('App', () => {
     await flushPromises()
     // ...and are not sent back.
     expect(router.currentRoute.value.name).toBe('forgot-password')
+  })
+
+  it('a page opened from an email link stays put when the session ends', async () => {
+    const { session } = await import('../src/auth/session.js')
+    session.refresh = 'r'
+    const router = routerWith()
+    router.push('/reset-password')
+    await router.isReady()
+    mount(App, { global: { plugins: [router] } })
+    await flushPromises()
+    session.refresh = null // Resetting the password signed this browser out.
+    await flushPromises()
+    expect(router.currentRoute.value.name).toBe('reset-password')
   })
 })

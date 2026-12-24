@@ -18,6 +18,6 @@ class TenantMiddleware:
         try:
             request.tenant = resolve_tenant(request)
         except TenantResolutionError as exc:
-            return JsonResponse({"detail": str(exc)}, status=exc.status)
+            return JsonResponse({"detail": str(exc), "code": exc.code}, status=exc.status)
         request.membership = None
         return self.get_response(request)

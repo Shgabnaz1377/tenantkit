@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { reactive } from 'vue'
 
 const api = {
   listApiKeys: vi.fn(),
@@ -8,6 +9,7 @@ const api = {
   renameApiKey: vi.fn(),
   canManageTenant: () => false,
   currentMembership: () => ({ name: 'Acme', slug: 'acme' }),
+  session: reactive({ tenant: 'acme' }),
 }
 vi.mock('../src/auth/session.js', () => api)
 
@@ -24,7 +26,13 @@ const row = {
   expires_at: null,
 }
 
-beforeEach(() => vi.clearAllMocks())
+enableAutoUnmount(afterEach)
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  api.session.tenant = 'acme'
+  vi.spyOn(window, 'confirm').mockReturnValue(true)
+})
 
 describe('ApiKeysView', () => {
   it('creates a key and shows it once', async () => {
@@ -106,5 +114,42 @@ describe('ApiKeysView', () => {
     await flushPromises()
     const tags = wrapper.findAll('[data-testid=key-expiry]').map((t) => t.text())
     expect(tags).toEqual(['expired', 'expires soon'])
+  })
+
+  it('asks before revoking', async () => {
+    api.listApiKeys.mockResolvedValue([row])
+    window.confirm.mockReturnValueOnce(false)
+    const wrapper = mount(ApiKeysView)
+    await flushPromises()
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text() === 'Revoke')
+      .trigger('click')
+    await flushPromises()
+    expect(api.revokeApiKey).not.toHaveBeenCalled()
+  })
+
+  it("shows the other tenant's keys after a switch, and forgets the new one", async () => {
+    api.listApiKeys.mockResolvedValueOnce([]).mockResolvedValueOnce([row]).mockResolvedValueOnce([])
+    api.createApiKey.mockResolvedValueOnce({ ...row, key: 'tk_abc123abc123_secret' })
+    const wrapper = mount(ApiKeysView)
+    await flushPromises()
+    await wrapper.find('input[name=key_name]').setValue('CI')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.find('[data-testid=new-key]').exists()).toBe(true)
+    api.session.tenant = 'globex'
+    await flushPromises()
+    expect(api.listApiKeys).toHaveBeenCalledTimes(3)
+    expect(wrapper.find('[data-testid=new-key]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid=no-keys]').exists()).toBe(true)
+  })
+
+  it('says when the keys could not be loaded, rather than "No keys yet"', async () => {
+    api.listApiKeys.mockRejectedValueOnce(new Error('Server error'))
+    const wrapper = mount(ApiKeysView)
+    await flushPromises()
+    expect(wrapper.text()).toContain('Server error')
+    expect(wrapper.find('[data-testid=no-keys]').exists()).toBe(false)
   })
 })

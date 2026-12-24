@@ -208,7 +208,7 @@ async function submitEmail() {
     </p>
     <ExportData
       :load="exportAccount"
-      :filename="`${session.user.username}-data`"
+      :filename="`${session.user?.username ?? 'account'}-data`"
       label="Download my data"
       data-testid="export-account"
     />

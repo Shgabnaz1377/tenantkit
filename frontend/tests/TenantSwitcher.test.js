@@ -55,4 +55,12 @@ describe('TenantSwitcher', () => {
     const withIt = mount(TenantSwitcher, { props: { tenants: asking, current: 'globex' } })
     expect(withIt.findAll('option')[0].text()).toBe('Acme (owner)')
   })
+
+  it('keeps showing the current tenant until the switch succeeds', async () => {
+    const wrapper = mount(TenantSwitcher, { props: { tenants, current: 'acme' } })
+    await wrapper.find('select').setValue('globex')
+    expect(wrapper.find('select').element.value).toBe('acme') // Refused: stays.
+    await wrapper.setProps({ current: 'globex' })
+    expect(wrapper.find('select').element.value).toBe('globex')
+  })
 })

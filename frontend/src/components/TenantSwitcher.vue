@@ -14,6 +14,9 @@ function needsCode(tenant) {
 
 function onChange(event) {
   emit('switch', event.target.value)
+  // Show the tenant the session is in until the switch succeeds (the prop then
+  // changes): a refused switch must not leave the other one showing.
+  event.target.value = props.current
 }
 </script>
 

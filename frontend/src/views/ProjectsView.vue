@@ -436,6 +436,7 @@ onMounted(async () => {
 watch(
   () => session.tenant,
   () => {
+    trashVersion.value += 1
     trashed.value = null
     linked.value = null
     handing.value = null

@@ -23,7 +23,11 @@ const codes = ref([])
 const groupedSecret = computed(() => setup.value?.secret.match(/.{1,4}/g).join(' ') ?? '')
 
 async function load() {
-  status.value = await twoFactorStatus()
+  try {
+    status.value = await twoFactorStatus()
+  } catch (e) {
+    state.error = e.message
+  }
 }
 
 onMounted(load)
@@ -200,5 +204,6 @@ function openManage(action) {
         </div>
       </form>
     </template>
+    <p v-else-if="state.error" class="alert" role="alert">{{ state.error }}</p>
   </section>
 </template>

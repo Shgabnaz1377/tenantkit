@@ -1,15 +1,23 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { reactive } from 'vue'
 
 const api = {
   getPlan: vi.fn(),
   currentMembership: () => ({ name: 'Acme', slug: 'acme' }),
+  session: reactive({ tenant: 'acme' }),
 }
 vi.mock('../src/auth/session.js', () => api)
 
 const { default: PlanView } = await import('../src/views/PlanView.vue')
 
-beforeEach(() => vi.clearAllMocks())
+enableAutoUnmount(afterEach)
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  api.session.tenant = 'acme'
+  vi.spyOn(window, 'confirm').mockReturnValue(true)
+})
 
 describe('PlanView', () => {
   it('shows usage against the limits', async () => {
@@ -39,5 +47,19 @@ describe('PlanView', () => {
     const wrapper = mount(PlanView)
     await flushPromises()
     expect(wrapper.find('[role=alert]').text()).toBe('Nope')
+  })
+
+  it("shows the other tenant's plan after a switch", async () => {
+    const usage = { used: 1, limit: null }
+    api.getPlan.mockResolvedValue({
+      plan: 'free',
+      label: 'Free',
+      usage: { members: usage, projects: usage, webhooks: usage },
+    })
+    mount(PlanView)
+    await flushPromises()
+    api.session.tenant = 'globex'
+    await flushPromises()
+    expect(api.getPlan).toHaveBeenCalledTimes(2)
   })
 })

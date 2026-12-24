@@ -46,6 +46,7 @@ async function mountAs(role, you) {
   vi.resetModules()
   localStorage.clear()
   const members = MEMBERS.map((m) => ({ ...m, is_you: m.username === you }))
+  let demoted = false
   const fetchMock = vi.fn(async (url, init) => {
     const key = `${init.method} ${url}`
     if (key === 'POST /api/auth/login/') {
@@ -64,6 +65,15 @@ async function mountAs(role, you) {
       return { ok: true, status: 200, blob: async () => new Blob(['username\n']) }
     }
     if (key === 'PATCH /api/members/3/') return jsonResponse(200, { ...members[2], role: 'admin' })
+    if (key === 'PATCH /api/members/2/') {
+      // carol may change her own role; anyone else changing hers is refused here.
+      if (you !== 'carol') return jsonResponse(400, { detail: 'Not now.' })
+      demoted = true
+      return jsonResponse(200, { ...members[1], role: 'member' })
+    }
+    if (key === 'GET /api/tenants/') {
+      return jsonResponse(200, [{ slug: 'acme', name: 'Acme', role: demoted ? 'member' : role }])
+    }
     throw new Error(`Unexpected request: ${key}`)
   })
   vi.stubGlobal('fetch', fetchMock)
@@ -79,7 +89,7 @@ async function mountAs(role, you) {
     },
   })
   await flushPromises()
-  return { wrapper, fetchMock }
+  return { wrapper, fetchMock, session }
 }
 
 const rowOf = (wrapper, username) =>
@@ -185,5 +195,22 @@ describe('MembersView last owner', () => {
     expect(row.find('button').attributes('disabled')).toBeDefined()
     expect(row.find('button').attributes('title')).toMatch(/needs an owner/)
     expect(rowOf(wrapper, 'dave').find('select').attributes('disabled')).toBeUndefined()
+  })
+
+  it('puts the menu back when a role change fails', async () => {
+    const { wrapper } = await mountAs('owner', 'alice')
+    const select = rowOf(wrapper, 'carol').find('select')
+    await select.setValue('member')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Not now.')
+    expect(select.element.value).toBe('admin')
+  })
+
+  it('changing your own role updates what you may do', async () => {
+    const { wrapper, session } = await mountAs('admin', 'carol')
+    expect(session.canManageTenant()).toBe(true)
+    await rowOf(wrapper, 'carol').find('select').setValue('member')
+    await flushPromises()
+    expect(session.canManageTenant()).toBe(false)
   })
 })

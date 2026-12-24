@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { onMounted, reactive, ref, watch } from 'vue'
 import {
   canManageTenant,
   createApiKey,
@@ -7,6 +7,7 @@ import {
   listApiKeys,
   renameApiKey,
   revokeApiKey,
+  session,
 } from '../auth/session.js'
 import { fieldErrors } from '../api/client.js'
 
@@ -44,10 +45,24 @@ async function saveRename(row) {
 }
 
 async function load() {
-  rows.value = await listApiKeys()
+  try {
+    rows.value = await listApiKeys()
+  } catch (e) {
+    state.error = e.message
+  }
 }
 
 onMounted(load)
+// Another tenant, other keys (and the one just shown belongs to the old one).
+watch(
+  () => session.tenant,
+  () => {
+    created.value = null
+    renaming.id = null
+    state.error = ''
+    load()
+  },
+)
 
 async function create() {
   Object.assign(state, { busy: true, errors: {}, error: '' })
@@ -74,6 +89,7 @@ async function copy() {
 }
 
 async function revoke(row) {
+  if (!window.confirm(`Revoke “${row.name}”? Anything using it stops working at once.`)) return
   state.error = ''
   try {
     await revokeApiKey(row.id)
@@ -137,7 +153,7 @@ async function revoke(row) {
     </form>
 
     <h2>{{ canManageTenant() ? 'Keys in this tenant' : 'Your keys' }}</h2>
-    <p v-if="!rows.length" class="muted" data-testid="no-keys">No keys yet.</p>
+    <p v-if="!rows.length && !state.error" class="muted" data-testid="no-keys">No keys yet.</p>
     <ul v-else class="list" data-testid="keys">
       <li v-for="row in rows" :key="row.id" class="list__item">
         <form

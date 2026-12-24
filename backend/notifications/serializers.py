@@ -32,6 +32,14 @@ class NotificationSerializer(serializers.ModelSerializer):
                 project_name=comment.project.name,
                 excerpt=body if len(body) <= 140 else body[:140] + "…",
             )
+        project = obj.project
+        if project is not None:  # As it is now: renamed, date moved.
+            data.update(
+                project=project.pk,
+                project_name=project.name,
+                due_on=project.due_on.isoformat() if project.due_on else None,
+                is_overdue=project.is_overdue,
+            )
         return data
 
 

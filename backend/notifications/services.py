@@ -14,6 +14,7 @@ def notify(
     data: dict | None = None,
     comment=None,
     invitation=None,
+    project=None,
 ) -> int:
     """One notification each for ``users`` (never the actor); returns how many."""
     actor_name = actor.get_username() if actor is not None else ""
@@ -26,6 +27,7 @@ def notify(
             data=data or {},
             comment=comment,
             invitation=invitation,
+            project=project,
         )
         for user in users
         if actor is None or user.pk != actor.pk
@@ -54,4 +56,6 @@ def visible_to(user):
         Q(tenant__isnull=True) | Q(tenant_id__in=tenants)
     )
     live = Q(comment__isnull=True) | Q(comment__project__deleted_at__isnull=True)
+    # A due reminder hides once the project is done, archived or in the trash.
+    live &= Q(project__isnull=True) | Q(project__deleted_at__isnull=True, project__status="active")
     return Notification.objects.filter(user=user).filter((invitation | in_my_tenants) & live)

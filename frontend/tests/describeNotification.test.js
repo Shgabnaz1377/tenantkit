@@ -43,3 +43,40 @@ describe('describeNotification', () => {
     expect(targetOf({ kind: 'other', data: {} })).toBeNull()
   })
 })
+
+describe('due reminders', () => {
+  const iso = (offset) => {
+    const d = new Date()
+    d.setDate(d.getDate() + offset)
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  }
+  const due = (data) => ({ kind: 'project_due', actor: '', tenant: acme, data })
+
+  it('says when, as the date is now', () => {
+    const base = { project: 7, project_name: 'Apollo' }
+    expect(describeNotification(due({ ...base, due_on: iso(1) }))).toBe(
+      'Apollo is due tomorrow in Acme',
+    )
+    expect(describeNotification(due({ ...base, due_on: iso(0) }))).toBe(
+      'Apollo is due today in Acme',
+    )
+    expect(describeNotification(due({ ...base, due_on: iso(-3), is_overdue: true }))).toMatch(
+      /^Apollo was due \w+ \d+(, \d{4})? in Acme$/,
+    )
+    expect(describeNotification(due({ ...base, due_on: null }))).toBe(
+      'Apollo no longer has a due date in Acme',
+    )
+  })
+
+  it('opens the projects due soon, or overdue ones', () => {
+    expect(targetOf(due({ is_overdue: false }))).toEqual({
+      name: 'projects',
+      query: { due: 'soon' },
+    })
+    expect(targetOf(due({ is_overdue: true }))).toEqual({
+      name: 'projects',
+      query: { due: 'overdue' },
+    })
+    expect(needsTenant(due({}))).toBe(true)
+  })
+})

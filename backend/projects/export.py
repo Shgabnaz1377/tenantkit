@@ -8,6 +8,7 @@ def _row(project):
         "name": project.name,
         "description": project.description,
         "status": project.status,
+        "due_on": project.due_on.isoformat() if project.due_on else None,
         "owner": project.owner.get_username() if project.owner else None,
         "created_at": project.created_at.isoformat(),
         "updated_at": project.updated_at.isoformat(),

@@ -1,7 +1,7 @@
 """Import projects from CSV: check every row, then make all of them or none.
 
-The file needs a header row. ``name`` is required; ``description`` and
-``status`` are optional columns (status defaults to active). Other columns
+The file needs a header row. ``name`` is required; ``description``, ``status``
+(defaults to active) and ``due_on`` (a date, YYYY-MM-DD) are optional columns. Other columns
 are an error rather than silently dropped, so a typo in a header doesn't
 lose a column. A UTF-8 byte-order mark (as spreadsheets write) is ignored.
 """
@@ -12,13 +12,14 @@ import csv
 import io
 from collections import Counter
 from dataclasses import dataclass, field
+from datetime import date
 
 from django.conf import settings
 from django.db.models.functions import Lower
 
 from .models import Project
 
-COLUMNS = ("name", "description", "status")
+COLUMNS = ("name", "description", "status", "due_on")
 NAME_MAX = Project._meta.get_field("name").max_length
 
 
@@ -32,7 +33,16 @@ class Row:
     name: str
     description: str
     status: str
+    due_on: str = ""
     errors: list[str] = field(default_factory=list)
+
+    @property
+    def due_date(self) -> date | None:
+        """``due_on`` as a date; None if empty (check() reports a bad one)."""
+        try:
+            return date.fromisoformat(self.due_on) if self.due_on else None
+        except ValueError:
+            return None
 
     def as_dict(self) -> dict:
         return {
@@ -40,6 +50,7 @@ class Row:
             "name": self.name,
             "description": self.description,
             "status": self.status,
+            "due_on": self.due_on,
             "errors": self.errors,
         }
 
@@ -58,7 +69,7 @@ def parse(text: str) -> list[Row]:
     unknown = [c for c in columns if c not in COLUMNS]
     if unknown:
         raise FileError(
-            f"Unknown column(s): {', '.join(unknown)}. Use name, description and status."
+            f"Unknown column(s): {', '.join(unknown)}. Use name, description, status and due_on."
         )
     if "name" not in columns:
         raise FileError("The first line must name the columns, and one must be 'name'.")
@@ -80,6 +91,7 @@ def parse(text: str) -> list[Row]:
                 name=record.get("name", ""),
                 description=record.get("description", ""),
                 status=(record.get("status") or Project.Status.ACTIVE).lower(),
+                due_on=record.get("due_on", ""),
             )
             if len(values) > len(columns):
                 row.errors.append("This line has more values than there are columns.")
@@ -110,4 +122,6 @@ def check(rows: list[Row]) -> bool:
             row.errors.append("Another line in this file has the same name.")
         if row.status not in Project.Status.values:
             row.errors.append(f"Status must be one of: {', '.join(Project.Status.values)}.")
+        if row.due_on and (len(row.due_on) != 10 or row.due_date is None):
+            row.errors.append("A due date must look like 2027-03-31 (year-month-day).")
     return not any(row.errors for row in rows)

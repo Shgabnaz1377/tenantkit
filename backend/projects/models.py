@@ -14,6 +14,10 @@ class Project(TenantScopedModel):
     name = models.CharField(max_length=200)
     description = models.TextField(blank=True)
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.ACTIVE)
+    due_on = models.DateField(null=True, blank=True, help_text="When it should be done by.")
+    # The due date the owner was last reminded of (projects.tasks.remind_due_projects):
+    # once per date, and again if the date moves.
+    reminded_for = models.DateField(null=True, blank=True, editable=False)
     owner = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -50,6 +54,16 @@ class Project(TenantScopedModel):
             ),
         ]
         indexes = [models.Index(fields=["tenant", "status"])]
+
+    @property
+    def is_overdue(self) -> bool:
+        from django.utils import timezone
+
+        return (
+            self.due_on is not None
+            and self.status == self.Status.ACTIVE
+            and self.due_on < timezone.localdate()
+        )
 
     def __str__(self) -> str:
         return self.name

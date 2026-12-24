@@ -332,6 +332,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "projects.tasks.archive_stale_projects",
         "schedule": crontab(hour=3, minute=0),
     },
+    "remind-due-projects": {
+        "task": "projects.tasks.remind_due_projects",
+        "schedule": crontab(hour=7, minute=0),
+    },
     "purge-trashed-projects": {
         "task": "projects.tasks.purge_trashed_projects",
         "schedule": crontab(hour=4, minute=45),

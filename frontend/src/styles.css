@@ -735,3 +735,8 @@ select:focus,
   background: var(--tk-color-primary);
   color: var(--tk-color-primary-contrast);
 }
+
+.badge--overdue {
+  color: var(--tk-color-danger-text, var(--tk-color-danger));
+  border-color: currentcolor;
+}

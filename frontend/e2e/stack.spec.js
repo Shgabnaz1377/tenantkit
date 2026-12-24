@@ -220,6 +220,41 @@ test.describe('project trash', () => {
   })
 })
 
+test.describe('due dates', () => {
+  test('a project due tomorrow says so, shows under "due in 7 days", then overdue', async ({
+    page,
+  }) => {
+    await signIn(page, 'alice')
+    const name = `Due ${Date.now()}`
+    const day = (offset) => {
+      const d = new Date()
+      d.setDate(d.getDate() + offset)
+      return [d.getFullYear(), d.getMonth() + 1, d.getDate()]
+        .map((n) => String(n).padStart(2, '0'))
+        .join('-')
+    }
+    await page.fill('input[name=name]', name)
+    await page.fill('input[name=due]', day(1))
+    await page.getByRole('button', { name: 'Add', exact: true }).click()
+    const row = page.locator('.list__item', { hasText: name })
+    await expect(row.getByTestId('due')).toHaveText('Due tomorrow')
+
+    await page.selectOption('select[name=due-filter]', 'soon')
+    await expect(row).toBeVisible()
+    await page.selectOption('select[name=due-filter]', 'overdue')
+    await expect(row).toHaveCount(0)
+
+    await page.selectOption('select[name=due-filter]', '')
+    await row.getByRole('button', { name: 'Edit' }).click()
+    // While editing, the row holds inputs, not the name: find the form by its field.
+    await page.getByLabel('Project due date', { exact: true }).fill(day(-2))
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(row.locator('.badge--overdue')).toHaveText('overdue')
+    await page.selectOption('select[name=due-filter]', 'overdue')
+    await expect(row).toBeVisible()
+  })
+})
+
 test.describe('invite links', () => {
   test('a link made on the Members page brings someone in after they sign in', async ({ page }) => {
     await signIn(page, 'alice') // owner of acme

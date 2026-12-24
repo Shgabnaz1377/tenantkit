@@ -69,8 +69,9 @@ async function importAll() {
     <section v-if="open" class="panel" aria-label="Import projects">
       <p class="muted small">
         A CSV file whose first line names the columns: <code>name</code>, and optionally
-        <code>description</code> and <code>status</code> (active, done or archived). Nothing is made
-        until you confirm, and then every line or none.
+        <code>description</code>, <code>status</code> (active, done or archived) and
+        <code>due_on</code> (a date like 2027-03-31). Nothing is made until you confirm, and then
+        every line or none.
       </p>
       <label>
         CSV file
@@ -88,6 +89,7 @@ async function importAll() {
               <th scope="col">Line</th>
               <th scope="col">Name</th>
               <th scope="col">Status</th>
+              <th scope="col">Due</th>
               <th scope="col">Problems</th>
             </tr>
           </thead>
@@ -96,6 +98,7 @@ async function importAll() {
               <td>{{ row.line }}</td>
               <td>{{ row.name }}</td>
               <td>{{ row.status }}</td>
+              <td>{{ row.due_on || '—' }}</td>
               <td>{{ row.errors.join(' ') || 'OK' }}</td>
             </tr>
           </tbody>

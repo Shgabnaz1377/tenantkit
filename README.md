@@ -844,6 +844,10 @@ the Projects page exports what the filters show.
 - Like the activity log export, it starts with a byte-order mark and puts an
   apostrophe before a cell that a spreadsheet would read as a formula (`=`, `+`, `-`,
   `@`...). The importer takes that apostrophe off again.
+- An owner who is no longer an active member of the tenant is left blank, so the
+  importer gives those projects to whoever imports instead of refusing the file.
+- The export has no row limit, but an import takes at most `PROJECT_IMPORT_MAX_ROWS`
+  lines: split a bigger file, or filter the export (by status, say) and send each.
 - Any member can export: it's the same rows the list already shows them.
 
 ### Comments on projects

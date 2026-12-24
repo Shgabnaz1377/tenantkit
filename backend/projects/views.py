@@ -3,7 +3,7 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import F
+from django.db.models import Exists, F, OuterRef
 from django.db.models.functions import Lower
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
@@ -531,8 +531,14 @@ class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewS
     @action(detail=False, methods=["get"], url_path="export")
     def export_csv(self, request):
         """Download the projects the list would show (same filters, every page) as
-        CSV. The file can be imported again as it is."""
-        projects = self.filter_queryset(self.get_queryset())
+        CSV. The file can be imported again as it is, up to the import's row limit.
+        An owner who is no longer an active member is left blank."""
+        member = Membership.objects.filter(
+            tenant=request.tenant, user=OuterRef("owner"), user__is_active=True
+        )
+        projects = self.filter_queryset(self.get_queryset()).annotate(
+            owner_is_member=Exists(member)
+        )
         stamp = timezone.now().strftime("%Y-%m-%d")
         name = f"{request.tenant.slug}-projects-{stamp}.csv"
         return csv_export.response(projects, request.tenant, name)

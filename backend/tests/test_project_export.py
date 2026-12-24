@@ -87,6 +87,16 @@ class TestExport:
         _, rows = read(owner.get(EXPORT))
         assert rows[0]["name"] == "'=1+2" and rows[0]["description"] == "'@SUM(A1)"
 
+    def test_an_owner_who_left_is_left_blank(self, owner, alice, dave, acme):
+        make(acme, dave, name="Apollo")
+        gone = _user("gone", a=(acme, Membership.Role.MEMBER))
+        make(acme, gone, name="Zeus")
+        gone.is_active = False
+        gone.save()
+        Membership.objects.filter(user=dave).delete()
+        _, rows = read(owner.get(f"{EXPORT}?ordering=name"))
+        assert [(r["name"], r["owner"]) for r in rows] == [("Apollo", ""), ("Zeus", "")]
+
     def test_a_header_only_file_when_nothing_matches(self, owner):
         text, rows = read(owner.get(EXPORT))
         assert rows == [] and text.strip() == "\ufeffname,description,status,due_on,owner"
@@ -98,6 +108,8 @@ class TestRoundTrip:
         self, owner, alice, dave, acme, globex, bob, client_for
     ):
         make(acme, alice, name="=Apollo", description="Line one\nline two", due_on=date(2027, 1, 2))
+        make(acme, alice, name="'=draft", description="'Tis the season")
+        make(acme, alice, name="''+x", description="-1")
         make(acme, dave, name="Zeus", status="archived")
         text, _ = read(owner.get(EXPORT))
         # Into globex, where alice is a member too; dave joins it.
@@ -109,6 +121,8 @@ class TestRoundTrip:
         assert made["=Apollo"].description == "Line one\nline two"
         assert made["=Apollo"].due_on == date(2027, 1, 2) and made["=Apollo"].owner == alice
         assert made["Zeus"].status == "archived" and made["Zeus"].owner == dave
+        assert made["'=draft"].description == "'Tis the season"
+        assert made["''+x"].description == "-1"
 
 
 @pytest.mark.django_db
@@ -138,3 +152,21 @@ class TestImportOwner:
         ]
         with tenant_context(acme):
             assert not Project.objects.exists()
+
+
+@pytest.mark.parametrize(
+    ("stored", "cell"),
+    [
+        ("Apollo", "Apollo"),
+        ("'Tis", "'Tis"),
+        ("=1+2", "'=1+2"),
+        ("'=1+2", "''=1+2"),
+        ("''@x", "'''@x"),
+        ("", ""),
+    ],
+)
+def test_escaping_round_trips(stored, cell):
+    from projects.csv_export import safe, unsafe
+
+    assert safe(stored) == cell
+    assert unsafe(cell) == stored

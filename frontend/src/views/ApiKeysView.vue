@@ -5,6 +5,7 @@ import {
   createApiKey,
   currentMembership,
   listApiKeys,
+  renameApiKey,
   revokeApiKey,
 } from '../auth/session.js'
 import { fieldErrors } from '../api/client.js'
@@ -16,6 +17,31 @@ const created = ref(null) // The new key, shown once.
 const copied = ref(false)
 
 const when = (value) => (value ? new Date(value).toLocaleString() : '—')
+const renaming = reactive({ id: null, name: '', error: '' })
+
+const WEEK = 7 * 86_400_000
+/** "expired", "expires soon" (within a week, when its owner is warned), or null. */
+function expiry(row, now = Date.now()) {
+  if (!row.expires_at) return null
+  const left = new Date(row.expires_at) - now
+  if (left <= 0) return 'expired'
+  return left <= WEEK ? 'expires soon' : null
+}
+
+function startRename(row) {
+  Object.assign(renaming, { id: row.id, name: row.name, error: '' })
+}
+
+async function saveRename(row) {
+  renaming.error = ''
+  try {
+    await renameApiKey(row.id, renaming.name.trim())
+    renaming.id = null
+    await load()
+  } catch (e) {
+    renaming.error = fieldErrors(e).name || e.message
+  }
+}
 
 async function load() {
   rows.value = await listApiKeys()
@@ -114,16 +140,45 @@ async function revoke(row) {
     <p v-if="!rows.length" class="muted" data-testid="no-keys">No keys yet.</p>
     <ul v-else class="list" data-testid="keys">
       <li v-for="row in rows" :key="row.id" class="list__item">
-        <div class="list__main">
+        <form
+          v-if="renaming.id === row.id"
+          class="list__main"
+          data-testid="rename-key"
+          @submit.prevent="saveRename(row)"
+        >
+          <label>
+            New name
+            <input v-model="renaming.name" name="rename_key" maxlength="100" required />
+          </label>
+          <p v-if="renaming.error" class="field-error" role="alert">{{ renaming.error }}</p>
+          <div class="form__actions">
+            <button class="button" type="submit">Save</button>
+            <button class="button button--ghost" type="button" @click="renaming.id = null">
+              Cancel
+            </button>
+          </div>
+        </form>
+        <div v-else class="list__main">
           <strong>{{ row.name }}</strong>
           <code>tk_{{ row.prefix }}…</code>
           <span class="badge">{{ row.read_only ? 'read only' : 'read and write' }}</span>
+          <span v-if="expiry(row)" class="badge badge--overdue" data-testid="key-expiry">
+            {{ expiry(row) }}
+          </span>
           <span v-if="!row.is_yours" class="muted small">{{ row.owner }}'s</span>
           <span class="muted small">
             last used {{ when(row.last_used_at) }} · expires {{ when(row.expires_at) }}
           </span>
         </div>
         <div class="list__actions">
+          <button
+            v-if="row.is_yours && renaming.id !== row.id"
+            class="button button--ghost"
+            type="button"
+            @click="startRename(row)"
+          >
+            Rename
+          </button>
           <button class="button button--ghost" type="button" @click="revoke(row)">Revoke</button>
         </div>
       </li>

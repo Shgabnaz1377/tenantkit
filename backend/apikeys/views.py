@@ -13,7 +13,12 @@ from tenancy.mixins import TenantScopedViewMixin
 
 from . import keys
 from .models import ApiKey
-from .serializers import ApiKeySerializer, CreateApiKeySerializer, CreatedApiKeySerializer
+from .serializers import (
+    ApiKeySerializer,
+    CreateApiKeySerializer,
+    CreatedApiKeySerializer,
+    RenameApiKeySerializer,
+)
 
 
 class ApiKeyViewSet(
@@ -76,6 +81,34 @@ class ApiKeyViewSet(
         api_key.key = key  # Only in this response; never stored.
         body = CreatedApiKeySerializer(api_key, context={"request": request}).data
         return Response(body, status=status.HTTP_201_CREATED)
+
+    @extend_schema(
+        request=RenameApiKeySerializer,
+        responses={
+            200: ApiKeySerializer,
+            403: OpenApiResponse(description="Not your key."),
+        },
+    )
+    @transaction.atomic
+    def partial_update(self, request, pk=None):
+        """Rename one of your keys (only its name changes; the key itself doesn't)."""
+        api_key = self.get_object()
+        if api_key.user_id != request.user.pk:
+            raise PermissionDenied("You can only rename your own keys.")
+        serializer = RenameApiKeySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        name = serializer.validated_data["name"]  # Trimmed; blank is refused.
+        if name != api_key.name:
+            record(
+                request.tenant,
+                Action.API_KEY_RENAMED,
+                actor=request.user,
+                target=api_key,
+                data={"from": api_key.name, "to": name},
+            )
+            api_key.name = name
+            api_key.save(update_fields=["name"])
+        return Response(ApiKeySerializer(api_key, context={"request": request}).data)
 
     @transaction.atomic
     def perform_destroy(self, instance):

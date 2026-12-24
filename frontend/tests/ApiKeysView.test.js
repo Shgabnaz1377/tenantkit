@@ -5,6 +5,7 @@ const api = {
   listApiKeys: vi.fn(),
   createApiKey: vi.fn(),
   revokeApiKey: vi.fn(),
+  renameApiKey: vi.fn(),
   canManageTenant: () => false,
   currentMembership: () => ({ name: 'Acme', slug: 'acme' }),
 }
@@ -52,5 +53,58 @@ describe('ApiKeysView', () => {
     await flushPromises()
     expect(api.revokeApiKey).toHaveBeenCalledWith(7)
     expect(wrapper.find('[data-testid=no-keys]').exists()).toBe(true)
+  })
+
+  it('renames your own key, and only yours', async () => {
+    const theirs = { ...row, id: 8, name: 'Theirs', is_yours: false, owner: 'bob' }
+    api.listApiKeys
+      .mockResolvedValueOnce([row, theirs])
+      .mockResolvedValueOnce([{ ...row, name: 'Nightly' }, theirs])
+    api.renameApiKey.mockResolvedValueOnce({ ...row, name: 'Nightly' })
+    const wrapper = mount(ApiKeysView)
+    await flushPromises()
+    const renames = wrapper.findAll('button').filter((b) => b.text() === 'Rename')
+    expect(renames).toHaveLength(1)
+    await renames[0].trigger('click')
+    await wrapper.find('input[name=rename_key]').setValue(' Nightly ')
+    await wrapper.find('[data-testid=rename-key]').trigger('submit')
+    await flushPromises()
+    expect(api.renameApiKey).toHaveBeenCalledWith(7, 'Nightly')
+    expect(wrapper.find('[data-testid=rename-key]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid=keys]').text()).toContain('Nightly')
+  })
+
+  it('shows why a rename failed', async () => {
+    api.listApiKeys.mockResolvedValueOnce([row])
+    const error = new Error('Bad request')
+    error.status = 400
+    error.data = { name: ['Ensure this field has no more than 100 characters.'] }
+    api.renameApiKey.mockRejectedValueOnce(error)
+    const wrapper = mount(ApiKeysView)
+    await flushPromises()
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text() === 'Rename')
+      .trigger('click')
+    await wrapper.find('[data-testid=rename-key]').trigger('submit')
+    await flushPromises()
+    expect(wrapper.find('[data-testid=rename-key] [role=alert]').text()).toBe(
+      'Ensure this field has no more than 100 characters.',
+    )
+  })
+
+  it('marks keys that expired or expire within a week', async () => {
+    const day = 86_400_000
+    const at = (ms) => new Date(Date.now() + ms).toISOString()
+    api.listApiKeys.mockResolvedValueOnce([
+      { ...row, id: 1, expires_at: at(-day) },
+      { ...row, id: 2, expires_at: at(3 * day) },
+      { ...row, id: 3, expires_at: at(30 * day) },
+      { ...row, id: 4, expires_at: null },
+    ])
+    const wrapper = mount(ApiKeysView)
+    await flushPromises()
+    const tags = wrapper.findAll('[data-testid=key-expiry]').map((t) => t.text())
+    expect(tags).toEqual(['expired', 'expires soon'])
   })
 })

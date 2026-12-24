@@ -900,6 +900,36 @@ describe('fixes from a bug hunt', () => {
     expect(settled).toBe('done')
   })
 
+  it('leaving while another tab keeps signing in again still moves out in the end', async () => {
+    let s
+    let asks = 0
+    s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/refresh/': () => {
+        asks += 1
+        if (asks <= 3) {
+          // Each try loses to a newer session saved by another tab.
+          const newer = JSON.stringify({
+            ...SESSION,
+            refresh: `ref-${asks + 1}`,
+            tenant: 'acme',
+            user: ALICE,
+          })
+          localStorage.setItem('tenantkit.session', newer)
+          window.dispatchEvent(
+            new StorageEvent('storage', { key: 'tenantkit.session', newValue: newer }),
+          )
+          return jsonResponse(401, { detail: 'Token is blacklisted' })
+        }
+        return jsonResponse(200, { ...SESSION, refresh: 'ref-4', tenant: SESSION.tenants[1] })
+      },
+    })
+    await s.login('alice', 'pw')
+    expect(await s.afterLeavingTenant()).toBe('globex')
+    expect(s.session.tenant).toBe('globex')
+  })
+
   it('refreshing and switching name the tenant in the body only', async () => {
     const s = await freshSession({
       'POST /api/auth/login/': jsonResponse(200, SESSION),

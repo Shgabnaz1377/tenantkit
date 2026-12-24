@@ -632,9 +632,12 @@ export async function afterLeavingTenant(tries = 3) {
   } catch {
     if (renewed()) return afterLeavingTenant(tries - 1)
     if (moved()) return state.tenant
-    // Refused for an older token, tries used up: the newer session stays; the
-    // next request it makes for the tenant left moves it out (403).
-    if (state.refresh !== refresh) return null
+    // Refused for an older token, tries used up: the newer session stays, moved
+    // out of the tenant left with its own token.
+    if (state.refresh !== refresh) {
+      await refreshWithoutTenant()
+      return state.tenant === tenant ? null : state.tenant
+    }
     await logout()
     return null
   }

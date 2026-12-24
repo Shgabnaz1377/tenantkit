@@ -141,8 +141,11 @@ async function remove(member) {
   error.value = ''
   const slug = session.tenant
   const switches = session.switches
+  const sessionId = session.sessionId
   try {
     await api.delete(`/members/${member.id}/`)
+    // Signed out, or another person's session taken up here: nothing to move.
+    if (sessionId !== session.sessionId) return
     if (slug !== session.tenant) {
       // Moved meanwhile: the session is elsewhere already; just drop the tenant left.
       await loadTenants()

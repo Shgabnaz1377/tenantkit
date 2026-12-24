@@ -15,6 +15,7 @@ def notify(
     comment=None,
     invitation=None,
     project=None,
+    api_key=None,
 ) -> int:
     """One notification each for ``users`` (never the actor); returns how many."""
     actor_name = actor.get_username() if actor is not None else ""
@@ -28,6 +29,7 @@ def notify(
             comment=comment,
             invitation=invitation,
             project=project,
+            api_key=api_key,
         )
         for user in users
         if actor is None or user.pk != actor.pk

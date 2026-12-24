@@ -407,6 +407,10 @@ page; a key is sent as `Authorization: Api-Key tk_<prefix>_<secret>`.
 - Only a SHA-256 of the key and its prefix are stored; the key is shown once. A plain
   hash is enough because the secret is 256 random bits, unlike a password.
 - Keys can expire (1 to 365 days). "Last used" is updated at most every five minutes.
+  A week before a key expires (`API_KEY_EXPIRY_WARNING_DAYS`, default 7), a daily task
+  (`apikeys.tasks.warn_expiring_api_keys`, 8:10) tells its owner once, in their
+  Notifications and by email to a confirmed address, so a script doesn't just stop.
+  Revoking the key takes the line away.
   Making or revoking one is in the audit log, and making one emails a security notice.
   Owners and admins see every key in the tenant and can revoke any of them, so a
   departing member's keys are easy to clean up. `API_KEYS_PER_USER` (default 10) caps

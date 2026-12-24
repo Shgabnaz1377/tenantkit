@@ -17,6 +17,7 @@ class Notification(models.Model):
         ROLE_CHANGED = "role_changed", "Role changed"
         PROJECT_DUE = "project_due", "A project of theirs is due"
         PROJECT_ASSIGNED = "project_assigned", "Given a project to own"
+        API_KEY_EXPIRING = "api_key_expiring", "An API key of theirs expires soon"
 
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="notifications"
@@ -34,6 +35,9 @@ class Notification(models.Model):
     )
     project = models.ForeignKey(
         "projects.Project", on_delete=models.CASCADE, null=True, blank=True, related_name="+"
+    )
+    api_key = models.ForeignKey(
+        "apikeys.ApiKey", on_delete=models.CASCADE, null=True, blank=True, related_name="+"
     )
     actor_username = models.CharField(max_length=150, blank=True)
     data = models.JSONField(default=dict, blank=True)

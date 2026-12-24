@@ -26,7 +26,9 @@ class NotificationListView(InboxView, generics.ListAPIView):
     pagination_class = NewestFirstCursorPagination
 
     def get_queryset(self):
-        rows = visible_to(self.request.user).select_related("tenant", "comment__project", "project")
+        rows = visible_to(self.request.user).select_related(
+            "tenant", "comment__project", "project", "api_key"
+        )
         if self.request.query_params.get("unread") in ("true", "1"):
             rows = rows.filter(read_at__isnull=True)
         return rows

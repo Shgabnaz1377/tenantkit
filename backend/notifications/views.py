@@ -1,5 +1,5 @@
 from django.utils import timezone
-from drf_spectacular.utils import extend_schema
+from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import generics
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -20,15 +20,21 @@ class InboxView:
 
 
 class NotificationListView(InboxView, generics.ListAPIView):
-    """My notifications, newest first."""
+    """My notifications, newest first. ``?unread=true`` for the unread ones alone."""
 
     serializer_class = NotificationSerializer
     pagination_class = NewestFirstCursorPagination
 
     def get_queryset(self):
-        return visible_to(self.request.user).select_related("tenant", "comment__project", "project")
+        rows = visible_to(self.request.user).select_related("tenant", "comment__project", "project")
+        if self.request.query_params.get("unread") in ("true", "1"):
+            rows = rows.filter(read_at__isnull=True)
+        return rows
 
-    @extend_schema(tags=["notifications"])
+    @extend_schema(
+        tags=["notifications"],
+        parameters=[OpenApiParameter("unread", bool, description="Only the ones not read yet.")],
+    )
     def get(self, request, *args, **kwargs):
         return super().get(request, *args, **kwargs)
 

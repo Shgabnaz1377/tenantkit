@@ -964,7 +964,8 @@ header, with an unread count that updates on every page and once a minute.
   you own is due. Clicking one marks it read,
   moves into its tenant if needed and opens the thing: the project's comments, the
   Tenants page for an invitation, the Members page for a role.
-- `GET /api/me/notifications/` (newest first, by cursor), `GET .../unread/` →
+- `GET /api/me/notifications/` (newest first, by cursor; `?unread=true` for the unread
+  ones alone, which **Only unread** on the page uses), `GET .../unread/` →
   `{unread}`, and `POST .../read/` with `{ids}` (or nothing, for all) → `{unread}`.
   Only your own, and only with a session, never an API key.
 - A line from a tenant you have left is hidden (invitations stay: you aren't in that

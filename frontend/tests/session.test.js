@@ -594,6 +594,10 @@ describe('notifications', () => {
         return jsonResponse(200, { unread: 2 })
       },
       'GET /api/me/notifications/?cursor=a%2Bb': jsonResponse(200, { results: [], next: null }),
+      'GET /api/me/notifications/?cursor=c&unread=true': jsonResponse(200, {
+        results: [1],
+        next: null,
+      }),
     })
     expect(await s.refreshUnread()).toBe(0) // Signed out: nothing asked.
     await s.login('alice', 'pw')
@@ -601,6 +605,7 @@ describe('notifications', () => {
     expect(s.session.unread).toBe(3)
     expect(await s.markNotificationsRead([1])).toBe(2)
     expect(await s.listNotifications('a+b')).toEqual({ results: [], next: null })
+    expect(await s.listNotifications('c', { unread: true })).toEqual({ results: [1], next: null })
     await s.logout()
     expect(s.session.unread).toBe(0)
   })

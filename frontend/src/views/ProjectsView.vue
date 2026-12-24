@@ -338,14 +338,16 @@ const bulkOwners = ref(null)
 
 async function loadBulkOwners() {
   if (bulkOwners.value) return
+  const tenant = session.tenant
   try {
     const all = await api.get('/members/')
+    if (tenant !== session.tenant) return // The old tenant's members.
     bulkOwners.value = all
       .filter((m) => m.is_active !== false)
       .map((m) => m.username)
       .sort((a, b) => a.localeCompare(b))
   } catch (e) {
-    error.value = e.message
+    if (tenant === session.tenant) error.value = e.message
   }
 }
 
@@ -364,8 +366,9 @@ function selectedNames(ids) {
 }
 
 async function trashSelection() {
+  const tenant = session.tenant
   const ids = await runBulk('trash')
-  if (!ids) return
+  if (!ids || tenant !== session.tenant) return // No Undo bar for a tenant since left.
   const names = Object.fromEntries(selectedNames(ids))
   trashed.value = {
     ids,

@@ -8,6 +8,7 @@ const api = {
   createInviteLink: vi.fn(),
   revokeInviteLink: vi.fn(),
   currentMembership: () => ({ name: 'Acme', slug: 'acme' }),
+  showKeepsake: vi.fn(),
   session: reactive({ tenant: 'acme' }),
 }
 vi.mock('../src/auth/session.js', () => api)
@@ -120,7 +121,11 @@ describe('InviteLinks', () => {
     await flushPromises()
     made({ id: 9, url: 'https://app.example.com/join?token=abc' })
     await flushPromises()
-    expect(wrapper.get('[data-testid=new-invite-link-elsewhere]').text()).toContain('Acme')
+    expect(api.showKeepsake).toHaveBeenCalledWith(
+      'Invite link',
+      'https://app.example.com/join?token=abc',
+      'Acme',
+    )
     api.session.tenant = 'acme'
   })
 })

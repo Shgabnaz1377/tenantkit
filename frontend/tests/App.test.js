@@ -13,6 +13,8 @@ vi.mock('../src/auth/session.js', async () => {
     canManageTenant: () => false,
     refreshUnread: vi.fn(),
     switchTenant: vi.fn(),
+    dismissFlash: vi.fn(),
+    dismissKeepsake: vi.fn(() => (session.keepsake = null)),
     // Clears at once, like the real one; the server's answer is slow.
     logout: vi.fn(() => {
       session.refresh = null
@@ -57,6 +59,20 @@ function routerWith() {
 }
 
 describe('App', () => {
+  it('shows a secret that came back after a switch until it is dismissed', async () => {
+    const { session } = await import('../src/auth/session.js')
+    const router = routerWith()
+    router.push('/projects')
+    await router.isReady()
+    session.keepsake = { what: 'API key', value: 'tk_secret', tenantName: 'Acme' }
+    const wrapper = mount(App, { global: { plugins: [router] } })
+    await flushPromises()
+    expect(wrapper.get('[data-testid=keepsake]').text()).toContain('API key for Acme.')
+    expect(wrapper.get('[data-testid=keepsake-value]').text()).toBe('tk_secret')
+    await wrapper.get('[data-testid=keepsake] button').trigger('click')
+    expect(wrapper.find('[data-testid=keepsake]').exists()).toBe(false)
+  })
+
   it('logging out goes to the login page at once, and stays put after', async () => {
     const router = routerWith()
     router.push('/projects')

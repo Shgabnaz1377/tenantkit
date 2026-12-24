@@ -7,6 +7,7 @@ import TwoFactorRequiredBanner from './components/TwoFactorRequiredBanner.vue'
 import {
   canManageTenant,
   dismissFlash,
+  dismissKeepsake,
   hasTenant,
   isAuthenticated,
   logout,
@@ -116,6 +117,16 @@ async function onLogout() {
   />
   <TwoFactorRequiredBanner v-if="isAuthenticated()" />
   <p v-if="error" class="alert" role="alert">{{ error }}</p>
+  <div v-if="session.keepsake" class="notice" role="status" data-testid="keepsake">
+    <p>
+      <strong>{{ session.keepsake.what }} for {{ session.keepsake.tenantName }}.</strong>
+      It came back after you switched away. Copy it now: it won't be shown again.
+    </p>
+    <p>
+      <code class="secret" data-testid="keepsake-value">{{ session.keepsake.value }}</code>
+    </p>
+    <button class="button button--ghost" type="button" @click="dismissKeepsake">Done</button>
+  </div>
   <p v-if="session.flash" class="alert" role="alert" data-testid="flash">
     {{ session.flash }}
     <button class="button button--ghost" type="button" @click="dismissFlash">Dismiss</button>

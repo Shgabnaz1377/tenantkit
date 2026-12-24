@@ -89,9 +89,10 @@ export function createApiClient({
       }
     }
 
-    const elsewhere = method !== 'GET' && switched() && onSettledElsewhere
     if (blob && response.ok) return response.blob()
     const data = response.status === 204 ? null : await response.json().catch(() => null)
+    // After the body: a switch that finished while it was read counts too.
+    const elsewhere = method !== 'GET' && switched() && onSettledElsewhere
     if (!response.ok) {
       const error = new ApiError(response.status, data)
       if (elsewhere) onSettledElsewhere({ tenant, error })

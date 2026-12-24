@@ -7,6 +7,7 @@ const api = {
   createApiKey: vi.fn(),
   revokeApiKey: vi.fn(),
   renameApiKey: vi.fn(),
+  showKeepsake: vi.fn(),
   canManageTenant: () => false,
   currentMembership: () => ({ name: 'Acme', slug: 'acme' }),
   session: reactive({ tenant: 'acme' }),
@@ -188,8 +189,9 @@ describe('ApiKeysView', () => {
     await flushPromises()
     made({ ...row, key: 'tk_abc123abc123_secret' })
     await flushPromises()
-    expect(wrapper.get('[data-testid=new-key-value]').text()).toBe('tk_abc123abc123_secret')
-    expect(wrapper.get('[data-testid=new-key-elsewhere]').text()).toContain('It is for Acme')
+    // App-wide, since this page may be gone by then; not on this tenant's page.
+    expect(api.showKeepsake).toHaveBeenCalledWith('API key', 'tk_abc123abc123_secret', 'Acme')
+    expect(wrapper.find('[data-testid=new-key]').exists()).toBe(false)
   })
 
   it('a create that fails after a switch shows nothing on the new tenant’s form', async () => {

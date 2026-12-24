@@ -4,6 +4,7 @@ import { onMounted, reactive, ref, watch } from 'vue'
 import {
   createWebhook,
   currentMembership,
+  showKeepsake,
   deleteWebhook,
   listWebhookDeliveries,
   listWebhookEvents,
@@ -80,7 +81,7 @@ async function create() {
     // Switched tenant meanwhile: the secret is shown only now, so show it, saying
     // which tenant's webhook it is for.
     if (tenant !== session.tenant) {
-      showSecret(made, made.secret, tenantName)
+      showKeepsake(`Signing secret for ${made.url}`, made.secret, tenantName)
       return
     }
     showSecret(made, made.secret)
@@ -95,8 +96,8 @@ async function create() {
   }
 }
 
-function showSecret(hook, value, elsewhere = null) {
-  secret.value = { id: hook.id, url: hook.url, secret: value, elsewhere }
+function showSecret(hook, value) {
+  secret.value = { id: hook.id, url: hook.url, secret: value }
   copied.value = false
 }
 
@@ -112,7 +113,8 @@ const rotate = (hook) =>
     const tenantName = currentMembership()?.name ?? tenant
     const { secret: value } = await rotateWebhookSecret(hook.id)
     // The old secret has stopped working: show the new one even after a switch.
-    showSecret(hook, value, tenant === session.tenant ? null : tenantName)
+    if (tenant === session.tenant) showSecret(hook, value)
+    else showKeepsake(`Signing secret for ${hook.url}`, value, tenantName)
   })
 
 const toggle = (hook) =>
@@ -181,9 +183,6 @@ function result(delivery) {
       <p>
         <strong>Copy this signing secret now.</strong> It won't be shown again. Use it to check the
         <code>Tenantkit-Signature</code> header of requests to {{ secret.url }}.
-      </p>
-      <p v-if="secret.elsewhere" data-testid="webhook-secret-elsewhere">
-        It is for {{ secret.elsewhere }}'s webhook, not the tenant you are in now.
       </p>
       <p>
         <code class="secret" data-testid="webhook-secret-value">{{ secret.secret }}</code>

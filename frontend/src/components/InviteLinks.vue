@@ -3,6 +3,7 @@ import { onMounted, reactive, ref, watch } from 'vue'
 import {
   createInviteLink,
   currentMembership,
+  showKeepsake,
   listInviteLinks,
   revokeInviteLink,
   session,
@@ -57,7 +58,7 @@ async function create() {
     })
     if (tenant !== session.tenant) {
       // Switched meanwhile: the link is shown only now, so show it, saying whose it is.
-      created.value = { id: link.id, url: link.url, elsewhere: tenantName }
+      showKeepsake('Invite link', link.url, tenantName) // App-wide: this panel may be gone.
       return
     }
     created.value = { id: link.id, url: link.url }
@@ -107,9 +108,6 @@ function limits(link) {
 
     <div v-if="created" class="notice" data-testid="new-invite-link">
       <p><strong>Copy this link now.</strong> It won't be shown again.</p>
-      <p v-if="created.elsewhere" data-testid="new-invite-link-elsewhere">
-        It joins people to {{ created.elsewhere }}, not the tenant you are in now.
-      </p>
       <p>
         <code class="secret" data-testid="new-invite-link-url">{{ created.url }}</code>
       </p>

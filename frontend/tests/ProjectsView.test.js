@@ -621,6 +621,28 @@ describe('ProjectsView', () => {
     })
   })
 
+  it('projects trashed just before a tenant switch get no Undo bar in the new tenant', async () => {
+    const { wrapper } = await mountAs('admin')
+    const session = await import('../src/auth/session.js')
+    const before = answerBulk
+    answerBulk = async () => {
+      await session.switchTenant('globex') // While the trash is on its way.
+      return jsonResponse(200, { results: [] })
+    }
+    try {
+      await wrapper.find('input[aria-label="Select every project on this page"]').setValue(true)
+      await wrapper
+        .findAll('button')
+        .find((b) => b.text() === 'Move to trash')
+        .trigger('click')
+      await flushPromises()
+      expect(session.session.tenant).toBe('globex')
+      expect(wrapper.text()).not.toContain('Undo')
+    } finally {
+      answerBulk = before
+    }
+  })
+
   it('a copy that finishes after a tenant switch is not announced on the new list', async () => {
     route.query = {}
     const { wrapper } = await mountAs('owner')

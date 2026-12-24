@@ -4,6 +4,7 @@ import {
   canManageTenant,
   createApiKey,
   currentMembership,
+  showKeepsake,
   listApiKeys,
   renameApiKey,
   revokeApiKey,
@@ -84,7 +85,7 @@ async function create() {
     // Switched tenant meanwhile: the key still exists and is shown only now, so
     // show it, saying which tenant it is for.
     if (tenant !== session.tenant) {
-      created.value = { ...made, elsewhere: tenantName }
+      showKeepsake('API key', made.key, tenantName) // App-wide: this page may be gone.
       return
     }
     created.value = made
@@ -130,9 +131,6 @@ async function revoke(row) {
 
     <div v-if="created" class="notice" data-testid="new-key">
       <p><strong>Copy this key now.</strong> It won't be shown again.</p>
-      <p v-if="created.elsewhere" data-testid="new-key-elsewhere">
-        It is for {{ created.elsewhere }}, not the tenant you are in now.
-      </p>
       <p>
         <code class="secret" data-testid="new-key-value">{{ created.key }}</code>
       </p>

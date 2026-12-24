@@ -789,6 +789,55 @@ describe('fixes from the second pass', () => {
     expect(s.session.flash).toBe('Done in Acme, after you switched away.')
   })
 
+  it('a change that finishes after another tab switched tenant is reported page-wide', async () => {
+    let s
+    s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/invitations/': async () => {
+        const newer = JSON.stringify({
+          ...SESSION,
+          tenant: 'globex',
+          refresh: 'ref-g',
+          user: ALICE,
+        })
+        localStorage.setItem('tenantkit.session', newer)
+        window.dispatchEvent(
+          new StorageEvent('storage', { key: 'tenantkit.session', newValue: newer }),
+        )
+        return jsonResponse(400, { detail: 'Already invited.' })
+      },
+    })
+    await s.login('alice', 'pw')
+    await expect(s.api.post('/invitations/', { user: 'bob' })).rejects.toThrow()
+    expect(s.session.tenant).toBe('globex')
+    expect(s.session.flash).toBe('In Acme, after you switched away: Already invited.')
+  })
+
+  it('a refusal for the tenant just left does not pull the session out of the new one', async () => {
+    let s
+    let tenantless = 0
+    s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/refresh/': async (body) => {
+        if (body.tenant === 'globex') {
+          return jsonResponse(200, { ...SESSION, tenant: SESSION.tenants[1] })
+        }
+        if (body.tenant === 'acme') {
+          await s.switchTenant('globex') // While acme's refresh is on its way.
+          return jsonResponse(403, { detail: "You are not a member of tenant 'acme'." })
+        }
+        tenantless += 1
+        return jsonResponse(200, SESSION)
+      },
+    })
+    await s.login('alice', 'pw')
+    expect(await s.refreshAccess('acme')).toBe(false)
+    expect(s.session.tenant).toBe('globex')
+    expect(tenantless).toBe(0)
+  })
+
   it('closing a tenant from its own subdomain revokes the session on the server', async () => {
     const s = await freshSession({
       'GET /api/tenant/current/': jsonResponse(200, { tenant: 'acme' }),

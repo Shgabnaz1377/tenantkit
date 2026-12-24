@@ -12,6 +12,7 @@ const api = {
   pingWebhook: vi.fn(),
   listWebhookDeliveries: vi.fn(),
   redeliverWebhook: vi.fn(),
+  showKeepsake: vi.fn(),
   currentMembership: () => ({ name: 'Acme', slug: 'acme' }),
   session: reactive({ tenant: 'acme' }),
 }
@@ -221,8 +222,12 @@ describe('WebhooksView', () => {
     await flushPromises()
     made({ ...hook, secret: 'whsec_abc' })
     await flushPromises()
-    expect(wrapper.get('[data-testid=webhook-secret-value]').text()).toBe('whsec_abc')
-    expect(wrapper.get('[data-testid=webhook-secret-elsewhere]').text()).toContain('Acme')
+    expect(api.showKeepsake).toHaveBeenCalledWith(
+      `Signing secret for ${hook.url}`,
+      'whsec_abc',
+      'Acme',
+    )
+    expect(wrapper.find('[data-testid=webhook-secret]').exists()).toBe(false)
   })
 
   it('hiding the deliveries while a redelivery runs is not an error', async () => {

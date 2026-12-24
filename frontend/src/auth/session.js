@@ -52,6 +52,10 @@ const state = reactive({
   // A message for the whole page, whatever it shows (App.vue): set when an action
   // was not done because the tenant changed under it.
   flash: '',
+  // A one-time secret (key, signing secret, invite link) that came back after the
+  // user switched away from its tenant: shown app-wide (App.vue), since the page
+  // that asked for it may be gone. { what, value, tenantName }
+  keepsake: null,
   // How many times the user switched tenant (see the API client's getSwitches).
   switches: 0,
   // The Branding editor shows the theme exactly as saved (light), whatever the
@@ -214,8 +218,12 @@ function adoptStored() {
     tenants: stored.tenants ?? [],
     user: stored.user ?? null,
   })
-  // Another tab signed in to another tenant: brand the page for it.
-  if (state.tenant !== before) void loadTheme()
+  // Another tab moved to another tenant: brand the page for it. It counts as a
+  // switch (changes on their way here are reported, see the API client).
+  if (state.tenant !== before) {
+    state.switches += 1
+    void loadTheme()
+  }
   return true
 }
 
@@ -305,6 +313,15 @@ export function dismissFlash() {
   state.flash = ''
 }
 
+/** Show a one-time secret for a tenant the user has left (see ``keepsake``). */
+export function showKeepsake(what, value, tenantName) {
+  state.keepsake = { what, value, tenantName }
+}
+
+export function dismissKeepsake() {
+  state.keepsake = null
+}
+
 /** Preview or adopt a theme locally (the Branding page uses this while editing). */
 export function setTheme(theme) {
   latestTheme += 1 // A load still on its way mustn't paint over the preview.
@@ -389,6 +406,9 @@ export async function refreshAccess(tenant = state.tenant) {
     applySession(data)
     return true
   } catch (error) {
+    // Switched meanwhile: this failure is about the tenant left; recovering from it
+    // (moving out, signing out) would undo the switch.
+    if ((state.tenant ?? null) !== (tenant ?? null)) return false
     if (error.status === 401) {
       // Revoked, but another tab may have signed in since: use its session. Retry
       // only when it is the same person in the same tenant; else the request
@@ -497,6 +517,7 @@ function clearSession() {
   state.user = null
   state.unread = 0
   state.flash = ''
+  state.keepsake = null
   persist()
   // Back to the default theme, still light or dark as chosen; on a tenant's
   // subdomain, back to that tenant's (its login page is still branded).
@@ -589,7 +610,10 @@ async function applyFor(tenant, data) {
   // eslint-disable-next-line no-unused-vars
   const { access, tenant: _left, ...rest } = data
   applySession(rest)
-  await refreshAccess(state.tenant)
+  // Moved to no tenant meanwhile (removed, or a tenant now asking for two-factor):
+  // renew the way that move was made, which keeps the server's rules for it.
+  if (state.tenant) await refreshAccess(state.tenant)
+  else await refreshWithoutTenant()
 }
 
 /** Ask to move the account to `email`; it changes once that address confirms. */

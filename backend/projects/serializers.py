@@ -5,6 +5,9 @@ from .models import Comment, Project
 
 class ProjectSerializer(serializers.ModelSerializer):
     owner = serializers.CharField(source="owner.username", read_only=True, default=None)
+    is_overdue = serializers.SerializerMethodField(
+        help_text="Still active and its due date has passed (by the server's date)."
+    )
 
     class Meta:
         model = Project
@@ -13,13 +16,26 @@ class ProjectSerializer(serializers.ModelSerializer):
             "name",
             "description",
             "status",
+            "due_on",
+            "is_overdue",
             "owner",
             "created_at",
             "updated_at",
             "deleted_at",
             "version",
         ]
-        read_only_fields = ["id", "owner", "created_at", "updated_at", "deleted_at", "version"]
+        read_only_fields = [
+            "id",
+            "is_overdue",
+            "owner",
+            "created_at",
+            "updated_at",
+            "deleted_at",
+            "version",
+        ]
+
+    def get_is_overdue(self, project) -> bool:
+        return project.is_overdue
 
     def validate_name(self, value: str) -> str:
         value = value.strip()
@@ -97,7 +113,9 @@ class BulkResultSerializer(serializers.Serializer):
 class ImportSerializer(serializers.Serializer):
     csv = serializers.CharField(
         trim_whitespace=False,
-        help_text="CSV text with a header row: name (required), description, status.",
+        help_text=(
+            "CSV text with a header row: name (required), description, status, due_on (YYYY-MM-DD)."
+        ),
     )
     dry_run = serializers.BooleanField(
         default=False, help_text="Check every row and say what would be made; make nothing."
@@ -109,6 +127,7 @@ class ImportRowSerializer(serializers.Serializer):
     name = serializers.CharField()
     description = serializers.CharField()
     status = serializers.CharField()
+    due_on = serializers.CharField(help_text="As written in the file; empty for none.")
     errors = serializers.ListField(child=serializers.CharField())
 
 

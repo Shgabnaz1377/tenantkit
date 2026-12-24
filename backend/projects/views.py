@@ -1,4 +1,5 @@
 from collections import Counter
+from datetime import timedelta
 
 from django.conf import settings
 from django.db import transaction
@@ -46,6 +47,7 @@ def lock_tenant(tenant: Tenant) -> None:
 
 # These see only projects in the trash; every other action sees only live ones.
 TRASH_ACTIONS = {"trash", "restore", "purge"}
+DUE_FILTERS = {"overdue", "soon"}
 # Writes to one project: its row is locked while If-Match is checked and the write made.
 WRITE_ACTIONS = {"update", "partial_update", "destroy"}
 # Answers that carry one project, and so its ETag.
@@ -82,7 +84,15 @@ class CanDeleteProject(BasePermission):
         parameters=[
             OpenApiParameter(
                 "status", enum=Project.Status.values, description="Only projects in this status."
-            )
+            ),
+            OpenApiParameter(
+                "due",
+                enum=sorted(DUE_FILTERS),
+                description=(
+                    "Active projects with a due date: past it (overdue), or due today or in "
+                    "the next six days (soon)."
+                ),
+            ),
         ]
     ),
     retrieve=extend_schema(
@@ -113,7 +123,7 @@ class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewS
     lookup_value_converter = "int"
     filter_backends = [filters.SearchFilter, filters.OrderingFilter]
     search_fields = ["name", "description"]
-    ordering_fields = ["name", "created_at", "updated_at", "status"]
+    ordering_fields = ["name", "created_at", "updated_at", "status", "due_on"]
     permission_classes = [*TenantScopedViewMixin.permission_classes, CanDeleteProject]
     allow_api_keys = True
     idempotent_actions = frozenset({"create", "restore", "bulk", "import_csv"})
@@ -126,6 +136,14 @@ class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewS
         status = self.request.query_params.get("status")
         if status in Project.Status.values:
             queryset = queryset.filter(status=status)
+        due = self.request.query_params.get("due")
+        if due in DUE_FILTERS:
+            today = timezone.localdate()
+            queryset = queryset.filter(status=Project.Status.ACTIVE, due_on__isnull=False)
+            if due == "overdue":
+                queryset = queryset.filter(due_on__lt=today)
+            else:  # Today and the six days after.
+                queryset = queryset.filter(due_on__gte=today, due_on__lt=today + timedelta(days=7))
         return queryset
 
     def get_object(self):
@@ -381,6 +399,7 @@ class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewS
                 name=row.name,
                 description=row.description,
                 status=row.status,
+                due_on=row.due_date,
                 owner=request.user,
             )
             record(

@@ -15,6 +15,7 @@ class Notification(models.Model):
         MENTION = "mention", "Mentioned in a comment"
         INVITATION = "invitation", "Invited to a tenant"
         ROLE_CHANGED = "role_changed", "Role changed"
+        PROJECT_DUE = "project_due", "A project of theirs is due"
 
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="notifications"
@@ -29,6 +30,9 @@ class Notification(models.Model):
     )
     invitation = models.ForeignKey(
         "tenancy.Invitation", on_delete=models.CASCADE, null=True, blank=True, related_name="+"
+    )
+    project = models.ForeignKey(
+        "projects.Project", on_delete=models.CASCADE, null=True, blank=True, related_name="+"
     )
     actor_username = models.CharField(max_length=150, blank=True)
     data = models.JSONField(default=dict, blank=True)

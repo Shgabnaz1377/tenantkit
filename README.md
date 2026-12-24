@@ -815,8 +815,8 @@ uses it for the ticked projects, with Undo after a bulk trash.
 - It takes `Idempotency-Key`, so a retried bulk request isn't done twice.
 
 **CSV import.** `POST /api/projects/import/` takes `{csv, dry_run?}`: CSV text whose
-first line names the columns, `name` (required), and optionally `description` and
-`status` (`projects/importer.py`). The Projects page has an Import CSV panel that
+first line names the columns, `name` (required), and optionally `description`,
+`status` and `due_on` (YYYY-MM-DD) (`projects/importer.py`). The Projects page has an Import CSV panel that
 previews the file with a dry run, then imports it in one click.
 
 - Every line is checked before anything is made: a name is needed, at most 200
@@ -867,13 +867,30 @@ Every project has a thread of comments: the **Comments** button on its row opens
   nothing, so link scanners can't unsubscribe anyone. The links are signed, don't
   expire, and can only turn a kind of mail off.
 
+### Due dates
+
+A project can have a due date (`due_on`, a calendar day; set it when adding or editing
+on the Projects page, or as a CSV column). The list says "Due tomorrow", "Due Mar 31"
+or "Was due Mar 30", and an active project past its date gets an **overdue** badge
+(`is_overdue` in the API, by the server's date; done and archived ones never are).
+
+- `GET /api/projects/?due=overdue` lists active projects past their date, and
+  `?due=soon` those due today or in the six days after. `ordering=due_on` sorts by it.
+  The Projects page has both as a **Due** filter, and "Due soonest" as a sort.
+- Every morning at 7:00 (`projects.tasks.remind_due_projects`) the owner of each
+  active project due today or tomorrow gets a line in their Notifications; it opens
+  the projects due soon. Once per date: moving the date reminds again. The line shows
+  the project as it is now, and hides while the project is done, archived or in the
+  trash.
+- Due dates are in the tenant export.
+
 ### Notifications
 
 Each person has an inbox across all their tenants: the **Notifications** link in the
 header, with an unread count that updates on every page and once a minute.
 
 - It gets a line when someone mentions you in a comment (whatever your mail setting),
-  invites your account to a tenant, or changes your role. Clicking one marks it read,
+  invites your account to a tenant, changes your role, or a project you own is due. Clicking one marks it read,
   moves into its tenant if needed and opens the thing: the project's comments, the
   Tenants page for an invitation, the Members page for a role.
 - `GET /api/me/notifications/` (newest first, by cursor), `GET .../unread/` →

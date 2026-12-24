@@ -18,6 +18,9 @@ let patches = []
 let answerPatch = () => jsonResponse(200, {})
 let bulkCalls = []
 let answerBulk = () => jsonResponse(200, { results: [] })
+let posts = []
+// Extra fields on "Mine" in the list (a due date, say).
+let mine = {}
 
 async function mountAs(role, { pages = 1 } = {}) {
   vi.resetModules()
@@ -42,6 +45,10 @@ async function mountAs(role, { pages = 1 } = {}) {
         const body = JSON.parse(init.body)
         bulkCalls.push(body)
         return answerBulk(body)
+      }
+      if (init.method === 'POST' && url === '/api/projects/') {
+        posts.push(JSON.parse(init.body))
+        return jsonResponse(201, project(5, 'New', 'alice'))
       }
       if (init.method === 'PATCH') {
         patches.push({ url, ifMatch: init.headers['If-Match'], body: JSON.parse(init.body) })
@@ -82,7 +89,7 @@ async function mountAs(role, { pages = 1 } = {}) {
         return jsonResponse(200, {
           count: pages * 50,
           next: page < pages ? 'more' : null,
-          results: [project(1, 'Mine', 'alice'), project(2, 'Theirs', 'bob')],
+          results: [{ ...project(1, 'Mine', 'alice'), ...mine }, project(2, 'Theirs', 'bob')],
         })
       }
       throw new Error(`Unexpected request: ${init.method} ${url}`)
@@ -164,6 +171,70 @@ describe('ProjectsView', () => {
     expect(searches).toHaveLength(1)
     expect(searches[0]).toContain('search=rocket')
     expect(searches[0]).toContain('ordering=-created_at')
+  })
+
+  describe('due dates', () => {
+    const today = new Date()
+    const iso = (d) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+
+    it('shows when a project is due, and flags it overdue', async () => {
+      mine = { due_on: iso(today), is_overdue: false }
+      let { wrapper } = await mountAs('member')
+      expect(rowOf(wrapper, 'Mine').get('[data-testid=due]').text()).toBe('Due today')
+      expect(rowOf(wrapper, 'Mine').find('.badge--overdue').exists()).toBe(false)
+      expect(rowOf(wrapper, 'Theirs').find('[data-testid=due]').exists()).toBe(false)
+
+      mine = { due_on: '2020-01-02', is_overdue: true }
+      ;({ wrapper } = await mountAs('member'))
+      expect(rowOf(wrapper, 'Mine').get('[data-testid=due]').text()).toMatch(/^Was due /)
+      expect(rowOf(wrapper, 'Mine').get('.badge--overdue').text()).toBe('overdue')
+      mine = {}
+    })
+
+    it('a new project can have one; an empty field sends none', async () => {
+      posts = []
+      const { wrapper } = await mountAs('member')
+      await wrapper.find('input[name=name]').setValue('Apollo')
+      await wrapper.find('input[name=due]').setValue('2027-03-31')
+      await wrapper.find('input[name=name]').element.form.dispatchEvent(new Event('submit'))
+      await flushPromises()
+      await wrapper.find('input[name=name]').setValue('Gemini')
+      await wrapper.find('input[name=name]').element.form.dispatchEvent(new Event('submit'))
+      await flushPromises()
+      expect(posts.map((p) => p.due_on)).toEqual(['2027-03-31', null])
+    })
+
+    it('editing changes or clears it', async () => {
+      patches = []
+      answerPatch = () => jsonResponse(200, {})
+      mine = { due_on: '2027-03-31' }
+      const { wrapper } = await mountAs('member')
+      await rowOf(wrapper, 'Mine')
+        .findAll('button')
+        .find((b) => b.text() === 'Edit')
+        .trigger('click')
+      const field = wrapper.find('input[aria-label="Project due date"]')
+      expect(field.element.value).toBe('2027-03-31')
+      await field.setValue('')
+      await wrapper.find('li form').trigger('submit')
+      await flushPromises()
+      expect(patches[0].body).toMatchObject({ due_on: null })
+      mine = {}
+    })
+
+    it('filters by due, and a reminder link starts on "due in 7 days"', async () => {
+      route.query = { due: 'soon' }
+      const { wrapper, requests } = await mountAs('member')
+      expect(requests.filter((r) => r.includes('/api/projects/?')).at(-1)).toContain('due=soon')
+      route.query = {}
+      await wrapper.find('select[name=due-filter]').setValue('overdue')
+      await flushPromises()
+      expect(requests.at(-1)).toContain('due=overdue')
+      await wrapper.find('select[name=due-filter]').setValue('')
+      await flushPromises()
+      expect(requests.at(-1)).not.toContain('due=')
+    })
   })
 
   it('moves to the trash without asking, and Undo restores', async () => {

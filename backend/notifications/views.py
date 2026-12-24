@@ -26,7 +26,7 @@ class NotificationListView(InboxView, generics.ListAPIView):
     pagination_class = NewestFirstCursorPagination
 
     def get_queryset(self):
-        return visible_to(self.request.user).select_related("tenant", "comment__project")
+        return visible_to(self.request.user).select_related("tenant", "comment__project", "project")
 
     @extend_schema(tags=["notifications"])
     def get(self, request, *args, **kwargs):

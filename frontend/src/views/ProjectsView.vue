@@ -5,13 +5,20 @@ import { api, canManageTenant, session, switchTenant } from '../auth/session.js'
 import ProjectTrash from '../components/ProjectTrash.vue'
 import ProjectImport from '../components/ProjectImport.vue'
 import ProjectComments from '../components/ProjectComments.vue'
+import { dueWords } from '../util/dueDate.js'
 
 const STATUSES = ['active', 'done', 'archived']
+const capitalize = (text) => text.charAt(0).toUpperCase() + text.slice(1)
 const ORDERINGS = [
   ['-created_at', 'Newest first'],
   ['created_at', 'Oldest first'],
   ['name', 'Name A–Z'],
   ['-updated_at', 'Recently updated'],
+  ['due_on', 'Due soonest'],
+]
+const DUES = [
+  ['overdue', 'Overdue'],
+  ['soon', 'Due in 7 days'],
 ]
 // Must match the API's PAGE_SIZE; only used to show "page x of y".
 const PAGE_SIZE = 50
@@ -23,9 +30,12 @@ const hasNext = ref(false)
 const loading = ref(false)
 const error = ref('')
 const filter = ref('')
+// From a due reminder: /projects?due=soon.
+const dueFromLink = useRoute().query.due
+const due = ref(DUES.some(([value]) => value === dueFromLink) ? dueFromLink : '')
 const search = ref('')
 const ordering = ref('-created_at')
-const draft = reactive({ name: '', description: '' })
+const draft = reactive({ name: '', description: '', due: '' })
 const editing = ref(null)
 // The project whose comments are open (one at a time).
 const commentsFor = ref(null)
@@ -60,6 +70,7 @@ async function load() {
   try {
     const params = new URLSearchParams({ page: String(page.value), ordering: ordering.value })
     if (filter.value) params.set('status', filter.value)
+    if (due.value) params.set('due', due.value)
     if (search.value.trim()) params.set('search', search.value.trim())
     const data = await api.get(`/projects/?${params}`)
     if (ticket !== latest) return
@@ -101,9 +112,14 @@ function onSearchInput() {
 async function create() {
   error.value = ''
   try {
-    await api.post('/projects/', { name: draft.name, description: draft.description })
+    await api.post('/projects/', {
+      name: draft.name,
+      description: draft.description,
+      due_on: draft.due || null,
+    })
     draft.name = ''
     draft.description = ''
+    draft.due = ''
     await load()
   } catch (e) {
     error.value = e.message
@@ -118,6 +134,7 @@ function startEdit(project) {
     id: project.id,
     name: project.name,
     description: project.description,
+    due: project.due_on ?? '',
     version: project.version,
     // The project as someone else saved it meanwhile, when saving found that.
     theirs: null,
@@ -125,10 +142,11 @@ function startEdit(project) {
 }
 
 async function saveEdit() {
-  const { id, name, description, version } = editing.value
+  const { id, name, description, due, version } = editing.value
   error.value = ''
   try {
-    await api.patch(`/projects/${id}/`, { name, description }, ifMatch(version))
+    const body = { name, description, due_on: due || null }
+    await api.patch(`/projects/${id}/`, body, ifMatch(version))
     editing.value = null
     await load()
   } catch (e) {
@@ -145,8 +163,8 @@ function keepMine() {
 }
 
 function useTheirs() {
-  const { name, description, version } = editing.value.theirs
-  Object.assign(editing.value, { name, description, version, theirs: null })
+  const { name, description, due_on, version } = editing.value.theirs
+  Object.assign(editing.value, { name, description, due: due_on ?? '', version, theirs: null })
 }
 
 async function setStatus(project, status) {
@@ -309,7 +327,7 @@ watch(
     restart()
   },
 )
-watch([filter, ordering], restart)
+watch([filter, due, ordering], restart)
 </script>
 
 <template>
@@ -343,6 +361,15 @@ watch([filter, ordering], restart)
           </select>
         </label>
         <label class="inline">
+          Due
+          <select v-model="due" name="due-filter">
+            <option value="">Any</option>
+            <option v-for="[value, label] in DUES" :key="value" :value="value">
+              {{ label }}
+            </option>
+          </select>
+        </label>
+        <label class="inline">
           Sort
           <select v-model="ordering" name="ordering">
             <option v-for="[value, label] in ORDERINGS" :key="value" :value="value">
@@ -368,6 +395,10 @@ watch([filter, ordering], restart)
         placeholder="Description"
         aria-label="New project description"
       />
+      <label class="inline small">
+        Due
+        <input v-model="draft.due" type="date" name="due" aria-label="New project due date" />
+      </label>
       <button class="button" type="submit">Add</button>
     </form>
     <ProjectImport @imported="restart" />
@@ -380,7 +411,7 @@ watch([filter, ordering], restart)
     </div>
     <p v-if="loading" class="muted">Loading…</p>
     <p v-else-if="!projects.length" class="muted">
-      {{ search || filter ? 'No projects match.' : 'No projects here yet.' }}
+      {{ search || filter || due ? 'No projects match.' : 'No projects here yet.' }}
     </p>
 
     <div v-if="projects.length" class="bulk-bar" data-testid="bulk-bar">
@@ -424,6 +455,7 @@ watch([filter, ordering], restart)
           <form class="form form--row" @submit.prevent="saveEdit">
             <input v-model="editing.name" aria-label="Project name" maxlength="200" required />
             <input v-model="editing.description" aria-label="Project description" />
+            <input v-model="editing.due" type="date" aria-label="Project due date" />
             <button class="button" type="submit">Save</button>
             <button class="button button--ghost" type="button" @click="editing = null">
               Cancel
@@ -455,8 +487,14 @@ watch([filter, ordering], restart)
           <div class="list__main">
             <strong>{{ project.name }}</strong>
             <span :class="['badge', `badge--${project.status}`]">{{ project.status }}</span>
+            <span v-if="project.is_overdue" class="badge badge--overdue">overdue</span>
             <p v-if="project.description" class="muted">{{ project.description }}</p>
-            <p class="muted small">Owner: {{ project.owner ?? '—' }}</p>
+            <p class="muted small">
+              Owner: {{ project.owner ?? '—' }}
+              <template v-if="project.due_on">
+                · <span data-testid="due">{{ capitalize(dueWords(project.due_on)) }}</span>
+              </template>
+            </p>
           </div>
           <div class="list__actions">
             <select

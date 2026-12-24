@@ -1,5 +1,7 @@
 """Importing projects from CSV: every row checked, then all made or none."""
 
+from datetime import date
+
 import pytest
 
 from audit.models import AuditEvent
@@ -39,7 +41,14 @@ class TestImport:
             "dry_run": True,
             "created": 0,
             "rows": [
-                {"line": 2, "name": "Apollo", "description": "", "status": "active", "errors": []}
+                {
+                    "line": 2,
+                    "name": "Apollo",
+                    "description": "",
+                    "status": "active",
+                    "due_on": "",
+                    "errors": [],
+                }
             ],
         }
         assert not Project.all_tenants.exists()
@@ -49,6 +58,19 @@ class TestImport:
         assert send(owner, text).status_code == 201
         project = Project.all_tenants.get()
         assert project.name == "Hello, world" and project.status == "archived"
+
+    def test_due_dates(self, owner):
+        text = "name,due_on\nApollo,2027-03-31\nGemini,\n"
+        assert send(owner, text).status_code == 201
+        due = dict(Project.all_tenants.values_list("name", "due_on"))
+        assert due == {"Apollo": date(2027, 3, 31), "Gemini": None}
+
+    @pytest.mark.parametrize("value", ["31/03/2027", "2027-02-30", "20270331", "soon"])
+    def test_a_due_date_that_is_not_one(self, owner, value):
+        response = send(owner, f"name,due_on\nApollo,{value}\n")
+        assert response.status_code == 400
+        (row,) = response.json()["rows"]
+        assert row["errors"] == ["A due date must look like 2027-03-31 (year-month-day)."]
 
     def test_members_may_import(self, owner, bob, acme, client_for):
         Membership.objects.create(user=bob, tenant=acme, role="member")

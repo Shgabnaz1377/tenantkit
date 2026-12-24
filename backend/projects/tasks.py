@@ -137,3 +137,42 @@ def send_mention_emails(comment_id: int, user_ids: list[int]) -> int:
             continue
         sent += 1
     return sent
+
+
+@shared_task
+def remind_due_projects() -> int:
+    """Daily (Celery beat): tell each owner, in their Notifications, about an active
+    project due today or tomorrow. Once per due date: moving the date reminds again.
+    Returns how many reminders went out."""
+    from notifications.models import Notification
+    from notifications.services import notify
+    from tenancy.models import Membership
+
+    today = timezone.localdate()
+    due = (
+        Project.all_tenants.filter(
+            tenant__is_active=True,
+            status=Project.Status.ACTIVE,
+            deleted_at__isnull=True,
+            due_on__gte=today,
+            due_on__lte=today + timedelta(days=1),
+            owner__is_active=True,
+        )
+        .exclude(reminded_for=F("due_on"))
+        .select_related("tenant", "owner")
+        .order_by("pk")
+    )
+    sent = 0
+    for project in due:
+        with transaction.atomic():
+            # Only an owner still in the tenant; mark it either way, to not look again.
+            if Membership.objects.filter(tenant=project.tenant, user=project.owner).exists():
+                sent += notify(
+                    [project.owner],
+                    Notification.Kind.PROJECT_DUE,
+                    tenant=project.tenant,
+                    project=project,
+                    data={"due_on": project.due_on.isoformat()},
+                )
+            Project.all_tenants.filter(pk=project.pk).update(reminded_for=project.due_on)
+    return sent

@@ -17,7 +17,9 @@ def hold(kind: str, value: str) -> None:
     if connection.vendor != "postgresql" or not value:
         return
     with connection.cursor() as cursor:
+        # Folded by the database, the way ``__iexact`` compares (UPPER): Python's
+        # lower() would tell apart names the check treats as one (a dotless i and i).
         cursor.execute(
-            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
-            [f"tenantkit.{kind}:{value.lower()}"],
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s || UPPER(%s), 0))",
+            [f"tenantkit.{kind}:", value],
         )

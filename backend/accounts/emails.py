@@ -353,15 +353,22 @@ def confirm_email_change(token: str):
         data = signing.loads(token, salt=CHANGE_SALT, max_age=CHANGE_MAX_AGE)
     except signing.BadSignature as exc:
         raise ValidationError({"token": [BAD_LINK]}) from exc
-    user = get_user_model().objects.filter(pk=data.get("u"), is_active=True).first()
-    # Refuse if the address or the password changed since the link was sent.
-    if (
-        user is None
-        or (user.email or "").lower() != data.get("from")
-        or not constant_time_compare(_password_stamp(user), data.get("pw", ""))
-    ):
-        raise ValidationError({"token": [BAD_LINK]})
     with transaction.atomic():
+        # Locked: a password reset (which kills pending links) or another link
+        # for this account confirmed at the same time waits, and is seen below.
+        user = (
+            get_user_model()
+            .objects.select_for_update()
+            .filter(pk=data.get("u"), is_active=True)
+            .first()
+        )
+        # Refuse if the address or the password changed since the link was sent.
+        if (
+            user is None
+            or (user.email or "").lower() != data.get("from")
+            or not constant_time_compare(_password_stamp(user), data.get("pw", ""))
+        ):
+            raise ValidationError({"token": [BAD_LINK]})
         # Checked under the address's lock: two confirmations of one address at
         # once must not both take it.
         locks.hold("email", data["to"])

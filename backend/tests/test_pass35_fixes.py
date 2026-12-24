@@ -101,8 +101,8 @@ def test_a_held_address_waits_for_the_holder(acme):
         try:
             with transaction.atomic(), connection.cursor() as cursor:
                 cursor.execute(
-                    "SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0))",
-                    ["tenantkit.email:x@acme.com"],
+                    "SELECT pg_try_advisory_xact_lock(hashtextextended(%s || UPPER(%s), 0))",
+                    ["tenantkit.email:", "x@acme.com"],
                 )
                 got.append(cursor.fetchone()[0])
         finally:
@@ -114,3 +114,25 @@ def test_a_held_address_waits_for_the_holder(acme):
         thread.start()
         thread.join(timeout=30)
     assert got == [False]
+
+
+@pytest.mark.skipif(connection.vendor != "postgresql", reason="SQLite folds ASCII only")
+def test_spellings_of_one_name_share_the_failed_sign_in_budget(acme, api, monkeypatch):
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT UPPER(%s)", ["\u017fam"])
+        if cursor.fetchone()[0] != "SAM":
+            pytest.skip("This database's locale doesn't fold a long s")
+    from rest_framework.throttling import SimpleRateThrottle
+
+    monkeypatch.setattr(
+        SimpleRateThrottle,
+        "THROTTLE_RATES",
+        {**SimpleRateThrottle.THROTTLE_RATES, "auth_user_failures": "2/min"},
+    )
+    _user("sam")
+    # "\u017fam" (a long s) is "sam" to the database, not to Python's lower().
+    codes = [
+        api.post("/api/auth/login/", {"username": name, "password": "no"}).status_code
+        for name in ["sam", "\u017fam", "\u017fam"]
+    ]
+    assert codes == [401, 401, 429]

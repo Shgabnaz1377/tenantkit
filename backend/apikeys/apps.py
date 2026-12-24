@@ -36,4 +36,5 @@ def _revoke_all(sender, user_id, **kwargs):
                 "reason": "sessions_ended",
             },
         )
-    ApiKey.all_tenants.filter(pk__in=[key.pk for key in keys]).delete()
+    # By owner, not by the ids listed: a key made meanwhile goes too.
+    ApiKey.all_tenants.filter(user_id=user_id).delete()

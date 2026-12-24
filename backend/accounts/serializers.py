@@ -105,7 +105,7 @@ def _warn_if_new_device(user, kind: str = "password_on_new_device") -> None:
         notify(user, kind, user_agent=agent)
 
 
-def _stored_username(typed: str) -> str:
+def stored_username(typed: str) -> str:
     """The username as stored, for one typed in any case.
 
     Usernames are unique regardless of case (signup refuses "alice" next to
@@ -128,7 +128,7 @@ class LoginSerializer(serializers.Serializer):
 
     def validate(self, attrs):
         request = self.context.get("request")
-        username = _stored_username(attrs["username"])
+        username = stored_username(attrs["username"])
         user = authenticate(request, username=username, password=attrs["password"])
         if user is None or not user.is_active:
             raise exceptions.AuthenticationFailed("Invalid username or password.")

@@ -116,6 +116,11 @@ class LoginView(PublicAuthView):
     )
     def post(self, request):
         username = request.data.get("username") if hasattr(request.data, "get") else None
+        if isinstance(username, str):
+            # One budget per account, however its name is spelt (sign-in ignores case).
+            from .serializers import stored_username
+
+            username = stored_username(username)
         limit = FailedLoginLimit(username)
         if not limit.reserve():
             raise Throttled(wait=limit.wait())

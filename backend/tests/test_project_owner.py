@@ -114,6 +114,8 @@ class TestChangeOwner:
         assert remind_due_projects() == 1
         kinds = [i["kind"] for i in client_for("dave", "acme").get(INBOX).json()["results"]]
         assert sorted(kinds) == ["project_assigned", "project_due"]
+        # Alice's reminder hides: it isn't hers to worry about any more.
+        assert owner.get(INBOX).json()["results"] == []
 
     def test_api_keys_with_write_access_may(self, owner, dave):
         # Same rules as the other writes: a key acts as the member who made it.

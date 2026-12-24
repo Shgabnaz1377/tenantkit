@@ -39,7 +39,7 @@ def notify(
 def visible_to(user):
     """``user``'s notifications that still make sense: from tenants they are still in,
     plus invitations (to tenants they aren't in yet) and ones with no tenant."""
-    from django.db.models import Q
+    from django.db.models import F, Q
     from django.utils import timezone
 
     from tenancy.models import Membership
@@ -57,7 +57,9 @@ def visible_to(user):
     )
     live = Q(comment__isnull=True) | Q(comment__project__deleted_at__isnull=True)
     # A line about a project hides while it is in the trash; a due reminder also
-    # once the project is done or archived.
+    # once the project is done or archived, or no longer theirs.
     live &= Q(project__isnull=True) | Q(project__deleted_at__isnull=True)
-    live &= ~Q(kind=Notification.Kind.PROJECT_DUE) | Q(project__status="active")
+    live &= ~Q(kind=Notification.Kind.PROJECT_DUE) | Q(
+        project__status="active", project__owner_id=F("user_id")
+    )
     return Notification.objects.filter(user=user).filter((invitation | in_my_tenants) & live)

@@ -140,11 +140,16 @@ async function remove(member) {
 
   error.value = ''
   const slug = session.tenant
+  const switches = session.switches
   try {
     await api.delete(`/members/${member.id}/`)
     if (slug !== session.tenant) {
-      // Switched meanwhile: the session is elsewhere already; just drop the tenant left.
+      // Moved meanwhile: the session is elsewhere already; just drop the tenant left.
       await loadTenants()
+      // Moved on its own (not a switch): this page is the left tenant's; go on.
+      if (session.switches === switches) {
+        router.push({ name: session.tenant ? 'projects' : 'tenants' })
+      }
       return
     }
     const next = await afterLeavingTenant()

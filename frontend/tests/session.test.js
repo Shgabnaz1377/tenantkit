@@ -800,6 +800,7 @@ describe('fixes from the second pass', () => {
           tenant: 'globex',
           refresh: 'ref-g',
           user: ALICE,
+          switchMark: 'switched-in-tab-2',
         })
         localStorage.setItem('tenantkit.session', newer)
         window.dispatchEvent(
@@ -812,6 +813,53 @@ describe('fixes from the second pass', () => {
     await expect(s.api.post('/invitations/', { user: 'bob' })).rejects.toThrow()
     expect(s.session.tenant).toBe('globex')
     expect(s.session.flash).toBe('In Acme, after you switched away: Already invited.')
+  })
+
+  it('a move another tab made on its own is not reported as a switch', async () => {
+    let s
+    s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/projects/': async () => {
+        // Tab 2 left acme, and moved to globex: no switch there.
+        const newer = JSON.stringify({
+          ...SESSION,
+          tenant: 'globex',
+          refresh: 'ref-g',
+          user: ALICE,
+        })
+        localStorage.setItem('tenantkit.session', newer)
+        window.dispatchEvent(
+          new StorageEvent('storage', { key: 'tenantkit.session', newValue: newer }),
+        )
+        return jsonResponse(201, {})
+      },
+    })
+    await s.login('alice', 'pw')
+    await s.api.post('/projects/', { name: 'x' })
+    expect(s.session.tenant).toBe('globex')
+    expect(s.session.flash).toBe('')
+  })
+
+  it('a late move out of a tenant does not undo a switch made meanwhile', async () => {
+    let s
+    s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'GET /api/tenants/': jsonResponse(200, [SESSION.tenants[1]]),
+      'POST /api/auth/refresh/': async (body) => {
+        if (body.tenant === 'globex') {
+          return jsonResponse(200, { ...SESSION, tenant: SESSION.tenants[1] })
+        }
+        // No tenant: the server would pick one; the user switches while it's out.
+        await s.switchTenant('globex')
+        return jsonResponse(200, { ...SESSION, tenant: null, access: 'acc-none' })
+      },
+    })
+    await s.login('alice', 'pw')
+    expect(await s.afterLeavingTenant()).toBe('globex')
+    expect(s.session.tenant).toBe('globex')
+    expect(s.session.access).not.toBe('acc-none')
   })
 
   it('a refusal for the tenant just left does not pull the session out of the new one', async () => {

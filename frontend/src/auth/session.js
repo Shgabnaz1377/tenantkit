@@ -63,6 +63,9 @@ const state = reactive({
   sessionId: 0,
   // How many times the user switched tenant (see the API client's getSwitches).
   switches: 0,
+  // Names the user's last switch, in any tab; saved with the session, so taking up
+  // another tab's session tells a switch there from a move it made on its own.
+  switchMark: saved.switchMark ?? null,
   // The Branding editor shows the theme exactly as saved (light), whatever the
   // appearance: it edits the colours that dark mode would replace.
   editingTheme: false,
@@ -111,8 +114,11 @@ if (typeof document !== 'undefined') repaint()
 function persist() {
   try {
     if (state.refresh) {
-      const { access, refresh, tenant, tenants, user } = state
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ access, refresh, tenant, tenants, user }))
+      const { access, refresh, tenant, tenants, user, switchMark } = state
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({ access, refresh, tenant, tenants, user, switchMark }),
+      )
     } else {
       localStorage.removeItem(STORAGE_KEY)
     }
@@ -182,12 +188,16 @@ async function leaveBlockedTenant() {
 /** New access token for whichever tenant the server picks (the first one open), or none. */
 async function refreshWithoutTenant() {
   if (!state.refresh) return false
+  const { tenant, sessionId } = state
   try {
     const data = await api.post(
       '/auth/refresh/',
       { refresh: state.refresh },
       { auth: false, tenant: false, retry: false },
     )
+    // Moved meanwhile (a switch, say), or another person's session taken up:
+    // applying this would undo that.
+    if (state.tenant !== tenant || state.sessionId !== sessionId) return false
     applySession(data)
     await loadTheme()
     return true
@@ -229,12 +239,14 @@ function adoptStored() {
     tenants: stored.tenants ?? [],
     user: stored.user ?? null,
   })
-  // Another tab moved to another tenant: brand the page for it. It counts as a
-  // switch (changes on their way here are reported, see the API client).
-  if (state.tenant !== before) {
-    state.switches += 1
-    void loadTheme()
-  }
+  // The user switched in another tab: counts as a switch here too (changes on
+  // their way here are reported, see the API client). A move that tab made on
+  // its own (removed, left, closed) does not.
+  const mark = stored.switchMark ?? null
+  if (mark !== state.switchMark && state.tenant !== before) state.switches += 1
+  state.switchMark = mark
+  // Another tab moved to another tenant: brand the page for it.
+  if (state.tenant !== before) void loadTheme()
   return true
 }
 
@@ -483,8 +495,10 @@ export async function switchTenant(slug) {
   }
   const body = { refresh: state.refresh, tenant: slug }
   // Throws (403) if the user is not a member: the current session stays untouched.
-  applySession(await api.post('/auth/refresh/', body, { auth: false, retry: false, tenant: false }))
+  const data = await api.post('/auth/refresh/', body, { auth: false, retry: false, tenant: false })
   state.switches += 1
+  state.switchMark = `${Date.now()}-${Math.random().toString(36).slice(2)}`
+  applySession(data) // Saves the mark with the session.
   await loadTheme()
 }
 
@@ -537,6 +551,7 @@ export async function afterLeavingTenant() {
     await logout()
     return null
   }
+  const { tenant, sessionId } = state
   try {
     // No tenant in the body or header: the server picks the oldest membership.
     const data = await api.post(
@@ -544,10 +559,13 @@ export async function afterLeavingTenant() {
       { refresh: state.refresh },
       { auth: false, tenant: false, retry: false },
     )
+    // Moved meanwhile (a switch, say): stay there.
+    if (state.tenant !== tenant || state.sessionId !== sessionId) return state.tenant
     applySession(data)
     await loadTheme()
     return state.tenant
   } catch {
+    if (state.tenant !== tenant || state.sessionId !== sessionId) return state.tenant
     await logout()
     return null
   }

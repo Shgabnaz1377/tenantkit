@@ -1,0 +1,44 @@
+name: Dependency audit
+
+# Known advisories in what we install: Python (runtime and test tools) with
+# pip-audit, the frontend with npm audit. Weekly, so an advisory published after
+# a dependency was added still shows up, and on changes to the dependency files.
+on:
+  schedule:
+    - cron: "17 6 * * 1" # Mondays, 06:17 UTC.
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - backend/requirements*.txt
+      - frontend/package.json
+      - frontend/package-lock.json
+      - .github/workflows/audit.yml
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: Python packages (pip-audit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install "pip-audit>=2.7,<3"
+      - run: pip-audit -r backend/requirements-dev.txt
+
+  npm:
+    name: Frontend packages (npm audit)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      # Reads package-lock.json; nothing is installed.
+      - run: npm audit --audit-level=moderate

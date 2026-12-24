@@ -1,11 +1,13 @@
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, canManageTenant, session, switchTenant } from '../auth/session.js'
 import ProjectTrash from '../components/ProjectTrash.vue'
 import ProjectImport from '../components/ProjectImport.vue'
-import ProjectComments from '../components/ProjectComments.vue'
-import ProjectHistory from '../components/ProjectHistory.vue'
+// Opened one project at a time, so fetched the first time they are opened.
+// (Comments bring the mention box with them.)
+const ProjectComments = defineAsyncComponent(() => import('../components/ProjectComments.vue'))
+const ProjectHistory = defineAsyncComponent(() => import('../components/ProjectHistory.vue'))
 import { dueWords } from '../util/dueDate.js'
 import { downloadBlob, today } from '../util/download.js'
 

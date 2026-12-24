@@ -23,6 +23,9 @@ export function createApiClient({
   baseUrl = '/api',
   getAccessToken = () => null,
   getTenant = () => null,
+  // Goes up each time the user switches tenant (and only then): tells a switch
+  // apart from the session moving on its own (signed out, removed, ...).
+  getSwitches = () => 0,
   onUnauthorized = null,
   onError = null,
   // Called when a change (not a GET) finishes after the tenant it was sent for
@@ -48,6 +51,7 @@ export function createApiClient({
     if (token) headers.Authorization = `Bearer ${token}`
     const tenant = withTenant ? getTenant() : null
     if (tenant) headers['X-Tenant'] = tenant
+    const switches = getSwitches()
 
     const response = await fetchImpl(`${baseUrl}${path}`, {
       method,
@@ -55,8 +59,10 @@ export function createApiClient({
       body: body === undefined ? undefined : JSON.stringify(body),
     })
 
-    // The tenant the request was for is no longer the session's.
+    // The tenant the request was for is no longer the session's (for any reason),
+    // and whether that is because the user switched (the only case worth telling).
     const moved = () => withTenant && (getTenant() ?? null) !== (tenant ?? null)
+    const switched = () => moved() && getSwitches() !== switches
 
     if (response.status === 401 && token && retry && onUnauthorized) {
       // A retry after the refresh would run in the tenant switched to: refuse,
@@ -71,25 +77,25 @@ export function createApiClient({
           headers: extraHeaders,
         })
       }
-      if (moved() && method !== 'GET') {
+      if (switched() && method !== 'GET') {
         const error = new ApiError(401, {
           detail: 'You switched tenant while this was being sent, so it was not done.',
           code: 'tenant_changed',
         })
         // Told through onError too: the page that sent it shows another tenant
         // now and drops its own errors. (A read is just dropped: nothing to tell.)
-        if (onError) await onError(error)
+        if (onError) await onError(error, { tenant })
         throw error
       }
     }
 
-    const elsewhere = method !== 'GET' && moved() && onSettledElsewhere
+    const elsewhere = method !== 'GET' && switched() && onSettledElsewhere
     if (blob && response.ok) return response.blob()
     const data = response.status === 204 ? null : await response.json().catch(() => null)
     if (!response.ok) {
       const error = new ApiError(response.status, data)
       if (elsewhere) onSettledElsewhere({ tenant, error })
-      if (onError) await onError(error)
+      if (onError) await onError(error, { tenant })
       throw error
     }
     if (elsewhere) onSettledElsewhere({ tenant, error: null })

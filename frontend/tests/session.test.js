@@ -682,6 +682,70 @@ describe('fixes from a bug hunt', () => {
 })
 
 describe('fixes from the second pass', () => {
+  it('signing out while a change is on its way leaves no message behind', async () => {
+    let s
+    s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/logout/': jsonResponse(204, null),
+      'POST /api/invitations/': async () => {
+        await s.logout()
+        return jsonResponse(201, {})
+      },
+    })
+    await s.login('alice', 'pw')
+    await s.api.post('/invitations/', { user: 'bob' })
+    expect(s.session.flash).toBe('')
+  })
+
+  it('a late "tenant gone" for a tenant already left keeps the session where it is', async () => {
+    let s
+    let refreshes = 0
+    s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/refresh/': () => {
+        refreshes += 1
+        return jsonResponse(200, {
+          access: 'acc-globex',
+          tenant: SESSION.tenants[1],
+          tenants: SESSION.tenants,
+        })
+      },
+      'POST /api/projects/': async () => {
+        await s.switchTenant('globex')
+        return jsonResponse(404, { detail: 'Gone.', code: 'unknown_tenant' })
+      },
+    })
+    await s.login('alice', 'pw')
+    await expect(s.api.post('/projects/', {})).rejects.toMatchObject({ status: 404 })
+    expect(refreshes).toBe(1) // Only the switch: no move out of globex.
+    expect(s.session.tenant).toBe('globex')
+  })
+
+  it('a password change that answers after a switch keeps the tenant switched to', async () => {
+    let s
+    s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/refresh/': (body) =>
+        jsonResponse(200, {
+          access: body.refresh === 'ref-new' ? 'acc-globex-new' : 'acc-globex',
+          tenant: SESSION.tenants[1],
+          tenants: SESSION.tenants,
+        }),
+      'POST /api/auth/password/': async () => {
+        await s.switchTenant('globex')
+        return jsonResponse(200, { ...SESSION, access: 'acc-acme-new', refresh: 'ref-new' })
+      },
+    })
+    await s.login('alice', 'pw')
+    await s.changePassword('old', 'new')
+    expect(s.session.tenant).toBe('globex')
+    expect(s.session.access).toBe('acc-globex-new')
+    expect(s.session.refresh).toBe('ref-new')
+  })
+
   it('a refresh answer that comes after a tenant switch does not undo the switch', async () => {
     let slow
     const s = await freshSession({

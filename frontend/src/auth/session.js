@@ -52,6 +52,8 @@ const state = reactive({
   // A message for the whole page, whatever it shows (App.vue): set when an action
   // was not done because the tenant changed under it.
   flash: '',
+  // How many times the user switched tenant (see the API client's getSwitches).
+  switches: 0,
   // The Branding editor shows the theme exactly as saved (light), whatever the
   // appearance: it edits the colours that dark mode would replace.
   editingTheme: false,
@@ -113,24 +115,30 @@ function persist() {
 export const api = createApiClient({
   getAccessToken: () => state.access,
   getTenant: () => state.tenant,
+  getSwitches: () => state.switches,
   onUnauthorized: () => refreshAccess(),
   // The page that sent it shows another tenant now (and drops its outcome), so the
   // whole app says how it went.
   onSettledElsewhere: ({ tenant, error }) => {
+    if (!state.refresh) return // Signed out meanwhile: nothing to tell.
     const name = state.tenants.find((t) => t.slug === tenant)?.name ?? tenant
     state.flash = error
       ? `In ${name}, after you switched away: ${error.message}`
       : `Done in ${name}, after you switched away.`
   },
-  onError: (error) => {
+  onError: (error, { tenant } = {}) => {
     if (error.data?.code === 'tenant_changed') {
-      state.flash = error.message
+      if (state.refresh) state.flash = error.message
       return undefined
     }
     if (isTwoFactorRefusal(error) && error.data.tenant === state.tenant) return leaveBlockedTenant()
     // The current tenant was closed (or suspended) meanwhile: every request names
-    // it and fails, so move to another one, or to none.
-    if (isGoneTenant(error)) return leaveBlockedTenant()
+    // it and fails, so move to another one, or to none. Only if the request was for
+    // the tenant the session is in now: a late answer for one already left says
+    // nothing about this one.
+    if (isGoneTenant(error) && (tenant === undefined || tenant === state.tenant)) {
+      return leaveBlockedTenant()
+    }
     return undefined
   },
 })
@@ -412,6 +420,7 @@ export async function switchTenant(slug) {
   const body = { refresh: state.refresh, tenant: slug }
   // Throws (403) if the user is not a member: the current session stays untouched.
   applySession(await api.post('/auth/refresh/', body, { auth: false, retry: false, tenant: false }))
+  state.switches += 1
   await loadTheme()
 }
 
@@ -566,7 +575,21 @@ export async function resendVerification() {
 export async function changePassword(currentPassword, newPassword, code = '') {
   const body = { current_password: currentPassword, new_password: newPassword }
   if (code) body.code = code
-  applySession(await api.post('/auth/password/', body))
+  const tenant = state.tenant
+  await applyFor(tenant, await api.post('/auth/password/', body))
+}
+
+/**
+ * A new session from an action sent in ``tenant`` (it ends the others). Switched
+ * meanwhile: keep the tenant switched to, with the new refresh token, rather than
+ * quietly moving back.
+ */
+async function applyFor(tenant, data) {
+  if ((state.tenant ?? null) === (tenant ?? null)) return applySession(data)
+  // eslint-disable-next-line no-unused-vars
+  const { access, tenant: _left, ...rest } = data
+  applySession(rest)
+  await refreshAccess(state.tenant)
 }
 
 /** Ask to move the account to `email`; it changes once that address confirms. */
@@ -632,8 +655,9 @@ export function beginTwoFactor(password) {
 /** Turns two-factor on. Other devices are signed out; this one gets a new session.
  * Returns the recovery codes, which are shown only now. */
 export async function confirmTwoFactor(code) {
+  const tenant = state.tenant
   const { recovery_codes: codes, ...data } = await api.post('/auth/2fa/confirm/', { code })
-  applySession(data)
+  await applyFor(tenant, data)
   if (!state.tenant && state.tenants.some((t) => t.requires_two_factor)) {
     // A tenant was waiting for this: go in now (the server picks the first one open).
     await refreshWithoutTenant()

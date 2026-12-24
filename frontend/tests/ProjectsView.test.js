@@ -26,6 +26,8 @@ let handed = []
 let answerHand = () => jsonResponse(200, {})
 // Extra fields on "Mine" in the list (a due date, say).
 let mine = {}
+// Runs while a duplicate is on its way (a tenant switch, say).
+let whileDuplicating = async () => {}
 
 async function mountAs(role, { pages = 1 } = {}) {
   vi.resetModules()
@@ -64,6 +66,7 @@ async function mountAs(role, { pages = 1 } = {}) {
         return answerHand()
       }
       if (init.method === 'POST' && url === '/api/projects/1/duplicate/') {
+        await whileDuplicating()
         return jsonResponse(201, project(6, 'Mine (copy)', 'alice'))
       }
       if (init.method === 'POST' && url === '/api/projects/') {
@@ -616,5 +619,24 @@ describe('ProjectsView', () => {
       expect(wrapper.find('[role=alert]').text()).toBe('Not allowed. (Theirs)')
       expect(wrapper.find('[data-testid=bulk-bar]').text()).toContain('2 selected')
     })
+  })
+
+  it('a copy that finishes after a tenant switch is not announced on the new list', async () => {
+    route.query = {}
+    const { wrapper } = await mountAs('owner')
+    const session = await import('../src/auth/session.js')
+    whileDuplicating = () => session.switchTenant('globex')
+    try {
+      await rowOf(wrapper, 'Mine')
+        .findAll('button')
+        .find((b) => b.text() === 'Duplicate')
+        .trigger('click')
+      await flushPromises()
+      expect(session.session.tenant).toBe('globex')
+      expect(wrapper.find('[data-testid=copied]').exists()).toBe(false)
+      expect(session.session.flash).toBe('Done in Acme, after you switched away.')
+    } finally {
+      whileDuplicating = async () => {}
+    }
   })
 })

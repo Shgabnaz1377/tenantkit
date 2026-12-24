@@ -57,11 +57,12 @@ async function load({ more = false } = {}) {
 async function download() {
   downloading.value = true
   error.value = ''
+  const tenant = session.tenant // The file is named for the tenant it came from.
   try {
     const file = await api.get(`/audit/export/?${query()}`, { blob: true })
-    downloadBlob(file, `${session.tenant}-activity-${today()}.csv`)
+    downloadBlob(file, `${tenant}-activity-${today()}.csv`)
   } catch (e) {
-    error.value = e.message
+    if (tenant === session.tenant) error.value = e.message
   } finally {
     downloading.value = false
   }

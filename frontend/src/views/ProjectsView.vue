@@ -153,6 +153,7 @@ function onSearchInput() {
 }
 
 async function create() {
+  const tenant = session.tenant // Outcomes for a tenant since left are not this page's.
   error.value = ''
   try {
     await api.post('/projects/', {
@@ -165,7 +166,7 @@ async function create() {
     draft.due = ''
     await load()
   } catch (e) {
-    error.value = e.message
+    if (tenant === session.tenant) error.value = e.message
   }
 }
 
@@ -173,15 +174,16 @@ async function create() {
 const copied = ref('')
 
 async function duplicate(project) {
+  const tenant = session.tenant // Outcomes for a tenant since left are not this page's.
   error.value = ''
   copied.value = ''
   try {
     const copy = await api.post(`/projects/${project.id}/duplicate/`, {})
-    copied.value = copy.name
+    if (tenant === session.tenant) copied.value = copy.name
     // Newest first shows it at the top; other orders show it where it falls.
     await load()
   } catch (e) {
-    error.value = e.message
+    if (tenant === session.tenant) error.value = e.message
   }
 }
 
@@ -201,6 +203,7 @@ function startEdit(project) {
 }
 
 async function saveEdit() {
+  const tenant = session.tenant // Outcomes for a tenant since left are not this page's.
   const { id, name, description, due, version } = editing.value
   error.value = ''
   try {
@@ -209,6 +212,7 @@ async function saveEdit() {
     editing.value = null
     await load()
   } catch (e) {
+    if (tenant !== session.tenant) return
     if (e.status === 412 && e.data?.current) editing.value.theirs = e.data.current
     else error.value = e.message
   }
@@ -231,20 +235,23 @@ const handing = ref(null)
 const members = ref([])
 
 async function startHanding(project) {
+  const tenant = session.tenant // Outcomes for a tenant since left are not this page's.
   error.value = ''
   try {
     const all = await api.get('/members/')
+    if (tenant !== session.tenant) return // The old tenant's members.
     members.value = all
       .filter((m) => m.is_active !== false && m.username !== project.owner)
       .map((m) => m.username)
       .sort((a, b) => a.localeCompare(b))
     handing.value = { id: project.id, user: members.value[0] ?? '' }
   } catch (e) {
-    error.value = e.message
+    if (tenant === session.tenant) error.value = e.message
   }
 }
 
 async function handOn(project) {
+  const tenant = session.tenant // Outcomes for a tenant since left are not this page's.
   error.value = ''
   let problem = ''
   try {
@@ -261,10 +268,11 @@ async function handOn(project) {
         : fieldErrors(e).user || e.message // `user` may be a list or a plain string.
   }
   await load()
-  error.value = problem
+  if (tenant === session.tenant) error.value = problem
 }
 
 async function setStatus(project, status) {
+  const tenant = session.tenant // Outcomes for a tenant since left are not this page's.
   error.value = ''
   let problem = ''
   try {
@@ -274,19 +282,20 @@ async function setStatus(project, status) {
   }
   // Reload either way, so the menu shows what was really saved; load() clears errors.
   await load()
-  if (problem) error.value = problem
+  if (problem && tenant === session.tenant) error.value = problem
 }
 
 // No confirmation: deleting only moves the project to the trash, and Undo is right there.
 async function remove(project) {
+  const tenant = session.tenant // Outcomes for a tenant since left are not this page's.
   error.value = ''
   try {
     await api.delete(`/projects/${project.id}/`)
-    trashed.value = { ids: [project.id], label: `“${project.name}”` }
+    if (tenant === session.tenant) trashed.value = { ids: [project.id], label: `“${project.name}”` }
     trashVersion.value += 1
     await load()
   } catch (e) {
-    error.value = e.message
+    if (tenant === session.tenant) error.value = e.message
   }
 }
 
@@ -303,12 +312,14 @@ function toggleAll() {
 
 // One request for the whole selection: the API changes all of them or none.
 async function runBulk(action, extra = {}) {
+  const tenant = session.tenant // Outcomes for a tenant since left are not this page's.
   const ids = selectedProjects.value.map((p) => p.id)
   error.value = ''
   try {
     await api.post('/projects/bulk/', { ids, action, ...extra })
   } catch (e) {
-    error.value = e.data?.ids ? `${e.message} (${namesOf(e.data.ids)})` : e.message
+    if (tenant === session.tenant)
+      error.value = e.data?.ids ? `${e.message} (${namesOf(e.data.ids)})` : e.message
     return false
   }
   selected.value = new Set()
@@ -366,6 +377,7 @@ async function trashSelection() {
 }
 
 async function undo() {
+  const tenant = session.tenant // Outcomes for a tenant since left are not this page's.
   const { ids, names } = trashed.value
   error.value = ''
   const restore = (some) =>
@@ -380,23 +392,24 @@ async function undo() {
     const blocked = ids.length > 1 && [404, 409].includes(e.status) ? (e.data?.ids ?? []) : []
     const rest = ids.filter((id) => !blocked.includes(id))
     if (!blocked.length || !rest.length) {
-      error.value = e.message
+      if (tenant === session.tenant) error.value = e.message
       return
     }
     try {
       await restore(rest)
     } catch (again) {
-      error.value = again.message
+      if (tenant === session.tenant) error.value = again.message
       return
     }
     const left = blocked.map((id) => names?.[id] ?? `#${id}`).join(', ')
-    trashed.value = null
+    if (tenant === session.tenant) trashed.value = null
     trashVersion.value += 1
     await load()
-    error.value = `Restored ${rest.length}, but not ${left}: ${e.message}`
+    if (tenant === session.tenant)
+      error.value = `Restored ${rest.length}, but not ${left}: ${e.message}`
     return
   }
-  trashed.value = null
+  if (tenant === session.tenant) trashed.value = null
   trashVersion.value += 1
   await load()
 }

@@ -223,8 +223,10 @@ def by_username(users, name: str):
     """The account in ``users`` named ``name`` in any case, as signing in finds it.
 
     Accounts from before usernames were unique regardless of case may differ only
-    in case: then only the exact name matches, never a guess between them.
+    in case: then only the exact name matches, never a guess between them. Folded
+    as sign-up stored it first (NFKC).
     """
+    name = get_user_model().normalize_username(name)
     matches = list(users.filter(username__iexact=name)[:2])
     if len(matches) == 1:
         return matches[0]

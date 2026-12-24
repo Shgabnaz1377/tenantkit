@@ -179,3 +179,21 @@ def test_look_alike_usernames_are_never_guessed_between(acme):
     for find in (find_account, resolve_invitee):
         assert find("max") == max_
         assert find("MAX") is None
+
+
+def test_signing_in_with_the_name_as_typed_at_sign_up(acme, api):
+    fullwidth = "\uff22\uff2f\uff22"  # Stored as "BOB" (NFKC).
+    get_user_model().objects.create_user(username="BOB", email="bob@x.io", password=PASSWORD)
+    response = api.post(
+        "/api/auth/login/", {"username": fullwidth, "password": PASSWORD}, format="json"
+    )
+    assert response.status_code == 200, response.content
+
+
+def test_handing_on_never_guesses_between_look_alike_members(acme):
+    from projects.ownership import new_owner
+
+    _user("Max", a=(acme, Membership.Role.MEMBER))
+    max_ = get_user_model().objects.create_user(username="max", email="m2@example.com")
+    Membership.objects.create(user=max_, tenant=acme, role=Membership.Role.MEMBER)
+    assert new_owner(acme, "max") == max_

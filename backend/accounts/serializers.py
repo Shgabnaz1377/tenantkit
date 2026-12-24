@@ -120,8 +120,10 @@ def stored_username(typed: str) -> str:
     Usernames are unique regardless of case (signup refuses "alice" next to
     "Alice"), and invitations, resets and mentions match them that way; signing
     in does too. Accounts from before that rule may differ only in case: then the
-    name must match exactly, as typed.
+    name must match exactly, as typed. Folded as sign-up stored it first (NFKC:
+    fullwidth letters to plain ones), which the database's UPPER doesn't do.
     """
+    typed = get_user_model().normalize_username(typed)
     matches = list(
         get_user_model()
         .objects.filter(username__iexact=typed)

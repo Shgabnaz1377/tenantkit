@@ -10,16 +10,18 @@ from tenancy.models import Membership
 
 def new_owner(tenant, username: str):
     """The active member of ``tenant`` called ``username``; a 400 otherwise."""
-    membership = (
-        Membership.objects.filter(
-            tenant=tenant, user__username__iexact=username.strip(), user__is_active=True
-        )
-        .select_related("user")
-        .first()
+    from django.contrib.auth import get_user_model
+
+    from accounts.emails import by_username
+
+    members = Membership.objects.filter(tenant=tenant).values("user_id")
+    # As sign-in finds a name: never a guess between look-alike older names.
+    user = by_username(
+        get_user_model().objects.filter(is_active=True, pk__in=members), username.strip()
     )
-    if membership is None:
+    if user is None:
         raise ValidationError({"user": "Choose an active member of this tenant."})
-    return membership.user
+    return user
 
 
 def hand_on(project, user, *, tenant, actor, bulk: bool = False) -> bool:

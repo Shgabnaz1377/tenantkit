@@ -191,4 +191,19 @@ describe('ApiKeysView', () => {
     expect(wrapper.get('[data-testid=new-key-value]').text()).toBe('tk_abc123abc123_secret')
     expect(wrapper.get('[data-testid=new-key-elsewhere]').text()).toContain('It is for Acme')
   })
+
+  it('a create that fails after a switch shows nothing on the new tenant’s form', async () => {
+    let failed
+    api.listApiKeys.mockResolvedValue([])
+    api.createApiKey.mockReturnValueOnce(new Promise((_, reject) => (failed = reject)))
+    const wrapper = mount(ApiKeysView)
+    await flushPromises()
+    await wrapper.find('input[name=key_name]').setValue('CI')
+    await wrapper.find('form').trigger('submit')
+    api.session.tenant = 'globex'
+    await flushPromises()
+    failed(new Error('You have 10 keys here.'))
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('You have 10 keys here.')
+  })
 })

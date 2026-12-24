@@ -98,4 +98,22 @@ describe('TwoFactorPolicy', () => {
     expect(wrapper.find('[data-testid=two-factor-policy]').exists()).toBe(false)
     session.tenant = 'acme'
   })
+
+  it('a change that comes back after a switch does not show on the new tenant', async () => {
+    let saved
+    mocks.get
+      .mockResolvedValueOnce({ require_two_factor: false, members_without_two_factor: 0 })
+      .mockResolvedValueOnce({ require_two_factor: false, members_without_two_factor: 3 })
+    mocks.patch.mockReturnValueOnce(new Promise((resolve) => (saved = resolve)))
+    const wrapper = await mountIt()
+    await wrapper.get('input[name=policy_code]').setValue('123456')
+    await wrapper.get('form').trigger('submit')
+    session.tenant = 'globex'
+    await flushPromises()
+    saved({ require_two_factor: true, members_without_two_factor: 0 })
+    await flushPromises()
+    expect(wrapper.get('[data-testid=policy-state]').text()).toContain('Optional')
+    expect(wrapper.emitted('changed')).toBeUndefined()
+    session.tenant = 'acme'
+  })
 })

@@ -28,14 +28,19 @@ async function load() {
 async function toggle() {
   busy.value = true
   error.value = ''
+  const tenant = session.tenant
   try {
-    policy.value = await api.patch('/tenant/security/', {
+    const saved = await api.patch('/tenant/security/', {
       require_two_factor: !policy.value.require_two_factor,
       code: code.value.trim(),
     })
+    // Switched tenant meanwhile: this is the old tenant's policy, not this page's.
+    if (tenant !== session.tenant) return
+    policy.value = saved
     code.value = ''
     emit('changed')
   } catch (e) {
+    if (tenant !== session.tenant) return
     // fieldErrors skips a string `code` (an error's name, not a field's message).
     const fields = fieldErrors(e)
     error.value = fields.code || fields.require_two_factor || e.message

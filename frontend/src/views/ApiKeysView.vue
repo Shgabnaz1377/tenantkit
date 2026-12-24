@@ -63,6 +63,7 @@ watch(
     created.value = null
     renaming.id = null
     state.error = ''
+    state.errors = {}
     rows.value = [] // Not the old tenant's keys under the new heading, if this load fails.
     load()
   },
@@ -89,6 +90,7 @@ async function create() {
     form.name = ''
     await load()
   } catch (e) {
+    if (tenant !== session.tenant) return // The old tenant's form errors, not this one's.
     state.errors = fieldErrors(e)
     state.error = Object.keys(state.errors).length ? '' : e.message
   } finally {

@@ -51,6 +51,7 @@ watch(
     secret.value = null
     open.value = null
     state.error = ''
+    state.errors = {}
     hooks.value = [] // Not the old tenant's webhooks, if this load fails.
     run(load)
   },
@@ -58,10 +59,11 @@ watch(
 
 async function run(action) {
   state.error = ''
+  const tenant = session.tenant
   try {
     await action()
   } catch (e) {
-    state.error = e.message
+    if (tenant === session.tenant) state.error = e.message // Not the old tenant's.
   }
 }
 
@@ -85,6 +87,7 @@ async function create() {
     Object.assign(form, { url: '', description: '', all: true, events: [] })
     await load()
   } catch (e) {
+    if (tenant !== session.tenant) return // The old tenant's form errors, not this one's.
     state.errors = fieldErrors(e)
     state.error = Object.keys(state.errors).length ? '' : e.message
   } finally {
@@ -142,7 +145,9 @@ const toggleDeliveries = (hook) =>
 
 const ping = (hook) =>
   run(async () => {
+    const tenant = session.tenant
     await pingWebhook(hook.id)
+    if (tenant !== session.tenant) return // That webhook is the old tenant's.
     await Promise.all([showDeliveries(hook), load()])
   })
 

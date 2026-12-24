@@ -77,12 +77,15 @@ async function load() {
 async function run(action, success) {
   error.value = ''
   notice.value = ''
+  const tenant = session.tenant
   try {
     await action()
+    // Switched tenant meanwhile: "Invited bob" would read as this tenant's.
+    if (tenant !== session.tenant) return
     notice.value = success
     await load()
   } catch (e) {
-    error.value = e.message
+    if (tenant === session.tenant) error.value = e.message
   }
 }
 
@@ -158,6 +161,8 @@ watch(
   () => {
     members.value = []
     invitations.value = []
+    notice.value = ''
+    error.value = ''
     load()
   },
 )

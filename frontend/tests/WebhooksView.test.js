@@ -244,4 +244,22 @@ describe('WebhooksView', () => {
     await flushPromises()
     expect(wrapper.find('[role=alert]').exists()).toBe(false)
   })
+
+  it('a test sent just before a switch shows no error on the new tenant', async () => {
+    let pinged
+    api.listWebhooks.mockResolvedValue([hook])
+    api.pingWebhook.mockReturnValueOnce(new Promise((resolve) => (pinged = resolve)))
+    api.listWebhookDeliveries.mockRejectedValue(new Error('Not found.'))
+    const wrapper = mount(WebhooksView)
+    await flushPromises()
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text() === 'Send test')
+      .trigger('click')
+    api.session.tenant = 'globex'
+    await flushPromises()
+    pinged({})
+    await flushPromises()
+    expect(wrapper.find('[role=alert]').exists()).toBe(false)
+  })
 })

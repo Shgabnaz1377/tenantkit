@@ -86,6 +86,24 @@ class TestInviting:
             (invitation,) = Invitation.objects.all()
         assert (invitation.identifier, invitation.role) == ("dave", "admin")
 
+    def test_sending_again_renews_it(self, alice, dave, acme, client_for):
+        """What "Send again" on the Members page does: a fresh expiry and one fresh notice."""
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from notifications.models import Notification
+
+        client = client_for("alice", "acme")
+        invite(client, "dave", "admin")
+        with tenant_context(acme):
+            Invitation.objects.update(expires_at=timezone.now() + timedelta(hours=1))
+        invite(client, "dave", "admin")
+        with tenant_context(acme):
+            (invitation,) = Invitation.objects.all()
+        assert invitation.expires_at > timezone.now() + timedelta(days=6)
+        assert Notification.objects.filter(user=dave, kind="invitation").count() == 1
+
     def test_admin_can_revoke(self, alice, dave, client_for):
         client = client_for("alice", "acme")
         invitation_id = invite(client, "dave").json()["id"]

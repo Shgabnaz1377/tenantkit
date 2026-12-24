@@ -155,6 +155,17 @@ describe('MembersView', () => {
     expect(wrapper.text()).toContain('Invited frank.')
   })
 
+  it('sends a pending invitation again, as the same role', async () => {
+    const { wrapper, fetchMock } = await mountAs('admin', 'carol')
+    await wrapper.get('button[aria-label="Send again to erin@example.com"]').trigger('click')
+    await flushPromises()
+    const post = fetchMock.mock.calls.find(
+      ([url, init]) => url === '/api/invitations/' && init.method === 'POST',
+    )
+    expect(JSON.parse(post[1].body)).toEqual({ user: 'erin@example.com', role: 'admin' })
+    expect(wrapper.text()).toContain('Sent the invitation for erin@example.com again')
+  })
+
   it('sends a role change and reloads', async () => {
     const { wrapper, fetchMock } = await mountAs('owner', 'alice')
     await rowOf(wrapper, 'dave').find('select').setValue('admin')

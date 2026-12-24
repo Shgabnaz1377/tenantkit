@@ -337,6 +337,9 @@ not from the token.
 username or email address, and the invited person sees the invitation on their Tenants
 page and accepts or declines it. Invitations expire after `INVITATION_EXPIRY_DAYS`
 (default 14).
+**Send again** on a pending invitation invites the same person with the same role once
+more: that replaces it, with a new expiry date and a new notice if they have an account.
+(Admins don't get the button on an owner invitation, which only owners may replace.)
 
 - The inviting side gets the same answer whether or not an account matches, and only
   ever sees what it typed, so inviting can't be used to find out who has an account.

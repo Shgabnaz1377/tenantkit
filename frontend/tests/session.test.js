@@ -954,6 +954,55 @@ describe('fixes from a bug hunt', () => {
     expect(s.session.refresh).toBe(null)
   })
 
+  it('recovery codes answered after a sign-out are still handed over', async () => {
+    let s
+    s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/2fa/recovery-codes/': () => {
+        localStorage.removeItem('tenantkit.session')
+        window.dispatchEvent(
+          new StorageEvent('storage', { key: 'tenantkit.session', newValue: null }),
+        )
+        return jsonResponse(200, { recovery_codes: ['aaaa-bbbb'] })
+      },
+    })
+    await s.login('alice', 'pw')
+    // The old codes are gone already: these are the only ones.
+    expect(await s.newRecoveryCodes('pw', '123456')).toEqual(['aaaa-bbbb'])
+  })
+
+  it('a move made with an older token gets its access token from the newer one', async () => {
+    let s
+    const sent = []
+    s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/refresh/': (body) => {
+        sent.push(body)
+        if (!body.tenant) {
+          // Each move out loses to a newer session saved by another tab.
+          const newer = JSON.stringify({
+            ...SESSION,
+            refresh: `ref-${sent.length + 1}`,
+            tenant: 'acme',
+            user: ALICE,
+          })
+          localStorage.setItem('tenantkit.session', newer)
+          window.dispatchEvent(
+            new StorageEvent('storage', { key: 'tenantkit.session', newValue: newer }),
+          )
+          return jsonResponse(200, { access: 'acc-old', tenant: SESSION.tenants[1] })
+        }
+        return jsonResponse(200, { access: 'acc-new', tenant: SESSION.tenants[1] })
+      },
+    })
+    await s.login('alice', 'pw')
+    expect(await s.afterLeavingTenant()).toBe('globex')
+    await vi.waitFor(() => expect(s.session.access).toBe('acc-new'))
+    expect(sent.at(-1)).toEqual({ refresh: s.session.refresh, tenant: 'globex' })
+  })
+
   it('refreshing and switching name the tenant in the body only', async () => {
     const s = await freshSession({
       'POST /api/auth/login/': jsonResponse(200, SESSION),

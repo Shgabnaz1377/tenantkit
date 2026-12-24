@@ -219,7 +219,7 @@ async function refreshWithoutTenant(tries = 3) {
     // Moved meanwhile (a switch, say), or another person's session taken up:
     // applying this would undo that.
     if (state.tenant !== tenant || state.sessionId !== sessionId) return false
-    applySession(withoutOlderToken(data, refresh))
+    applyRefreshed(data, refresh)
     // Not awaited: a leave under way (leaveBlockedTenant) wraps this, and the
     // theme request's own refusal would wait on that leave, and so on itself.
     void loadTheme()
@@ -230,15 +230,18 @@ async function refreshWithoutTenant(tries = 3) {
 }
 
 /**
- * An answer to a refresh sent with ``sent``, minus its refresh token when a newer
- * one was taken up meanwhile (the same person signed in again in another tab):
- * the move it makes still applies, the newer token stays.
+ * Apply an answer to a refresh sent with ``sent``. When a newer refresh token was
+ * taken up meanwhile (the same person signed in again in another tab), its move
+ * (tenant, tenants) still applies, but its tokens belong to the older session:
+ * keep the newer one and get an access token from it, for the tenant moved to.
+ * Not awaited: this can run inside a leave under way (see leaveBlockedTenant).
  */
-function withoutOlderToken(data, sent) {
-  if (state.refresh === sent) return data
+function applyRefreshed(data, sent) {
+  if (state.refresh === sent) return applySession(data)
   // eslint-disable-next-line no-unused-vars
-  const { refresh: _older, ...rest } = data
-  return rest
+  const { access: _a, refresh: _r, ...rest } = data
+  applySession(rest)
+  void refreshAccess(state.tenant)
 }
 
 /** Tenants this user can't open until they turn on two-factor sign-in. */
@@ -626,7 +629,7 @@ export async function afterLeavingTenant(tries = 3) {
     )
     if (renewed()) return afterLeavingTenant(tries - 1)
     if (moved()) return state.tenant // Stay there.
-    applySession(withoutOlderToken(data, refresh))
+    applyRefreshed(data, refresh)
     await loadTheme()
     return state.tenant
   } catch {
@@ -825,20 +828,24 @@ export function twoFactorStatus() {
 }
 
 /** Returns {secret, otpauth_uri} to put into an authenticator app. */
-/** The secret a request sent in session ``sessionId`` got back: not for anyone else. */
-function onlyFor(sessionId, value) {
-  // Said in words about no account: whoever reads it may be someone else. (The
-  // page that asked starts afresh anyway when the session changes: App.vue.)
-  if (sessionId !== state.sessionId || !state.refresh) {
+/**
+ * The secret a request sent for user ``userId`` got back: refused only when another
+ * person is signed in here now. Signed out, or this same person signed in again,
+ * it is still theirs, and it can't be had again (the server already acted).
+ */
+function onlyFor(userId, value) {
+  // Said in words about no account: whoever reads it is someone else. (Their
+  // page starts afresh anyway: App.vue.)
+  if (state.refresh && state.user?.id !== userId) {
     throw new Error('The session here changed while this was being sent.')
   }
   return value
 }
 
 export async function beginTwoFactor(password) {
-  const sessionId = state.sessionId
+  const userId = state.user?.id
   const setup = await api.post('/auth/2fa/setup/', { password }, ACCOUNT)
-  return onlyFor(sessionId, setup)
+  return onlyFor(userId, setup)
 }
 
 /** Turns two-factor on. Other devices are signed out; this one gets a new session.
@@ -846,10 +853,11 @@ export async function beginTwoFactor(password) {
 export async function confirmTwoFactor(code) {
   const tenant = state.tenant
   const sessionId = state.sessionId
+  const userId = state.user?.id
   const { recovery_codes: codes, ...data } = await api.post('/auth/2fa/confirm/', { code }, ACCOUNT)
   await applyFor(tenant, sessionId, data)
   // Another person's tab by now: never show them these codes.
-  onlyFor(sessionId, null)
+  onlyFor(userId, null)
   if (!state.tenant && state.tenants.some((t) => t.requires_two_factor)) {
     // A tenant was waiting for this: go in now (the server picks the first one open).
     await refreshWithoutTenant()
@@ -868,13 +876,13 @@ export async function disableTwoFactor(password, code) {
 }
 
 export async function newRecoveryCodes(password, code) {
-  const sessionId = state.sessionId
+  const userId = state.user?.id
   const { recovery_codes: codes } = await api.post(
     '/auth/2fa/recovery-codes/',
     { password, code },
     ACCOUNT,
   )
-  return onlyFor(sessionId, codes)
+  return onlyFor(userId, codes)
 }
 
 // --- Sessions (devices) -------------------------------------------------------------

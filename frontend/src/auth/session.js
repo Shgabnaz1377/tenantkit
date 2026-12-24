@@ -500,8 +500,13 @@ export async function switchTenant(slug) {
     throw new Error(`This page is pinned to '${state.hostTenant}' by its subdomain.`)
   }
   const body = { refresh: state.refresh, tenant: slug }
+  const sessionId = state.sessionId
   // Throws (403) if the user is not a member: the current session stays untouched.
-  applySession(await api.post('/auth/refresh/', body, { auth: false, retry: false, tenant: false }))
+  const data = await api.post('/auth/refresh/', body, { auth: false, retry: false, tenant: false })
+  // Signed out meanwhile (another tab, say), or another person signed in: applying
+  // this would sign back in, or write over their session.
+  if (!state.refresh || sessionId !== state.sessionId) return
+  applySession(data)
   state.switches += 1
   await loadTheme()
 }
@@ -705,7 +710,10 @@ export async function closeTenant(slug, password, code = '') {
   // On the tenant's own subdomain nothing can be sent once it is closed (the
   // address stops resolving), so the close itself revokes this device's session.
   if (state.hostTenant) body.refresh = state.refresh
+  const sessionId = state.sessionId
   await api.post('/tenant/close/', body)
+  // Another person signed in here meanwhile: nothing here is about them.
+  if (sessionId !== state.sessionId) return state.tenant
   if (!state.hostTenant && state.tenant !== slug) {
     // Moved on meanwhile (a switch, say): stay there, just drop the closed tenant.
     if (state.refresh) await loadTenants()
@@ -722,8 +730,10 @@ export async function closeTenant(slug, password, code = '') {
 /** Delete the account. Returns the slugs of tenants closed with it. */
 export async function deleteAccount(password, code) {
   const body = { password, ...(code ? { code } : {}) }
+  const sessionId = state.sessionId
   const { closed_tenants: closed } = await api.post('/auth/account/delete/', body, ACCOUNT)
-  clearSession()
+  // Another person signed in here meanwhile: their session stays.
+  if (sessionId === state.sessionId) clearSession()
   return closed
 }
 
@@ -746,8 +756,17 @@ export function twoFactorStatus() {
 }
 
 /** Returns {secret, otpauth_uri} to put into an authenticator app. */
-export function beginTwoFactor(password) {
-  return api.post('/auth/2fa/setup/', { password }, ACCOUNT)
+/** The secret a request sent in session ``sessionId`` got back: not for anyone else. */
+function onlyFor(sessionId, value) {
+  if (sessionId !== state.sessionId || !state.refresh) {
+    throw new Error('You were signed out while this was being sent.')
+  }
+  return value
+}
+
+export async function beginTwoFactor(password) {
+  const sessionId = state.sessionId
+  return onlyFor(sessionId, await api.post('/auth/2fa/setup/', { password }, ACCOUNT))
 }
 
 /** Turns two-factor on. Other devices are signed out; this one gets a new session.
@@ -757,6 +776,7 @@ export async function confirmTwoFactor(code) {
   const sessionId = state.sessionId
   const { recovery_codes: codes, ...data } = await api.post('/auth/2fa/confirm/', { code }, ACCOUNT)
   await applyFor(tenant, sessionId, data)
+  onlyFor(sessionId) // Another person's tab by now: never show them these codes.
   if (!state.tenant && state.tenants.some((t) => t.requires_two_factor)) {
     // A tenant was waiting for this: go in now (the server picks the first one open).
     await refreshWithoutTenant()
@@ -765,15 +785,22 @@ export async function confirmTwoFactor(code) {
 }
 
 export async function disableTwoFactor(password, code) {
+  const sessionId = state.sessionId
   await api.post('/auth/2fa/disable/', { password, code }, ACCOUNT)
-  if (state.user) {
+  if (state.user && sessionId === state.sessionId) {
     state.user = { ...state.user, two_factor: false }
     persist()
   }
 }
 
 export async function newRecoveryCodes(password, code) {
-  return (await api.post('/auth/2fa/recovery-codes/', { password, code }, ACCOUNT)).recovery_codes
+  const sessionId = state.sessionId
+  const { recovery_codes: codes } = await api.post(
+    '/auth/2fa/recovery-codes/',
+    { password, code },
+    ACCOUNT,
+  )
+  return onlyFor(sessionId, codes)
 }
 
 // --- Sessions (devices) -------------------------------------------------------------

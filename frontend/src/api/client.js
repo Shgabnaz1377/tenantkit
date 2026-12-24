@@ -97,8 +97,11 @@ export function createApiClient({
 
     if (blob && response.ok) return response.blob()
     const data = response.status === 204 ? null : await response.json().catch(() => null)
-    // After the body: a switch that finished while it was read counts too.
-    const elsewhere = method !== 'GET' && switched() && onSettledElsewhere
+    // After the body: a move that finished while it was read counts too. Any move
+    // counts here, a switch or not (removed from the tenant, say): the page that
+    // sent it drops outcomes for a tenant it no longer shows. Not a sign-out.
+    const elsewhere =
+      method !== 'GET' && moved() && getSessionId() === sessionId && onSettledElsewhere
     if (!response.ok) {
       const error = new ApiError(response.status, data)
       if (elsewhere) onSettledElsewhere({ tenant, error })

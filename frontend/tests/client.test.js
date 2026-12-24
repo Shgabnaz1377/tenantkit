@@ -210,16 +210,19 @@ describe('fieldErrors', () => {
     )
   })
 
-  it('says nothing when the session moved on its own (signed out, say)', async () => {
+  it('says nothing when the session ended meanwhile (signed out, say)', async () => {
     let tenant = 'acme'
+    let sessionId = 0
     const settled = vi.fn()
     const onError = vi.fn()
     const api = createApiClient({
       getAccessToken: () => 'tok',
       getTenant: () => tenant,
       getSwitches: () => 0,
+      getSessionId: () => sessionId,
       onUnauthorized: async () => {
         tenant = null // The refresh token was dead: signed out.
+        sessionId += 1
         return false
       },
       onSettledElsewhere: settled,
@@ -263,6 +266,22 @@ describe('fieldErrors', () => {
     })
     await api.get('/tenants/')
     expect(onUnauthorized).toHaveBeenCalledWith({ pinned: false })
+  })
+
+  it('reports a change finished after the session moved on its own (removed, say)', async () => {
+    let tenant = 'acme'
+    const settled = vi.fn()
+    const api = createApiClient({
+      getAccessToken: () => 'tok',
+      getTenant: () => tenant,
+      onSettledElsewhere: settled,
+      fetchImpl: vi.fn(async () => {
+        tenant = 'globex' // Removed from acme meanwhile: moved, no switch.
+        return jsonResponse(400, { detail: 'No.' })
+      }),
+    })
+    await expect(api.post('/api-keys/', {})).rejects.toThrow('No.')
+    expect(settled).toHaveBeenCalledWith(expect.objectContaining({ tenant: 'acme' }))
   })
 
   it('says nothing to a session that began after the request was sent', async () => {

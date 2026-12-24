@@ -1,6 +1,6 @@
 <script setup>
-import { computed, ref } from 'vue'
-import { api } from '../auth/session.js'
+import { computed, ref, watch } from 'vue'
+import { api, session } from '../auth/session.js'
 import { readText } from '../util/readText.js'
 
 // Import projects from a CSV file: a dry run first shows every row and its
@@ -25,13 +25,16 @@ function reset() {
 }
 
 async function send(dryRun) {
+  const tenant = session.tenant // Answers for a tenant since left are not this panel's.
   busy.value = true
   error.value = ''
   try {
     const result = await api.post('/projects/import/', { csv: text.value, dry_run: dryRun })
+    if (tenant !== session.tenant) return null
     rows.value = result.rows
     return result
   } catch (e) {
+    if (tenant !== session.tenant) return null
     rows.value = e.data?.rows ?? []
     error.value = e.message
     return null
@@ -39,6 +42,16 @@ async function send(dryRun) {
     busy.value = false
   }
 }
+
+// Another tenant: a preview checked against the old one's names must not be
+// imported into it.
+watch(
+  () => session.tenant,
+  () => {
+    reset()
+    done.value = ''
+  },
+)
 
 async function onFile(event) {
   const [file] = event.target.files ?? []

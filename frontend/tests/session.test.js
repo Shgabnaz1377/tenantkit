@@ -652,6 +652,48 @@ describe('fixes from a bug hunt', () => {
     expect(s.session.flash).toBe("Not done in Acme: Unknown tenant 'acme'.")
   })
 
+  it('a switch answered after signing out in another tab does not sign back in', async () => {
+    let s
+    s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, SESSION),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/refresh/': () => {
+        localStorage.removeItem('tenantkit.session')
+        window.dispatchEvent(
+          new StorageEvent('storage', { key: 'tenantkit.session', newValue: null }),
+        )
+        return jsonResponse(200, GLOBEX)
+      },
+    })
+    await s.login('alice', 'pw')
+    await s.switchTenant('globex')
+    expect(s.session.refresh).toBe(null)
+    expect(localStorage.getItem('tenantkit.session')).toBe(null)
+  })
+
+  it('recovery codes answered after another person signed in here are not handed over', async () => {
+    let s
+    s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/2fa/recovery-codes/': () => {
+        const bob = JSON.stringify({
+          ...SESSION,
+          refresh: 'ref-bob',
+          tenant: 'acme',
+          user: { id: 99, username: 'bob' },
+        })
+        localStorage.setItem('tenantkit.session', bob)
+        window.dispatchEvent(
+          new StorageEvent('storage', { key: 'tenantkit.session', newValue: bob }),
+        )
+        return jsonResponse(200, { recovery_codes: ['aaaa-bbbb'] })
+      },
+    })
+    await s.login('alice', 'pw')
+    await expect(s.newRecoveryCodes('pw', '123456')).rejects.toThrow('signed out')
+  })
+
   it('refreshing and switching name the tenant in the body only', async () => {
     const s = await freshSession({
       'POST /api/auth/login/': jsonResponse(200, SESSION),

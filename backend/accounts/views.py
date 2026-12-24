@@ -415,14 +415,16 @@ class ChangePasswordView(AccountView):
         serializer.is_valid(raise_exception=True)
         user = request.user
         self.check_password(user, serializer.validated_data["current_password"], "current_password")
-        # A stolen session plus the password must not lock the owner out of both.
-        two_factor.require_code_if_enabled(user, serializer.validated_data.get("code"))
         new_password = serializer.validated_data["new_password"]
         try:
             password_validation.validate_password(new_password, user)
         except DjangoValidationError as exc:
             raise ValidationError({"new_password": list(exc.messages)}) from exc
         with transaction.atomic():
+            # A stolen session plus the password must not lock the owner out of both.
+            # In the transaction: a code (a recovery code above all) is only used up
+            # if the change goes through.
+            two_factor.require_code_if_enabled(user, serializer.validated_data.get("code"))
             user.set_password(new_password)
             user.save(update_fields=["password"])
             end_all_sessions(user.pk)
@@ -446,9 +448,14 @@ class ChangeEmailView(AccountView):
         serializer = ChangeEmailSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         self.check_password(request.user, serializer.validated_data["password"], "password")
-        two_factor.require_code_if_enabled(request.user, serializer.validated_data.get("code"))
         try:
-            emails.request_email_change(request.user, serializer.validated_data["email"])
+            # One transaction: a refused change (same address, taken, too soon)
+            # doesn't use up the code.
+            with transaction.atomic():
+                two_factor.require_code_if_enabled(
+                    request.user, serializer.validated_data.get("code")
+                )
+                emails.request_email_change(request.user, serializer.validated_data["email"])
         except emails.Cooldown as exc:
             raise Throttled(wait=emails.MAIL_COOLDOWN) from exc
         return Response(status=status.HTTP_202_ACCEPTED)
@@ -489,8 +496,9 @@ class DeleteAccountView(AccountView):
         serializer = DeleteAccountSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         self.check_password(request.user, serializer.validated_data["password"], "password")
-        two_factor.require_code_if_enabled(request.user, serializer.validated_data.get("code"))
-        closed = delete_account(request.user)
+        with transaction.atomic():  # Refused (sole owner, say): the code isn't used up.
+            two_factor.require_code_if_enabled(request.user, serializer.validated_data.get("code"))
+            closed = delete_account(request.user)
         return Response({"closed_tenants": closed})
 
 

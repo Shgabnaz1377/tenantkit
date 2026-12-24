@@ -875,6 +875,31 @@ describe('fixes from a bug hunt', () => {
     )
   })
 
+  it('a leave whose new tenant is closed too does not wait on itself', async () => {
+    const s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': (body, init) =>
+        init.headers['X-Tenant'] === 'globex'
+          ? jsonResponse(404, { detail: "Unknown tenant 'globex'.", code: 'unknown_tenant' })
+          : jsonResponse(200, THEME),
+      'GET /api/projects/': jsonResponse(403, {
+        detail: 'Acme asks every member to use two-factor sign-in.',
+        code: 'two_factor_required',
+        tenant: 'acme',
+      }),
+      'POST /api/auth/refresh/': jsonResponse(200, { ...SESSION, tenant: SESSION.tenants[1] }),
+    })
+    await s.login('alice', 'pw')
+    const settled = await Promise.race([
+      s.api.get('/projects/').then(
+        () => 'done',
+        () => 'done',
+      ),
+      new Promise((resolve) => setTimeout(() => resolve('hung'), 500)),
+    ])
+    expect(settled).toBe('done')
+  })
+
   it('refreshing and switching name the tenant in the body only', async () => {
     const s = await freshSession({
       'POST /api/auth/login/': jsonResponse(200, SESSION),

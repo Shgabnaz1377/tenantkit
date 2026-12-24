@@ -220,7 +220,9 @@ async function refreshWithoutTenant(tries = 3) {
     // applying this would undo that.
     if (state.tenant !== tenant || state.sessionId !== sessionId) return false
     applySession(withoutOlderToken(data, refresh))
-    await loadTheme()
+    // Not awaited: a leave under way (leaveBlockedTenant) wraps this, and the
+    // theme request's own refusal would wait on that leave, and so on itself.
+    void loadTheme()
     return true
   } catch {
     return renewed() ? refreshWithoutTenant(tries - 1) : false

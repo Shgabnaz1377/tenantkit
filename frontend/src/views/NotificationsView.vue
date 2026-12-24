@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   listNotifications,
@@ -16,12 +16,13 @@ const items = ref([])
 const next = ref(null)
 const loading = ref(false)
 const error = ref('')
+const onlyUnread = ref(false)
 
 async function load(more = false) {
   loading.value = true
   error.value = ''
   try {
-    const page = await listNotifications(more ? next.value : null)
+    const page = await listNotifications(more ? next.value : null, { unread: onlyUnread.value })
     items.value = more ? [...items.value, ...page.results] : page.results
     next.value = cursorOf(page.next)
   } catch (e) {
@@ -71,6 +72,7 @@ function when(iso) {
 }
 
 onMounted(() => load())
+watch(onlyUnread, () => load())
 </script>
 
 <template>
@@ -86,8 +88,13 @@ onMounted(() => load())
         Mark all read
       </button>
     </div>
+    <label class="inline small">
+      <input v-model="onlyUnread" type="checkbox" name="only-unread" />
+      Only unread
+    </label>
     <p v-if="error" class="alert" role="alert">{{ error }}</p>
     <p v-if="loading && !items.length" class="muted">Loading…</p>
+    <p v-else-if="!items.length && onlyUnread" class="muted">You're all caught up.</p>
     <p v-else-if="!items.length" class="muted">
       Nothing yet. Mentions, invitations and role changes show up here.
     </p>

@@ -556,8 +556,11 @@ export async function refreshUnread() {
 }
 
 /** A page of notifications, newest first; pass the cursor of the page before for more. */
-export function listNotifications(cursor = null) {
-  const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''
+export function listNotifications(cursor = null, { unread = false } = {}) {
+  const params = new URLSearchParams()
+  if (cursor) params.set('cursor', cursor)
+  if (unread) params.set('unread', 'true')
+  const query = params.size ? `?${params}` : ''
   return api.get(`/me/notifications/${query}`, { tenant: false })
 }
 

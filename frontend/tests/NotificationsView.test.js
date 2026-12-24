@@ -113,7 +113,16 @@ describe('NotificationsView', () => {
       .find((b) => b.text() === 'Show older')
       .trigger('click')
     await flushPromises()
-    expect(s.listNotifications).toHaveBeenLastCalledWith('abc')
+    expect(s.listNotifications).toHaveBeenLastCalledWith('abc', { unread: false })
     expect(wrapper.findAll('[data-testid=notifications] li')).toHaveLength(2)
+  })
+
+  it('"Only unread" asks for the unread ones, and says when there are none', async () => {
+    const wrapper = await mountWith([mention, invitation])
+    s.listNotifications.mockResolvedValueOnce({ results: [], next: null })
+    await wrapper.get('input[name=only-unread]').setValue(true)
+    await flushPromises()
+    expect(s.listNotifications).toHaveBeenLastCalledWith(null, { unread: true })
+    expect(wrapper.text()).toContain("You're all caught up.")
   })
 })

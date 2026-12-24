@@ -217,3 +217,16 @@ class TestLinesFollowWhatTheyAreAbout:
         acme.is_active = False
         acme.save()
         assert bobs.get(UNREAD).json() == {"unread": 0}
+
+
+@pytest.mark.django_db
+def test_only_the_unread_ones(owner, daves, dave):
+    pk = project(owner)
+    for word in ("one", "two", "three"):
+        owner.post(f"/api/projects/{pk}/comments/", {"body": f"@dave {word}"}, format="json")
+    first = daves.get(INBOX).json()["results"][-1]["id"]
+    daves.post(READ, {"ids": [first]}, format="json")
+    unread = daves.get(f"{INBOX}?unread=true").json()["results"]
+    assert len(unread) == 2 and first not in {item["id"] for item in unread}
+    assert all(item["read"] is False for item in unread)
+    assert len(daves.get(f"{INBOX}?unread=false").json()["results"]) == 3

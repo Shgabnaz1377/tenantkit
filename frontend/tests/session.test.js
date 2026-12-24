@@ -4,6 +4,7 @@ function jsonResponse(status, body) {
   return { ok: status >= 200 && status < 300, status, json: async () => body }
 }
 
+const ALICE = { id: 1, username: 'alice' }
 const SESSION = {
   access: 'acc-acme',
   refresh: 'ref-1',
@@ -556,7 +557,7 @@ describe('tenants that ask for two-factor, edge cases', () => {
     expect(s.fetchMock.mock.calls.filter(([url]) => url === '/api/auth/refresh/')).toHaveLength(1)
   })
 
-  it('an expired token in a tenant that started asking moves out, then retries', async () => {
+  it('an expired token in a tenant that started asking moves out, without a retry', async () => {
     let projects = 0
     const s = await freshSession({
       'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: DAVE }),
@@ -573,10 +574,11 @@ describe('tenants that ask for two-factor, edge cases', () => {
           : jsonResponse(200, { access: 'acc-none', tenant: null, tenants: SESSION.tenants }),
     })
     await s.login('dave', 'pw')
-    await expect(s.api.get('/auth/2fa/')).resolves.toEqual({ enabled: false })
+    // The request was meant for acme: sent again it would run outside it.
+    await expect(s.api.get('/auth/2fa/')).rejects.toMatchObject({ status: 401 })
+    expect(projects).toBe(1)
     expect(s.session.tenant).toBeNull()
-    const [, retry] = s.fetchMock.mock.calls.at(-1)
-    expect(retry.headers.Authorization).toBe('Bearer acc-none')
+    expect(s.session.access).toBe('acc-none')
   })
 })
 
@@ -705,7 +707,7 @@ describe('fixes from the second pass', () => {
   it('a revoked refresh token takes the newer session another tab saved', async () => {
     let projects = 0
     const s = await freshSession({
-      'POST /api/auth/login/': jsonResponse(200, SESSION),
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
       'GET /api/tenant/theme/': jsonResponse(200, THEME),
       'GET /api/projects/': (body, init) => {
         projects += 1
@@ -729,6 +731,60 @@ describe('fixes from the second pass', () => {
     expect(projects).toBe(2)
     expect(s.isAuthenticated()).toBe(true)
     expect(localStorage.getItem('tenantkit.session')).toContain('ref-new')
+  })
+
+  it('a session another tab saved for someone else is taken, but the request is not sent again', async () => {
+    let projects = 0
+    const s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'GET /api/projects/': () => {
+        projects += 1
+        return jsonResponse(401, { detail: 'Token expired.' })
+      },
+      'POST /api/auth/refresh/': jsonResponse(401, { detail: 'Token is blacklisted' }),
+    })
+    await s.login('alice', 'pw')
+    localStorage.setItem(
+      'tenantkit.session',
+      JSON.stringify({
+        access: 'acc-bob',
+        refresh: 'ref-bob',
+        tenant: 'globex',
+        tenants: SESSION.tenants,
+        user: { id: 2, username: 'bob' },
+      }),
+    )
+    await expect(s.api.get('/projects/')).rejects.toMatchObject({ status: 401 })
+    expect(projects).toBe(1)
+    expect(s.session.user.username).toBe('bob')
+  })
+
+  it('signing out in another tab signs this one out too', async () => {
+    const s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+    })
+    await s.login('alice', 'pw')
+    localStorage.removeItem('tenantkit.session')
+    window.dispatchEvent(new StorageEvent('storage', { key: 'tenantkit.session', newValue: null }))
+    expect(s.isAuthenticated()).toBe(false)
+    expect(localStorage.getItem('tenantkit.session')).toBeNull()
+  })
+
+  it('leaving a tenant from its own subdomain signs out here', async () => {
+    const s = await freshSession({
+      'GET /api/tenant/current/': jsonResponse(200, { tenant: 'acme' }),
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/logout/': jsonResponse(204, null),
+    })
+    await s.detectHostTenant()
+    await s.login('alice', 'pw')
+    expect(await s.afterLeavingTenant()).toBeNull()
+    expect(s.isAuthenticated()).toBe(false)
+    const urls = s.fetchMock.mock.calls.map(([url]) => url)
+    expect(urls.some((u) => u.includes('/auth/refresh/'))).toBe(false)
   })
 
   it('takes up a session another tab saves', async () => {

@@ -20,16 +20,22 @@ const renaming = ref(null)
 
 const day = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
 
+// Only the newest load may fill the list: an older answer (from before a tenant
+// switch, say) that arrives late is dropped.
+let latest = 0
+
 async function load({ more = false } = {}) {
   error.value = ''
+  const ticket = ++latest
   try {
     const page = more ? nextPage.value : 1
     const data = await api.get(`/projects/trash/?page=${page}`)
+    if (ticket !== latest) return
     items.value = more ? [...items.value, ...data.results] : data.results
     nextPage.value = data.next ? page + 1 : null
     loaded.value = true
   } catch (e) {
-    error.value = e.message
+    if (ticket === latest) error.value = e.message
   }
 }
 

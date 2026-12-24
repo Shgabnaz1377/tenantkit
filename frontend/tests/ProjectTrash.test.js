@@ -20,6 +20,22 @@ async function opened() {
 beforeEach(() => vi.clearAllMocks())
 
 describe('ProjectTrash', () => {
+  it('drops an older answer that arrives after a newer one', async () => {
+    let first
+    api.get
+      .mockReturnValueOnce(new Promise((resolve) => (first = resolve)))
+      .mockResolvedValueOnce({ results: [item(2, 'Theirs')], next: null })
+    const wrapper = mount(ProjectTrash, { props: { canDelete: () => true } })
+    await button(wrapper, 'Show trash').trigger('click')
+    await wrapper.setProps({ version: 1 }) // A tenant switch, say: loads again.
+    await flushPromises()
+    first({ results: [item(1, 'Old tenant')], next: null })
+    await flushPromises()
+    const text = wrapper.find('[data-testid=trash]').text()
+    expect(text).toContain('Theirs')
+    expect(text).not.toContain('Old tenant')
+  })
+
   it('pages through a long trash', async () => {
     api.get
       .mockResolvedValueOnce({ results: [item(1, 'One')], next: 'more' })

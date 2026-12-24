@@ -2,7 +2,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 
 const api = { post: vi.fn() }
-vi.mock('../src/auth/session.js', () => ({ api }))
+const session = vi.hoisted(() => ({ tenant: 'acme' }))
+vi.mock('../src/auth/session.js', async () => {
+  const { reactive } = await import('vue')
+  return { api, session: reactive(session) }
+})
 
 const { default: ProjectImport } = await import('../src/components/ProjectImport.vue')
 
@@ -33,6 +37,18 @@ const button = (wrapper, text) => wrapper.findAll('button').find((b) => b.text()
 beforeEach(() => vi.clearAllMocks())
 
 describe('ProjectImport', () => {
+  it('a switch drops a preview checked against the old tenant', async () => {
+    const { session: live } = await import('../src/auth/session.js')
+    api.post.mockResolvedValueOnce({ dry_run: true, created: 0, rows: ROWS })
+    const wrapper = await opened()
+    await pick(wrapper, 'name\nApollo\nZeus\n')
+    expect(wrapper.find('[data-testid=import-preview]').exists()).toBe(true)
+    live.tenant = 'globex'
+    await flushPromises()
+    expect(wrapper.find('[data-testid=import-preview]').exists()).toBe(false)
+    live.tenant = 'acme'
+  })
+
   it('previews with a dry run, then imports and says so', async () => {
     api.post
       .mockResolvedValueOnce({ dry_run: true, created: 0, rows: ROWS })

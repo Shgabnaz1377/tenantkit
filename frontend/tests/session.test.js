@@ -652,6 +652,375 @@ describe('fixes from a bug hunt', () => {
     expect(s.session.flash).toBe("Not done in Acme: Unknown tenant 'acme'.")
   })
 
+  it('a switch answered after signing out in another tab does not sign back in', async () => {
+    let s
+    s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, SESSION),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/refresh/': () => {
+        localStorage.removeItem('tenantkit.session')
+        window.dispatchEvent(
+          new StorageEvent('storage', { key: 'tenantkit.session', newValue: null }),
+        )
+        return jsonResponse(200, GLOBEX)
+      },
+    })
+    await s.login('alice', 'pw')
+    await expect(s.switchTenant('globex')).rejects.toThrow('did not switch')
+    expect(s.session.refresh).toBe(null)
+    expect(localStorage.getItem('tenantkit.session')).toBe(null)
+  })
+
+  it('recovery codes answered after another person signed in here are not handed over', async () => {
+    let s
+    s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/2fa/recovery-codes/': () => {
+        const bob = JSON.stringify({
+          ...SESSION,
+          refresh: 'ref-bob',
+          tenant: 'acme',
+          user: { id: 99, username: 'bob' },
+        })
+        localStorage.setItem('tenantkit.session', bob)
+        window.dispatchEvent(
+          new StorageEvent('storage', { key: 'tenantkit.session', newValue: bob }),
+        )
+        return jsonResponse(200, { recovery_codes: ['aaaa-bbbb'] })
+      },
+    })
+    await s.login('alice', 'pw')
+    // Not shown to bob, and said in words about no account.
+    await expect(s.newRecoveryCodes('pw', '123456')).rejects.toThrow('session here changed')
+  })
+
+  it('an account delete answered after another person signed in leaves them signed in', async () => {
+    let s
+    s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/account/delete/': () => {
+        const bob = JSON.stringify({
+          ...SESSION,
+          refresh: 'ref-bob',
+          tenant: 'acme',
+          user: { id: 99, username: 'bob' },
+        })
+        localStorage.setItem('tenantkit.session', bob)
+        window.dispatchEvent(
+          new StorageEvent('storage', { key: 'tenantkit.session', newValue: bob }),
+        )
+        return jsonResponse(200, { closed_tenants: [] })
+      },
+    })
+    await s.login('alice', 'pw')
+    expect(await s.deleteAccount('pw', '')).toBe(null)
+    expect(s.session.refresh).toBe('ref-bob')
+  })
+
+  it('leaving a tenant while another tab signs in again still moves out of it', async () => {
+    let s
+    let asks = 0
+    s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/refresh/': (body) => {
+        asks += 1
+        if (asks === 1) {
+          // Tab 2 signed in again (same person, same tenant) while this was out.
+          const newer = JSON.stringify({
+            ...SESSION,
+            refresh: 'ref-2',
+            tenant: 'acme',
+            user: ALICE,
+          })
+          localStorage.setItem('tenantkit.session', newer)
+          window.dispatchEvent(
+            new StorageEvent('storage', { key: 'tenantkit.session', newValue: newer }),
+          )
+          return jsonResponse(401, { detail: 'Token is blacklisted' })
+        }
+        expect(body.refresh).toBe('ref-2')
+        return jsonResponse(200, { ...SESSION, refresh: 'ref-2', tenant: SESSION.tenants[1] })
+      },
+    })
+    await s.login('alice', 'pw')
+    expect(await s.afterLeavingTenant()).toBe('globex')
+    expect(asks).toBe(2)
+  })
+
+  it('an account delete answered after a sign-out still counts as done', async () => {
+    let s
+    s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/account/delete/': () => {
+        localStorage.removeItem('tenantkit.session')
+        window.dispatchEvent(
+          new StorageEvent('storage', { key: 'tenantkit.session', newValue: null }),
+        )
+        return jsonResponse(200, { closed_tenants: ['acme'] })
+      },
+    })
+    await s.login('alice', 'pw')
+    expect(await s.deleteAccount('pw', '')).toEqual(['acme'])
+  })
+
+  it('a switch while another tab signs in again asks again with the new token', async () => {
+    let s
+    const sent = []
+    s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/refresh/': (body) => {
+        sent.push(body.refresh)
+        if (sent.length === 1) {
+          const newer = JSON.stringify({
+            ...SESSION,
+            refresh: 'ref-2',
+            tenant: 'acme',
+            user: ALICE,
+          })
+          localStorage.setItem('tenantkit.session', newer)
+          window.dispatchEvent(
+            new StorageEvent('storage', { key: 'tenantkit.session', newValue: newer }),
+          )
+        }
+        return jsonResponse(200, { ...SESSION, refresh: body.refresh, tenant: SESSION.tenants[1] })
+      },
+    })
+    await s.login('alice', 'pw')
+    await s.switchTenant('globex')
+    expect(sent).toEqual(['ref-1', 'ref-2'])
+    expect(s.session.tenant).toBe('globex')
+    expect(s.session.refresh).toBe('ref-2')
+  })
+
+  it('a change blocked by a tenant now asking for two-factor is reported once', async () => {
+    const s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'PATCH /api/projects/1/': jsonResponse(401, { detail: 'Token expired.' }),
+      'POST /api/auth/refresh/': (body) =>
+        body.tenant === 'acme'
+          ? jsonResponse(403, {
+              detail: 'Acme asks every member to use two-factor sign-in.',
+              code: 'two_factor_required',
+              tenant: 'acme',
+            })
+          : jsonResponse(200, { ...SESSION, tenant: SESSION.tenants[1] }),
+    })
+    await s.login('alice', 'pw')
+    await expect(s.api.patch('/projects/1/', {})).rejects.toThrow()
+    expect(s.session.flash).toBe(
+      'This page moved away from that tenant while this was being sent, so it was not done.',
+    )
+  })
+
+  it('a switch refused for a token another tab replaced asks again with the new one', async () => {
+    let s
+    const sent = []
+    s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/refresh/': (body) => {
+        sent.push(body.refresh)
+        if (sent.length === 1) {
+          const newer = JSON.stringify({
+            ...SESSION,
+            refresh: 'ref-2',
+            tenant: 'acme',
+            user: ALICE,
+          })
+          localStorage.setItem('tenantkit.session', newer)
+          window.dispatchEvent(
+            new StorageEvent('storage', { key: 'tenantkit.session', newValue: newer }),
+          )
+          return jsonResponse(401, { detail: 'Token is blacklisted' })
+        }
+        return jsonResponse(200, { ...SESSION, refresh: 'ref-2', tenant: SESSION.tenants[1] })
+      },
+    })
+    await s.login('alice', 'pw')
+    await s.switchTenant('globex')
+    expect(sent).toEqual(['ref-1', 'ref-2'])
+    expect(s.session.tenant).toBe('globex')
+  })
+
+  it('two changes blocked at once by a tenant asking for two-factor are both reported', async () => {
+    const s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'PATCH /api/projects/1/': jsonResponse(401, { detail: 'Token expired.' }),
+      'PATCH /api/projects/2/': jsonResponse(401, { detail: 'Token expired.' }),
+      'POST /api/auth/refresh/': (body) =>
+        body.tenant === 'acme'
+          ? jsonResponse(403, {
+              detail: 'Acme asks every member to use two-factor sign-in.',
+              code: 'two_factor_required',
+              tenant: 'acme',
+            })
+          : jsonResponse(200, { ...SESSION, tenant: SESSION.tenants[1] }),
+    })
+    await s.login('alice', 'pw')
+    const results = await Promise.allSettled([
+      s.api.patch('/projects/1/', {}),
+      s.api.patch('/projects/2/', {}),
+    ])
+    expect(results.map((r) => r.reason?.data?.code)).toEqual(['tenant_changed', 'tenant_changed'])
+    // Said once: both were cut off the same way.
+    expect(s.session.flash).toBe(
+      'This page moved away from that tenant while this was being sent, so it was not done.',
+    )
+  })
+
+  it('a leave whose new tenant is closed too does not wait on itself', async () => {
+    const s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': (body, init) =>
+        init.headers['X-Tenant'] === 'globex'
+          ? jsonResponse(404, { detail: "Unknown tenant 'globex'.", code: 'unknown_tenant' })
+          : jsonResponse(200, THEME),
+      'GET /api/projects/': jsonResponse(403, {
+        detail: 'Acme asks every member to use two-factor sign-in.',
+        code: 'two_factor_required',
+        tenant: 'acme',
+      }),
+      'POST /api/auth/refresh/': jsonResponse(200, { ...SESSION, tenant: SESSION.tenants[1] }),
+    })
+    await s.login('alice', 'pw')
+    const settled = await Promise.race([
+      s.api.get('/projects/').then(
+        () => 'done',
+        () => 'done',
+      ),
+      new Promise((resolve) => setTimeout(() => resolve('hung'), 500)),
+    ])
+    expect(settled).toBe('done')
+  })
+
+  it('leaving while another tab keeps signing in again still moves out in the end', async () => {
+    let s
+    let asks = 0
+    s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/refresh/': () => {
+        asks += 1
+        if (asks <= 3) {
+          // Each try loses to a newer session saved by another tab.
+          const newer = JSON.stringify({
+            ...SESSION,
+            refresh: `ref-${asks + 1}`,
+            tenant: 'acme',
+            user: ALICE,
+          })
+          localStorage.setItem('tenantkit.session', newer)
+          window.dispatchEvent(
+            new StorageEvent('storage', { key: 'tenantkit.session', newValue: newer }),
+          )
+          return jsonResponse(401, { detail: 'Token is blacklisted' })
+        }
+        return jsonResponse(200, { ...SESSION, refresh: 'ref-4', tenant: SESSION.tenants[1] })
+      },
+    })
+    await s.login('alice', 'pw')
+    expect(await s.afterLeavingTenant()).toBe('globex')
+    expect(s.session.tenant).toBe('globex')
+  })
+
+  it('an account delete answered after the same person signed in again ends the session', async () => {
+    let s
+    s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/account/delete/': () => {
+        // Signed out, then alice signed in again, in another tab.
+        localStorage.removeItem('tenantkit.session')
+        window.dispatchEvent(
+          new StorageEvent('storage', { key: 'tenantkit.session', newValue: null }),
+        )
+        const again = JSON.stringify({ ...SESSION, refresh: 'ref-2', tenant: 'acme', user: ALICE })
+        localStorage.setItem('tenantkit.session', again)
+        window.dispatchEvent(
+          new StorageEvent('storage', { key: 'tenantkit.session', newValue: again }),
+        )
+        return jsonResponse(200, { closed_tenants: [] })
+      },
+    })
+    await s.login('alice', 'pw')
+    expect(await s.deleteAccount('pw', '')).toEqual([])
+    expect(s.session.refresh).toBe(null)
+  })
+
+  it('recovery codes answered after a sign-out are still handed over', async () => {
+    let s
+    s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/2fa/recovery-codes/': () => {
+        localStorage.removeItem('tenantkit.session')
+        window.dispatchEvent(
+          new StorageEvent('storage', { key: 'tenantkit.session', newValue: null }),
+        )
+        return jsonResponse(200, { recovery_codes: ['aaaa-bbbb'] })
+      },
+    })
+    await s.login('alice', 'pw')
+    // The old codes are gone already: these are the only ones.
+    expect(await s.newRecoveryCodes('pw', '123456')).toEqual(['aaaa-bbbb'])
+  })
+
+  it('a move made with an older token gets its access token from the newer one', async () => {
+    let s
+    const sent = []
+    s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/refresh/': (body) => {
+        sent.push(body)
+        if (!body.tenant) {
+          // Each move out loses to a newer session saved by another tab.
+          const newer = JSON.stringify({
+            ...SESSION,
+            refresh: `ref-${sent.length + 1}`,
+            tenant: 'acme',
+            user: ALICE,
+          })
+          localStorage.setItem('tenantkit.session', newer)
+          window.dispatchEvent(
+            new StorageEvent('storage', { key: 'tenantkit.session', newValue: newer }),
+          )
+          return jsonResponse(200, { access: 'acc-old', tenant: SESSION.tenants[1] })
+        }
+        return jsonResponse(200, { access: 'acc-new', tenant: SESSION.tenants[1] })
+      },
+    })
+    await s.login('alice', 'pw')
+    expect(await s.afterLeavingTenant()).toBe('globex')
+    await vi.waitFor(() => expect(s.session.access).toBe('acc-new'))
+    expect(sent.at(-1)).toEqual({ refresh: s.session.refresh, tenant: 'globex' })
+  })
+
+  it('a server error after leaving a tenant keeps the session, in no tenant', async () => {
+    let signedOut = false
+    const s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/refresh/': jsonResponse(503, { detail: 'Try again.' }),
+      'POST /api/auth/logout/': () => {
+        signedOut = true
+        return jsonResponse(204, null)
+      },
+    })
+    await s.login('alice', 'pw')
+    expect(await s.afterLeavingTenant()).toBe(null)
+    expect(signedOut).toBe(false)
+    expect(s.session.refresh).toBe('ref-1')
+    expect(s.session.tenant).toBe(null)
+  })
+
   it('refreshing and switching name the tenant in the body only', async () => {
     const s = await freshSession({
       'POST /api/auth/login/': jsonResponse(200, SESSION),
@@ -803,7 +1172,7 @@ describe('fixes from the second pass', () => {
     })
     await s.login('alice', 'pw')
     await s.api.post('/invitations/', { user: 'bob' })
-    expect(s.session.flash).toBe('Done in Acme, after this page moved to another tenant.')
+    expect(s.session.flash).toBe('Done in Acme, after this page moved away from it.')
   })
 
   it('a change that finishes after another tab switched tenant is reported page-wide', async () => {
@@ -828,9 +1197,7 @@ describe('fixes from the second pass', () => {
     await s.login('alice', 'pw')
     await expect(s.api.post('/invitations/', { user: 'bob' })).rejects.toThrow()
     expect(s.session.tenant).toBe('globex')
-    expect(s.session.flash).toBe(
-      'In Acme, after this page moved to another tenant: Already invited.',
-    )
+    expect(s.session.flash).toBe('In Acme, after this page moved away from it: Already invited.')
   })
 
   it('a move another tab made is reported in words true whatever it did', async () => {
@@ -857,7 +1224,7 @@ describe('fixes from the second pass', () => {
     await s.api.post('/projects/', { name: 'x' })
     expect(s.session.tenant).toBe('globex')
     // Not "you switched": the user did nothing here.
-    expect(s.session.flash).toBe('Done in Acme, after this page moved to another tenant.')
+    expect(s.session.flash).toBe('Done in Acme, after this page moved away from it.')
   })
 
   it('a request whose refresh lost to another tab’s new session is sent again with it', async () => {
@@ -965,9 +1332,7 @@ describe('fixes from the second pass', () => {
     await s.api.post('/invitations/', { user: 'bob' }).catch(() => {})
     release()
     await creating
-    expect(s.session.flash).toBe(
-      'In Acme, after this page moved to another tenant: Already invited.',
-    )
+    expect(s.session.flash).toBe('In Acme, after this page moved away from it: Already invited.')
   })
 
   it('late secrets are all kept, and none outlives the session', async () => {

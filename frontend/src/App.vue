@@ -126,7 +126,8 @@ async function onLogout() {
   >
     <p>
       <strong>{{ kept.what }} for {{ kept.tenantName }}.</strong>
-      It came back after this page moved to another tenant. Copy it now: it won't be shown again.
+      It came back after this page moved away from that tenant. Copy it now: it won't be shown
+      again.
     </p>
     <p>
       <code class="secret" data-testid="keepsake-value">{{ kept.value }}</code>
@@ -140,6 +141,14 @@ async function onLogout() {
     <button class="button button--ghost" type="button" @click="dismissFlash">Dismiss</button>
   </p>
   <main class="page">
-    <RouterView />
+    <!-- Another person's session taken up: every page starts afresh, holding nothing
+         typed or shown for the one before. Not the pages opened from an email link,
+         which spend their one-time token when they open. -->
+    <RouterView v-slot="{ Component, route: shown }">
+      <component
+        :is="Component"
+        :key="shown.meta.open || shown.meta.public ? 'link' : session.personKey"
+      />
+    </RouterView>
   </main>
 </template>

@@ -5,7 +5,15 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 const s = vi.hoisted(() => ({ finishLogout: null }))
 vi.mock('../src/auth/session.js', async () => {
   const { reactive } = await import('vue')
-  const session = reactive({ refresh: 'r', tenant: 'acme', theme: {}, unread: 0, tenants: [] })
+  const session = reactive({
+    refresh: 'r',
+    tenant: 'acme',
+    theme: {},
+    unread: 0,
+    tenants: [],
+    sessionId: 0,
+    personKey: 0,
+  })
   return {
     session,
     isAuthenticated: () => Boolean(session.refresh),
@@ -61,6 +69,33 @@ function routerWith() {
 }
 
 describe('App', () => {
+  it('keeps a page opened from an email link, and a page across a sign-out', async () => {
+    const { session } = await import('../src/auth/session.js')
+    const router = routerWith()
+    router.push('/reset-password')
+    await router.isReady()
+    const wrapper = mount(App, { global: { plugins: [router] } })
+    await flushPromises()
+    const before = wrapper.find('main p').element
+    session.personKey += 1 // Its one-time token is spent: it must not open again.
+    session.sessionId += 1
+    await flushPromises()
+    expect(wrapper.find('main p').element).toBe(before)
+  })
+
+  it('starts the page afresh when another session takes over the tab', async () => {
+    const { session } = await import('../src/auth/session.js')
+    const router = routerWith()
+    router.push('/account')
+    await router.isReady()
+    const wrapper = mount(App, { global: { plugins: [router] } })
+    await flushPromises()
+    const before = wrapper.find('main p').element
+    session.personKey += 1 // Another person's session was taken up.
+    await flushPromises()
+    expect(wrapper.find('main p').element).not.toBe(before)
+  })
+
   it('shows a secret that came back after a switch until it is dismissed', async () => {
     const { session } = await import('../src/auth/session.js')
     const router = routerWith()

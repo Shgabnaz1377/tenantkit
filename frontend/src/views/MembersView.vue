@@ -141,8 +141,11 @@ async function remove(member) {
   error.value = ''
   const slug = session.tenant
   const switches = session.switches
+  const sessionId = session.sessionId
   try {
     await api.delete(`/members/${member.id}/`)
+    // Signed out, or another person's session taken up here: nothing to move.
+    if (sessionId !== session.sessionId) return
     if (slug !== session.tenant) {
       // Moved meanwhile: the session is elsewhere already; just drop the tenant left.
       await loadTenants()
@@ -153,6 +156,10 @@ async function remove(member) {
       return
     }
     const next = await afterLeavingTenant()
+    // Another person's page by now (a sign-out here, from the tenant's own
+    // subdomain, still goes on to the login page).
+    if (sessionId !== session.sessionId && session.refresh) return
+    if (session.switches !== switches) return // Switched meanwhile: they're busy there.
     if (!session.access) {
       // Left from the tenant's own subdomain: signed out here, see the main site.
       router.push({ name: 'login', query: { left: slug } })

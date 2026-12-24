@@ -133,15 +133,12 @@ describe('fieldErrors', () => {
   it('does not retry in another tenant after a switch during the refresh', async () => {
     const onError = vi.fn()
     let tenant = 'acme'
-    let switches = 0
     const fetchImpl = vi.fn().mockResolvedValue(jsonResponse(401, {}))
     const api = createApiClient({
       getAccessToken: () => 'tok',
       getTenant: () => tenant,
-      getSwitches: () => switches,
       onUnauthorized: async () => {
         tenant = 'globex' // The user switched while the token was refreshed.
-        switches += 1
         return true
       },
       onError,
@@ -158,17 +155,14 @@ describe('fieldErrors', () => {
 
   it('does not refresh for a request whose tenant was already left', async () => {
     let tenant = 'acme'
-    let switches = 0
     const onUnauthorized = vi.fn(async () => true)
     const fetchImpl = vi.fn(async () => {
       tenant = 'globex' // Switched while the request was out.
-      switches += 1
       return jsonResponse(401, {})
     })
     const api = createApiClient({
       getAccessToken: () => 'tok',
       getTenant: () => tenant,
-      getSwitches: () => switches,
       onUnauthorized,
       fetchImpl,
     })
@@ -182,18 +176,15 @@ describe('fieldErrors', () => {
 
   it('reports a change that finishes after its tenant was left, not a read', async () => {
     let tenant = 'acme'
-    let switches = 0
     const settled = vi.fn()
     const fetchImpl = vi.fn(async (url) => {
       tenant = 'globex'
-      switches += 1
       return url.startsWith('/api/bad')
         ? jsonResponse(400, { detail: 'No.' })
         : jsonResponse(200, {})
     })
     const api = createApiClient({
       getTenant: () => tenant,
-      getSwitches: () => switches,
       onSettledElsewhere: settled,
       fetchImpl,
     })
@@ -210,16 +201,18 @@ describe('fieldErrors', () => {
     )
   })
 
-  it('says nothing when the session moved on its own (signed out, say)', async () => {
+  it('says nothing when the session ended meanwhile (signed out, say)', async () => {
     let tenant = 'acme'
+    let sessionId = 0
     const settled = vi.fn()
     const onError = vi.fn()
     const api = createApiClient({
       getAccessToken: () => 'tok',
       getTenant: () => tenant,
-      getSwitches: () => 0,
+      getSessionId: () => sessionId,
       onUnauthorized: async () => {
         tenant = null // The refresh token was dead: signed out.
+        sessionId += 1
         return false
       },
       onSettledElsewhere: settled,
@@ -233,16 +226,13 @@ describe('fieldErrors', () => {
 
   it('a request sent in no tenant is not "elsewhere" once a tenant is entered', async () => {
     let tenant = null
-    let switches = 0
     const settled = vi.fn()
     const api = createApiClient({
       getAccessToken: () => 'tok',
       getTenant: () => tenant,
-      getSwitches: () => switches,
       onSettledElsewhere: settled,
       fetchImpl: vi.fn(async () => {
         tenant = 'acme' // Entered a tenant (accepting an invitation) meanwhile.
-        switches += 1
         return jsonResponse(200, {})
       }),
     })
@@ -265,22 +255,54 @@ describe('fieldErrors', () => {
     expect(onUnauthorized).toHaveBeenCalledWith({ pinned: false })
   })
 
+  it('reports a change finished after the session moved on its own (removed, say)', async () => {
+    let tenant = 'acme'
+    const settled = vi.fn()
+    const api = createApiClient({
+      getAccessToken: () => 'tok',
+      getTenant: () => tenant,
+      onSettledElsewhere: settled,
+      fetchImpl: vi.fn(async () => {
+        tenant = 'globex' // Removed from acme meanwhile: moved, no switch.
+        return jsonResponse(400, { detail: 'No.' })
+      }),
+    })
+    await expect(api.post('/api-keys/', {})).rejects.toThrow('No.')
+    expect(settled).toHaveBeenCalledWith(expect.objectContaining({ tenant: 'acme' }))
+  })
+
+  it('a change refused by a dead token after being removed says it was not done', async () => {
+    let tenant = 'acme'
+    const onError = vi.fn()
+    const api = createApiClient({
+      getAccessToken: () => 'tok',
+      getTenant: () => tenant,
+      onUnauthorized: async () => {
+        tenant = 'globex' // Removed from acme: the refresh moved the session on.
+        return false
+      },
+      onError,
+      fetchImpl: vi.fn(async () => jsonResponse(401, { detail: 'Given token not valid' })),
+    })
+    await expect(api.post('/projects/', {})).rejects.toMatchObject({
+      data: { code: 'tenant_changed' },
+    })
+    expect(onError.mock.calls[0][0].message).not.toContain('token')
+  })
+
   it('says nothing to a session that began after the request was sent', async () => {
     let tenant = 'acme'
-    let switches = 0
     let sessionId = 0
     const settled = vi.fn()
     const api = createApiClient({
       getAccessToken: () => 'tok',
       getTenant: () => tenant,
-      getSwitches: () => switches,
       getSessionId: () => sessionId,
       onSettledElsewhere: settled,
       fetchImpl: vi.fn(async () => {
         // Signed out, and someone else signed in and switched, before the answer.
         sessionId += 1
         tenant = 'globex'
-        switches += 1
         return jsonResponse(201, {})
       }),
     })

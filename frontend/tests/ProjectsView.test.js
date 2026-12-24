@@ -734,7 +734,7 @@ describe('ProjectsView', () => {
       await flushPromises()
       expect(session.session.tenant).toBe('globex')
       expect(wrapper.find('[data-testid=copied]').exists()).toBe(false)
-      expect(session.session.flash).toBe('Done in Acme, after this page moved to another tenant.')
+      expect(session.session.flash).toBe('Done in Acme, after this page moved away from it.')
     } finally {
       whileDuplicating = async () => {}
     }

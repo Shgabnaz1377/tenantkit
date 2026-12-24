@@ -61,6 +61,9 @@ const state = reactive({
   keepsakes: [],
   // Goes up when the session ends or another person's is taken up (see sessionId).
   sessionId: 0,
+  // Goes up only when another person's session is taken up: pages start afresh
+  // then (App.vue). A sign-out goes to the login page anyway.
+  personKey: 0,
   // Goes up when this tab moves to another tenant by the user's switch here, or by
   // taking up another tab's session; views read it to tell a switch from other
   // moves. Moves this tab makes on its own (signed out, removed) don't count.
@@ -185,7 +188,10 @@ function isTwoFactorRefusal(error) {
 let leaving = null
 async function leaveBlockedTenant() {
   // Several requests can be refused at once: leave once (and never wait on ourselves).
-  if (!state.tenant || leaving) return false
+  // A second refusal waits for the leave under way, so its request sees the move
+  // (and is reported as cut off by it, see the API client).
+  if (leaving) return leaving.then(() => false)
+  if (!state.tenant) return false
   leaving = refreshWithoutTenant().finally(() => {
     leaving = null
   })
@@ -210,17 +216,27 @@ async function refreshWithoutTenant(tries = 3) {
       { auth: false, tenant: false, retry: false },
     )
     if (renewed()) return refreshWithoutTenant(tries - 1)
-    // Moved meanwhile (a switch, say), or another session taken up (another
-    // person's, or a newer one of this person's): applying this would undo that.
-    if (state.tenant !== tenant || state.sessionId !== sessionId || state.refresh !== refresh) {
-      return false
-    }
-    applySession(data)
+    // Moved meanwhile (a switch, say), or another person's session taken up:
+    // applying this would undo that.
+    if (state.tenant !== tenant || state.sessionId !== sessionId) return false
+    applySession(withoutOlderToken(data, refresh))
     await loadTheme()
     return true
   } catch {
     return renewed() ? refreshWithoutTenant(tries - 1) : false
   }
+}
+
+/**
+ * An answer to a refresh sent with ``sent``, minus its refresh token when a newer
+ * one was taken up meanwhile (the same person signed in again in another tab):
+ * the move it makes still applies, the newer token stays.
+ */
+function withoutOlderToken(data, sent) {
+  if (state.refresh === sent) return data
+  // eslint-disable-next-line no-unused-vars
+  const { refresh: _older, ...rest } = data
+  return rest
 }
 
 /** Tenants this user can't open until they turn on two-factor sign-in. */
@@ -248,7 +264,10 @@ function adoptStored() {
   if (!stored.refresh || stored.refresh === state.refresh) return false
   const before = state.tenant
   // Another person's session: what this one was shown is not theirs to see.
-  if ((stored.user?.id ?? null) !== (state.user?.id ?? null)) clearNotices()
+  if ((stored.user?.id ?? null) !== (state.user?.id ?? null)) {
+    clearNotices()
+    state.personKey += 1
+  }
   Object.assign(state, {
     access: stored.access ?? null,
     refresh: stored.refresh,
@@ -350,6 +369,7 @@ async function paintTheme(ticket) {
 
 /** Add a failure to the page-wide message, keeping any failure already there. */
 function sayFailed(text) {
+  if (state.flashFailed && state.flash.includes(text)) return // Said already.
   state.flash = state.flashFailed && state.flash ? `${state.flash} ${text}` : text
   state.flashFailed = true
 }
@@ -512,13 +532,20 @@ export async function switchTenant(slug, tries = 3) {
   }
   const body = { refresh: state.refresh, tenant: slug }
   const { sessionId, refresh } = state
-  // Throws (403) if the user is not a member: the current session stays untouched.
-  const data = await api.post('/auth/refresh/', body, { auth: false, retry: false, tenant: false })
+  const renewed = () =>
+    state.refresh && sessionId === state.sessionId && state.refresh !== refresh && tries > 1
+  let data
+  try {
+    // Throws (403) if the user is not a member: the current session stays untouched.
+    data = await api.post('/auth/refresh/', body, { auth: false, retry: false, tenant: false })
+  } catch (error) {
+    // Refused for the old token (another tab of this person signed in again).
+    if (renewed()) return switchTenant(slug, tries - 1)
+    throw error
+  }
   // Only the token changed (this person signed in again in another tab): ask again
   // with it, a few times at most.
-  if (state.refresh && sessionId === state.sessionId && state.refresh !== refresh && tries > 1) {
-    return switchTenant(slug, tries - 1)
-  }
+  if (renewed()) return switchTenant(slug, tries - 1)
   // Signed out meanwhile (another tab, say), or another person signed in: applying
   // this would sign back in, or write over their session.
   if (!state.refresh || sessionId !== state.sessionId || state.refresh !== refresh) {
@@ -579,8 +606,8 @@ export async function afterLeavingTenant(tries = 3) {
     return null
   }
   const { tenant, sessionId, refresh } = state
-  const moved = () =>
-    state.tenant !== tenant || state.sessionId !== sessionId || state.refresh !== refresh
+  // Moved meanwhile (a switch, say), or another person's session taken up.
+  const moved = () => state.tenant !== tenant || state.sessionId !== sessionId
   // Only the token changed (this person signed in again in another tab): still in
   // the tenant just left, so ask again with the new token (a few times at most).
   const renewed = () =>
@@ -596,14 +623,16 @@ export async function afterLeavingTenant(tries = 3) {
       { auth: false, tenant: false, retry: false },
     )
     if (renewed()) return afterLeavingTenant(tries - 1)
-    // Moved meanwhile (a switch, say), or another person's session taken up: stay.
-    if (moved()) return state.tenant
-    applySession(data)
+    if (moved()) return state.tenant // Stay there.
+    applySession(withoutOlderToken(data, refresh))
     await loadTheme()
     return state.tenant
   } catch {
     if (renewed()) return afterLeavingTenant(tries - 1)
     if (moved()) return state.tenant
+    // Refused for an older token, tries used up: the newer session stays; the
+    // next request it makes for the tenant left moves it out (403).
+    if (state.refresh !== refresh) return null
     await logout()
     return null
   }

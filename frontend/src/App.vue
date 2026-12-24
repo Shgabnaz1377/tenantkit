@@ -141,8 +141,14 @@ async function onLogout() {
     <button class="button button--ghost" type="button" @click="dismissFlash">Dismiss</button>
   </p>
   <main class="page">
-    <!-- Another person, or signed out: every page starts afresh, holding nothing
-         typed or shown for the session before. -->
-    <RouterView :key="session.sessionId" />
+    <!-- Another person's session taken up: every page starts afresh, holding nothing
+         typed or shown for the one before. Not the pages opened from an email link,
+         which spend their one-time token when they open. -->
+    <RouterView v-slot="{ Component, route: shown }">
+      <component
+        :is="Component"
+        :key="shown.meta.open || shown.meta.public ? 'link' : session.personKey"
+      />
+    </RouterView>
   </main>
 </template>

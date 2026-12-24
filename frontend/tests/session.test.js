@@ -818,6 +818,63 @@ describe('fixes from a bug hunt', () => {
     )
   })
 
+  it('a switch refused for a token another tab replaced asks again with the new one', async () => {
+    let s
+    const sent = []
+    s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/refresh/': (body) => {
+        sent.push(body.refresh)
+        if (sent.length === 1) {
+          const newer = JSON.stringify({
+            ...SESSION,
+            refresh: 'ref-2',
+            tenant: 'acme',
+            user: ALICE,
+          })
+          localStorage.setItem('tenantkit.session', newer)
+          window.dispatchEvent(
+            new StorageEvent('storage', { key: 'tenantkit.session', newValue: newer }),
+          )
+          return jsonResponse(401, { detail: 'Token is blacklisted' })
+        }
+        return jsonResponse(200, { ...SESSION, refresh: 'ref-2', tenant: SESSION.tenants[1] })
+      },
+    })
+    await s.login('alice', 'pw')
+    await s.switchTenant('globex')
+    expect(sent).toEqual(['ref-1', 'ref-2'])
+    expect(s.session.tenant).toBe('globex')
+  })
+
+  it('two changes blocked at once by a tenant asking for two-factor are both reported', async () => {
+    const s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'PATCH /api/projects/1/': jsonResponse(401, { detail: 'Token expired.' }),
+      'PATCH /api/projects/2/': jsonResponse(401, { detail: 'Token expired.' }),
+      'POST /api/auth/refresh/': (body) =>
+        body.tenant === 'acme'
+          ? jsonResponse(403, {
+              detail: 'Acme asks every member to use two-factor sign-in.',
+              code: 'two_factor_required',
+              tenant: 'acme',
+            })
+          : jsonResponse(200, { ...SESSION, tenant: SESSION.tenants[1] }),
+    })
+    await s.login('alice', 'pw')
+    const results = await Promise.allSettled([
+      s.api.patch('/projects/1/', {}),
+      s.api.patch('/projects/2/', {}),
+    ])
+    expect(results.map((r) => r.reason?.data?.code)).toEqual(['tenant_changed', 'tenant_changed'])
+    // Said once: both were cut off the same way.
+    expect(s.session.flash).toBe(
+      'This page moved away from that tenant while this was being sent, so it was not done.',
+    )
+  })
+
   it('refreshing and switching name the tenant in the body only', async () => {
     const s = await freshSession({
       'POST /api/auth/login/': jsonResponse(200, SESSION),

@@ -1261,6 +1261,9 @@ CI (`.github/workflows/ci.yml`) runs ruff, the backend suite against both SQLite
 PostgreSQL 16 (with a 95% coverage floor on the PostgreSQL run), a migrations-are-current check, OpenAPI schema
 validation, Django's deploy checks, and ESLint, Prettier, the frontend tests and the
 production build. Dependabot keeps pip, npm and GitHub Actions dependencies current.
+`.github/workflows/audit.yml` checks for known advisories every Monday, and on any change
+to the dependency files: `pip-audit` on the backend's runtime and test packages, and
+`npm audit` on the frontend's lockfile. Run it by hand from the Actions tab too.
 
 ## Extending it
 

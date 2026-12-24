@@ -162,7 +162,7 @@ class TestPolicy:
         assert len(raw_names()) == 3
 
 
-def test_failed_setting_raises_a_django_error_and_marks_the_connection(acme, monkeypatch):
+def test_failed_setting_raises_a_django_error_and_marks_the_connection(acme):
     import psycopg
     from django.db import OperationalError
 
@@ -179,12 +179,19 @@ def test_failed_setting_raises_a_django_error_and_marks_the_connection(acme, mon
         def execute(self, *args, **kwargs):
             raise psycopg.OperationalError("server closed the connection unexpectedly")
 
-    monkeypatch.setattr(connection, "connection", DeadConnection(connection.connection))
-    monkeypatch.setattr(connection, "errors_occurred", False)
-    with tenant_context(acme), pytest.raises(OperationalError):
-        raw_names()
-    # Django closes connections with errors_occurred at the end of the request.
-    assert connection.errors_occurred is True
+    # Swapped and put back here rather than with monkeypatch: the test database
+    # teardown must find the real connection, whatever order fixtures end in.
+    real = connection.connection
+    connection.connection = DeadConnection(real)
+    connection.errors_occurred = False
+    try:
+        with tenant_context(acme), pytest.raises(OperationalError):
+            raw_names()
+        # Django closes connections with errors_occurred at the end of the request.
+        assert connection.errors_occurred is True
+    finally:
+        connection.connection = real
+        connection.errors_occurred = False
 
 
 class TestChecks:

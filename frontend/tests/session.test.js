@@ -682,6 +682,52 @@ describe('fixes from a bug hunt', () => {
 })
 
 describe('fixes from the second pass', () => {
+  it('signing out on the main site drops the tenant name from the page', async () => {
+    const s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/logout/': jsonResponse(204, null),
+    })
+    await s.login('alice', 'pw')
+    expect(s.session.themeTenantName).toBe('Acme')
+    await s.logout()
+    expect(s.session.themeTenantName).toBeNull()
+    expect(document.title).toBe('tenantkit')
+  })
+
+  it('accepting an invitation on another tenant’s subdomain joins without moving', async () => {
+    const s = await freshSession({
+      'GET /api/tenant/current/': jsonResponse(200, { tenant: 'acme' }),
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, tenant: null, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/me/invitations/3/accept/': jsonResponse(200, {}),
+      'GET /api/tenants/': jsonResponse(200, SESSION.tenants),
+    })
+    await s.detectHostTenant()
+    await s.login('alice', 'pw')
+    expect(await s.acceptInvitation({ id: 3, tenant: 'globex' })).toBe(false)
+    expect(s.session.tenant).toBeNull()
+  })
+
+  it('a late theme answer for the tenant before a switch is dropped', async () => {
+    let slow
+    let calls = 0
+    const s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': () => {
+        calls += 1
+        if (calls === 2) return new Promise((resolve) => (slow = resolve))
+        return jsonResponse(200, calls === 1 ? THEME : { tenant: 'globex', tenant_name: 'Globex' })
+      },
+    })
+    await s.login('alice', 'pw')
+    const first = s.loadTheme() // Still for acme...
+    await s.loadTheme() // ...when the next one, for globex, comes back.
+    slow(jsonResponse(200, THEME))
+    await first
+    expect(s.session.themeTenantName).toBe('Globex')
+  })
+
   it('joining by link into a tenant that asks for two-factor still counts as joined', async () => {
     const s = await freshSession({
       'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),

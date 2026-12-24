@@ -238,24 +238,30 @@ export async function detectHostTenant() {
   return state.hostTenant
 }
 
+// Only the newest loadTheme() may paint: an older answer (for the tenant before a
+// switch, say) that arrives late is dropped.
+let latestTheme = 0
+
 export async function loadTheme() {
+  const ticket = ++latestTheme
   if (!state.hostTenant && !state.tenant) {
     // Main site, nobody signed in: nothing to brand, so don't ask (it would 404).
     state.theme = resolveTheme()
     state.themeTenantName = null
+    document.title = 'tenantkit'
     repaint()
     return state.theme
   }
+  let theme = null
   try {
-    const theme = await api.get('/tenant/theme/')
-    state.theme = resolveTheme(theme)
-    state.themeTenantName = theme.tenant_name
-    document.title = theme.tenant_name ? `${theme.tenant_name} · tenantkit` : 'tenantkit'
+    theme = await api.get('/tenant/theme/')
   } catch {
     // No tenant for this request (e.g. plain localhost before login): defaults.
-    state.theme = resolveTheme()
-    state.themeTenantName = null
   }
+  if (ticket !== latestTheme) return state.theme
+  state.theme = resolveTheme(theme ?? undefined)
+  state.themeTenantName = theme?.tenant_name ?? null
+  document.title = theme?.tenant_name ? `${theme.tenant_name} · tenantkit` : 'tenantkit'
   repaint()
   return state.theme
 }
@@ -399,6 +405,8 @@ export async function acceptInvitation(invitation) {
 /** Returns true when the session moved into `slug`. */
 async function enterIfTenantless(slug) {
   if (state.tenant) return false
+  // On another tenant's subdomain the switch can only be refused: stay out.
+  if (state.hostTenant && slug !== state.hostTenant) return false
   await switchTenant(slug)
   return true
 }
@@ -441,9 +449,9 @@ function clearSession() {
   state.user = null
   state.unread = 0
   persist()
-  // Back to the default theme, still light or dark as chosen.
-  state.theme = resolveTheme()
-  repaint()
+  // Back to the default theme, still light or dark as chosen; on a tenant's
+  // subdomain, back to that tenant's (its login page is still branded).
+  void loadTheme()
 }
 
 /**

@@ -7,6 +7,7 @@ import ProjectImport from '../components/ProjectImport.vue'
 import ProjectComments from '../components/ProjectComments.vue'
 import ProjectHistory from '../components/ProjectHistory.vue'
 import { dueWords } from '../util/dueDate.js'
+import { downloadBlob, today } from '../util/download.js'
 
 const STATUSES = ['active', 'done', 'archived']
 const capitalize = (text) => text.charAt(0).toUpperCase() + text.slice(1)
@@ -67,16 +68,39 @@ const pageCount = computed(() => Math.max(1, Math.ceil(count.value / PAGE_SIZE))
 // latest request may update the list.
 let latest = 0
 
+/** The list's filters and order, as query parameters (no page). */
+function filters() {
+  const params = new URLSearchParams({ ordering: ordering.value })
+  if (filter.value) params.set('status', filter.value)
+  if (due.value) params.set('due', due.value)
+  if (owner.value) params.set('owner', owner.value)
+  if (search.value.trim()) params.set('search', search.value.trim())
+  return params
+}
+
+const downloading = ref(false)
+
+/** Every project the list shows (all pages), as CSV the importer takes back. */
+async function downloadCsv() {
+  downloading.value = true
+  error.value = ''
+  try {
+    const file = await api.get(`/projects/export/?${filters()}`, { blob: true })
+    downloadBlob(file, `${session.tenant}-projects-${today()}.csv`)
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    downloading.value = false
+  }
+}
+
 async function load() {
   const ticket = ++latest
   loading.value = true
   error.value = ''
   try {
-    const params = new URLSearchParams({ page: String(page.value), ordering: ordering.value })
-    if (filter.value) params.set('status', filter.value)
-    if (due.value) params.set('due', due.value)
-    if (owner.value) params.set('owner', owner.value)
-    if (search.value.trim()) params.set('search', search.value.trim())
+    const params = filters()
+    params.set('page', String(page.value))
     const data = await api.get(`/projects/?${params}`)
     if (ticket !== latest) return
     projects.value = data.results
@@ -487,7 +511,16 @@ watch([filter, due, owner, ordering], restart)
       </label>
       <button class="button" type="submit">Add</button>
     </form>
-    <ProjectImport @imported="restart" />
+    <ProjectImport @imported="restart">
+      <button
+        class="button button--ghost"
+        type="button"
+        :disabled="downloading || !count"
+        @click="downloadCsv"
+      >
+        {{ downloading ? 'Preparing…' : 'Download CSV' }}
+      </button>
+    </ProjectImport>
 
     <p
       v-if="owner && owner !== session.user?.username"

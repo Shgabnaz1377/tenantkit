@@ -47,6 +47,7 @@ class TestImport:
                     "description": "",
                     "status": "active",
                     "due_on": "",
+                    "owner": "",
                     "errors": [],
                 }
             ],

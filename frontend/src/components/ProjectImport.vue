@@ -65,13 +65,16 @@ async function importAll() {
     <button class="button button--ghost" type="button" :aria-expanded="open" @click="open = !open">
       Import CSV
     </button>
+    <!-- Room beside the button, e.g. for a download. -->
+    <slot />
     <p v-if="done" class="notice" role="status" data-testid="import-done">{{ done }}</p>
     <section v-if="open" class="panel" aria-label="Import projects">
       <p class="muted small">
         A CSV file whose first line names the columns: <code>name</code>, and optionally
-        <code>description</code>, <code>status</code> (active, done or archived) and
-        <code>due_on</code> (a date like 2027-03-31). Nothing is made until you confirm, and then
-        every line or none.
+        <code>description</code>, <code>status</code> (active, done or archived),
+        <code>due_on</code> (a date like 2027-03-31) and <code>owner</code> (a member's user name;
+        you, if left out). A file from <strong>Download CSV</strong> fits as it is. Nothing is made
+        until you confirm, and then every line or none.
       </p>
       <label>
         CSV file
@@ -90,6 +93,7 @@ async function importAll() {
               <th scope="col">Name</th>
               <th scope="col">Status</th>
               <th scope="col">Due</th>
+              <th scope="col">Owner</th>
               <th scope="col">Problems</th>
             </tr>
           </thead>
@@ -99,6 +103,7 @@ async function importAll() {
               <td>{{ row.name }}</td>
               <td>{{ row.status }}</td>
               <td>{{ row.due_on || '—' }}</td>
+              <td>{{ row.owner || 'you' }}</td>
               <td>{{ row.errors.join(' ') || 'OK' }}</td>
             </tr>
           </tbody>

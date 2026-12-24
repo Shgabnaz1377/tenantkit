@@ -1,7 +1,9 @@
 """Import projects from CSV: check every row, then make all of them or none.
 
 The file needs a header row. ``name`` is required; ``description``, ``status``
-(defaults to active) and ``due_on`` (a date, YYYY-MM-DD) are optional columns. Other columns
+(defaults to active), ``due_on`` (a date, YYYY-MM-DD) and ``owner`` (a member's
+user name; defaults to whoever imports) are optional columns. The export writes
+the same columns, so an exported file can be imported again. Other columns
 are an error rather than silently dropped, so a typo in a header doesn't
 lose a column. A UTF-8 byte-order mark (as spreadsheets write) is ignored.
 """
@@ -17,9 +19,10 @@ from datetime import date
 from django.conf import settings
 from django.db.models.functions import Lower
 
+from .csv_export import unsafe
 from .models import Project
 
-COLUMNS = ("name", "description", "status", "due_on")
+COLUMNS = ("name", "description", "status", "due_on", "owner")
 NAME_MAX = Project._meta.get_field("name").max_length
 
 
@@ -34,6 +37,7 @@ class Row:
     description: str
     status: str
     due_on: str = ""
+    owner: str = ""
     errors: list[str] = field(default_factory=list)
 
     @property
@@ -51,6 +55,7 @@ class Row:
             "description": self.description,
             "status": self.status,
             "due_on": self.due_on,
+            "owner": self.owner,
             "errors": self.errors,
         }
 
@@ -69,7 +74,8 @@ def parse(text: str) -> list[Row]:
     unknown = [c for c in columns if c not in COLUMNS]
     if unknown:
         raise FileError(
-            f"Unknown column(s): {', '.join(unknown)}. Use name, description, status and due_on."
+            f"Unknown column(s): {', '.join(unknown)}. "
+            "Use name, description, status, due_on and owner."
         )
     if "name" not in columns:
         raise FileError("The first line must name the columns, and one must be 'name'.")
@@ -85,13 +91,15 @@ def parse(text: str) -> list[Row]:
             if len(rows) == limit:
                 raise FileError(f"Import at most {limit} projects at a time.")
             line = reader.line_num
-            record = dict(zip(columns, (v.strip() for v in values), strict=False))
+            cells = (unsafe(v.strip()) for v in values)
+            record = dict(zip(columns, cells, strict=False))
             row = Row(
                 line=line,
                 name=record.get("name", ""),
                 description=record.get("description", ""),
                 status=(record.get("status") or Project.Status.ACTIVE).lower(),
                 due_on=record.get("due_on", ""),
+                owner=record.get("owner", ""),
             )
             if len(values) > len(columns):
                 row.errors.append("This line has more values than there are columns.")
@@ -103,8 +111,11 @@ def parse(text: str) -> list[Row]:
     return rows
 
 
-def check(rows: list[Row]) -> bool:
-    """Add each row's errors, against the file and the live projects. True if none."""
+def check(rows: list[Row], owners: dict | None = None) -> bool:
+    """Add each row's errors, against the file and the live projects. True if none.
+
+    ``owners`` maps lower-cased user names of the tenant's active members to
+    users; a row's ``owner`` must be one of them."""
     names = Counter(row.name.lower() for row in rows if row.name)
     taken = set(
         Project.objects.annotate(lower_name=Lower("name"))
@@ -124,4 +135,6 @@ def check(rows: list[Row]) -> bool:
             row.errors.append(f"Status must be one of: {', '.join(Project.Status.values)}.")
         if row.due_on and (len(row.due_on) != 10 or row.due_date is None):
             row.errors.append("A due date must look like 2027-03-31 (year-month-day).")
+        if row.owner and row.owner.lower() not in (owners or {}):
+            row.errors.append("The owner must be an active member of this tenant.")
     return not any(row.errors for row in rows)

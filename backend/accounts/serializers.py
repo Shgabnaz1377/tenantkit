@@ -173,8 +173,10 @@ class TwoFactorLoginSerializer(serializers.Serializer):
 
     def validate(self, attrs):
         user, slug = two_factor.read_challenge(attrs["challenge"])
-        kind = two_factor.check_code(user, attrs["code"])
+        # The tenant first: a refusal there mustn't use up the code (a recovery
+        # code is gone for good once used).
         membership = _membership_or_403(user, slug)
+        kind = two_factor.check_code(user, attrs["code"])
         update_last_login(None, user)
         session = {**issue_token_pair(user, membership), **_session_payload(user, membership)}
         if kind == "recovery":
@@ -363,8 +365,13 @@ class LogoutSerializer(serializers.Serializer):
             refresh.blacklist()
             return 1
         user_id = refresh.get(api_settings.USER_ID_CLAIM)
-        if not get_user_model().objects.filter(pk=user_id).exists():
+        user = get_user_model().objects.filter(pk=user_id).select_related("session_cutoff").first()
+        if user is None:
             return 0  # Deleted user: nothing left to sign out (RFC 7009: still a success).
+        if issued_before_cutoff(user, refresh):
+            # Already cut off by an earlier "sign out everywhere": it may not end
+            # the sessions opened since (nor revoke the API keys that goes with).
+            return 0
         return end_all_sessions(user_id)
 
 

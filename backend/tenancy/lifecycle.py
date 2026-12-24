@@ -47,6 +47,13 @@ def _close(tenant: Tenant) -> None:
     Tenant.objects.filter(pk=tenant.pk).update(
         is_active=False, closed_at=Coalesce("closed_at", Value(timezone.now()))
     )
+    # Webhooks still waiting would otherwise wait for good (and all go out at once
+    # if the tenant is reopened). Its own tenant.closed still goes.
+    from webhooks.models import Delivery
+
+    Delivery.all_tenants.filter(endpoint__tenant=tenant, status=Delivery.Status.PENDING).exclude(
+        event_type="tenant.closed"
+    ).update(status=Delivery.Status.FAILED, next_attempt_at=None, error="The tenant was closed.")
 
 
 def blocking_tenants(user) -> list[Tenant]:

@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 
+const downloads = vi.hoisted(() => ({ downloadBlob: vi.fn(), today: () => '2026-12-24' }))
+vi.mock('../src/util/download.js', () => downloads)
+
 function jsonResponse(status, body) {
   return { ok: status >= 200 && status < 300, status, json: async () => body }
 }
@@ -57,6 +60,9 @@ async function mountAs(role, you) {
     }
     if (key === 'POST /api/invitations/') return jsonResponse(201, INVITATIONS[0])
     if (key === 'GET /api/invite-links/') return jsonResponse(200, [])
+    if (key === 'GET /api/members/export/') {
+      return { ok: true, status: 200, blob: async () => new Blob(['username\n']) }
+    }
     if (key === 'PATCH /api/members/3/') return jsonResponse(200, { ...members[2], role: 'admin' })
     throw new Error(`Unexpected request: ${key}`)
   })
@@ -101,6 +107,20 @@ describe('MembersView', () => {
     })
     expect(rowOf(wrapper, 'alice').find('[data-testid=member-projects]').exists()).toBe(false)
     expect(rowOf(wrapper, 'gone').text()).toContain('deactivated')
+  })
+
+  it('lets managers download the member list; members get no button', async () => {
+    const { wrapper, fetchMock } = await mountAs('admin', 'carol')
+    const button = wrapper.findAll('button').find((b) => b.text().startsWith('Download the member'))
+    await button.trigger('click')
+    await flushPromises()
+    expect(fetchMock.mock.calls.some(([url]) => url === '/api/members/export/')).toBe(true)
+    expect(downloads.downloadBlob).toHaveBeenCalledWith(
+      expect.any(Blob),
+      'acme-members-2026-12-24.csv',
+    )
+    const member = await mountAs('member', 'dave')
+    expect(member.wrapper.text()).not.toContain('Download the member list')
   })
 
   it('does not let an admin edit an owner or grant owner', async () => {

@@ -474,6 +474,23 @@ test.describe('CSV import', () => {
   })
 })
 
+test.describe('member list download', () => {
+  test('an owner downloads the members as CSV', async ({ page }) => {
+    await signIn(page, 'alice')
+    await page.getByRole('link', { name: 'Members' }).click()
+    const file = page.waitForEvent('download')
+    await page.getByRole('button', { name: 'Download the member list (CSV)' }).click()
+    const download = await file
+    expect(download.suggestedFilename()).toMatch(/^acme-members-.*\.csv$/)
+    const lines = readFileSync(await download.path(), 'utf8')
+      .slice(1)
+      .trim()
+      .split(/\r?\n/)
+    expect(lines[0]).toBe('username,email,role,joined_on,active,two_factor,projects_owned')
+    expect(lines.some((line) => line.startsWith('alice,'))).toBe(true)
+  })
+})
+
 test.describe('duplicate', () => {
   test('copies a project with its description, as a new active one', async ({ page }) => {
     await signIn(page, 'alice')

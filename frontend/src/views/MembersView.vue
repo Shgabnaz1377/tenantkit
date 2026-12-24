@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { afterLeavingTenant, api, currentMembership, session } from '../auth/session.js'
 import InviteLinks from '../components/InviteLinks.vue'
 import TwoFactorPolicy from '../components/TwoFactorPolicy.vue'
+import { downloadBlob, today } from '../util/download.js'
 
 const ROLES = ['member', 'admin', 'owner']
 
@@ -18,6 +19,21 @@ const invite = reactive({ user: '', role: 'member' })
 const me = computed(() => currentMembership())
 const isOwner = computed(() => me.value?.role === 'owner')
 const canManage = computed(() => ['owner', 'admin'].includes(me.value?.role))
+const downloading = ref(false)
+
+/** The member list as CSV (owners and admins; the server logs each download). */
+async function downloadCsv() {
+  downloading.value = true
+  error.value = ''
+  try {
+    const file = await api.get('/members/export/', { blob: true })
+    downloadBlob(file, `${session.tenant}-members-${today()}.csv`)
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    downloading.value = false
+  }
+}
 // Admins can hand out member/admin; only owners can create owners.
 const grantableRoles = computed(() => (isOwner.value ? ROLES : ROLES.filter((r) => r !== 'owner')))
 
@@ -110,6 +126,16 @@ watch(() => session.tenant, load)
   <section class="card">
     <h1>Members</h1>
     <p class="muted">Everyone with access to {{ me?.name ?? 'this tenant' }}.</p>
+    <p v-if="canManage">
+      <button
+        class="button button--ghost"
+        type="button"
+        :disabled="downloading"
+        @click="downloadCsv"
+      >
+        {{ downloading ? 'Preparing…' : 'Download the member list (CSV)' }}
+      </button>
+    </p>
 
     <p v-if="error" class="alert" role="alert">{{ error }}</p>
     <p v-if="notice" class="notice">{{ notice }}</p>

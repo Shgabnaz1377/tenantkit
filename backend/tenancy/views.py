@@ -1,7 +1,11 @@
+import csv
+
 from django.db import transaction
 from django.db.models import Count, Exists, OuterRef, Subquery
 from django.db.models.functions import Coalesce
+from django.http import HttpResponse
 from django.utils import timezone
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiResponse, extend_schema, extend_schema_view
 from rest_framework import generics, mixins, status, viewsets
 from rest_framework.decorators import action
@@ -13,6 +17,8 @@ from rest_framework.throttling import ScopedRateThrottle
 from accounts import two_factor
 from accounts.models import TwoFactor
 from accounts.throttles import JoinIPThrottle, confirm_password
+from apikeys.throttles import API_KEY_THROTTLES
+from audit.csv_export import safe
 from audit.log import Action, record
 
 from . import invite_links, members, plans
@@ -125,6 +131,26 @@ class TenantThemeView(generics.RetrieveUpdateAPIView):
             record(theme.tenant, Action.THEME_UPDATED, actor=self.request.user, data=changed)
 
 
+class _ExportOnlyThrottle(ScopedRateThrottle):
+    """The scoped rate, for the ``export_csv`` action alone."""
+
+    def allow_request(self, request, view):
+        if view.action != "export_csv":
+            return True
+        return super().allow_request(request, view)
+
+
+MEMBER_COLUMNS = [
+    "username",
+    "email",
+    "role",
+    "joined_on",
+    "active",
+    "two_factor",
+    "projects_owned",
+]
+
+
 @extend_schema_view(
     partial_update=extend_schema(request=MemberRoleSerializer, responses=MemberSerializer),
 )
@@ -144,6 +170,10 @@ class MemberViewSet(
     serializer_class = MemberSerializer
     pagination_class = None
     lookup_value_converter = "int"
+    # The download shares the "export" rate (default 10 an hour) with the other
+    # personal-data downloads: tenant data, account data, the activity log.
+    throttle_classes = [*API_KEY_THROTTLES, _ExportOnlyThrottle]
+    throttle_scope = "export"
 
     def get_queryset(self):
         # Membership is not a TenantScopedModel (it *defines* tenancy), so the
@@ -166,6 +196,44 @@ class MemberViewSet(
     def destroy(self, request, *args, **kwargs):
         members.remove_member(request.membership, self.get_object())
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @extend_schema(
+        responses={
+            (200, "text/csv"): OpenApiResponse(
+                OpenApiTypes.STR,
+                description="Every member: username, email, role, joined_on, active, "
+                "two_factor, projects_owned.",
+            )
+        },
+    )
+    @action(detail=False, methods=["get"], url_path="export")
+    def export_csv(self, request):
+        """Download the member list as CSV. Owners and admins only, since it has
+        everyone's email address; each download is logged."""
+        if not request.membership.can_manage:
+            raise PermissionDenied("Only owners and admins can download the member list.")
+        record(request.tenant, Action.MEMBERS_EXPORTED, actor=request.user)
+        response = HttpResponse(content_type="text/csv; charset=utf-8")
+        stamp = timezone.now().strftime("%Y-%m-%d")
+        name = f"{request.tenant.slug}-members-{stamp}.csv"
+        response["Content-Disposition"] = f'attachment; filename="{name}"'
+        response["Cache-Control"] = "no-store"
+        response.write("\ufeff")  # Byte-order mark: Excel then reads the file as UTF-8.
+        writer = csv.writer(response)
+        writer.writerow(MEMBER_COLUMNS)
+        for m in self.get_queryset():
+            writer.writerow(
+                [
+                    safe(m.user.get_username()),
+                    safe(m.user.email),
+                    m.role,
+                    timezone.localdate(m.created_at).isoformat(),
+                    "yes" if m.user.is_active else "no",
+                    "yes" if m.has_two_factor else "no",
+                    m.owned,
+                ]
+            )
+        return response
 
 
 @extend_schema_view(

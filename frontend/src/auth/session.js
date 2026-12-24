@@ -636,7 +636,9 @@ export async function afterLeavingTenant(tries = 3) {
     // out of the tenant left with its own token.
     if (state.refresh !== refresh) {
       await refreshWithoutTenant()
-      return state.tenant === tenant ? null : state.tenant
+      if (state.tenant !== tenant) return state.tenant
+      // Still in the tenant left, and nothing moves it out: end the session, as
+      // below, rather than keep naming a tenant this user is no longer in.
     }
     await logout()
     return null
@@ -793,11 +795,12 @@ export async function closeTenant(slug, password, code = '') {
 /** Delete the account. Returns the slugs of tenants closed with it. */
 export async function deleteAccount(password, code) {
   const body = { password, ...(code ? { code } : {}) }
-  const sessionId = state.sessionId
+  const userId = state.user?.id
   const { closed_tenants: closed } = await api.post('/auth/account/delete/', body, ACCOUNT)
   // Another person signed in here meanwhile: their session stays, and the page
-  // that asked is told (null) not to move on. Merely signed out: still done.
-  if (sessionId !== state.sessionId && state.refresh) return null
+  // that asked is told (null) not to move on. Signed out, or this same person
+  // signed in again (with tokens of the deleted account): still done.
+  if (state.refresh && state.user?.id !== userId) return null
   clearSession()
   return closed
 }
@@ -854,9 +857,10 @@ export async function confirmTwoFactor(code) {
 }
 
 export async function disableTwoFactor(password, code) {
-  const sessionId = state.sessionId
+  const userId = state.user?.id
   await api.post('/auth/2fa/disable/', { password, code }, ACCOUNT)
-  if (state.user && sessionId === state.sessionId) {
+  // Only for the account it was sent for (it may have signed in again meanwhile).
+  if (state.user && state.user.id === userId) {
     state.user = { ...state.user, two_factor: false }
     persist()
   }

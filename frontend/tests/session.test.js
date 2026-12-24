@@ -930,6 +930,30 @@ describe('fixes from a bug hunt', () => {
     expect(s.session.tenant).toBe('globex')
   })
 
+  it('an account delete answered after the same person signed in again ends the session', async () => {
+    let s
+    s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/account/delete/': () => {
+        // Signed out, then alice signed in again, in another tab.
+        localStorage.removeItem('tenantkit.session')
+        window.dispatchEvent(
+          new StorageEvent('storage', { key: 'tenantkit.session', newValue: null }),
+        )
+        const again = JSON.stringify({ ...SESSION, refresh: 'ref-2', tenant: 'acme', user: ALICE })
+        localStorage.setItem('tenantkit.session', again)
+        window.dispatchEvent(
+          new StorageEvent('storage', { key: 'tenantkit.session', newValue: again }),
+        )
+        return jsonResponse(200, { closed_tenants: [] })
+      },
+    })
+    await s.login('alice', 'pw')
+    expect(await s.deleteAccount('pw', '')).toEqual([])
+    expect(s.session.refresh).toBe(null)
+  })
+
   it('refreshing and switching name the tenant in the body only', async () => {
     const s = await freshSession({
       'POST /api/auth/login/': jsonResponse(200, SESSION),

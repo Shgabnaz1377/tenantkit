@@ -52,10 +52,13 @@ const state = reactive({
   // A message for the whole page, whatever it shows (App.vue): set when an action
   // was not done because the tenant changed under it.
   flash: '',
-  // A one-time secret (key, signing secret, invite link) that came back after the
-  // user switched away from its tenant: shown app-wide (App.vue), since the page
-  // that asked for it may be gone. { what, value, tenantName }
-  keepsake: null,
+  // Whether ``flash`` reports a failure: a later success must not replace it.
+  flashFailed: false,
+  // One-time secrets (key, signing secret, invite link) that came back after the
+  // user switched away from their tenant: shown app-wide (App.vue), since the page
+  // that asked may be gone. Each is shown only once, so none replaces another.
+  // [{ id, what, value, tenantName }]
+  keepsakes: [],
   // How many times the user switched tenant (see the API client's getSwitches).
   switches: 0,
   // The Branding editor shows the theme exactly as saved (light), whatever the
@@ -126,13 +129,12 @@ export const api = createApiClient({
   onSettledElsewhere: ({ tenant, error }) => {
     if (!state.refresh) return // Signed out meanwhile: nothing to tell.
     const name = state.tenants.find((t) => t.slug === tenant)?.name ?? tenant
-    state.flash = error
-      ? `In ${name}, after you switched away: ${error.message}`
-      : `Done in ${name}, after you switched away.`
+    if (error) sayFailed(`In ${name}, after you switched away: ${error.message}`)
+    else if (!state.flashFailed) state.flash = `Done in ${name}, after you switched away.`
   },
   onError: (error, { tenant } = {}) => {
     if (error.data?.code === 'tenant_changed') {
-      if (state.refresh) state.flash = error.message
+      if (state.refresh) sayFailed(error.message)
       return undefined
     }
     if (isTwoFactorRefusal(error) && error.data.tenant === state.tenant) return leaveBlockedTenant()
@@ -211,6 +213,8 @@ function adoptStored() {
   const stored = load()
   if (!stored.refresh || stored.refresh === state.refresh) return false
   const before = state.tenant
+  // Another person's session: what this one was shown is not theirs to see.
+  if ((stored.user?.id ?? null) !== (state.user?.id ?? null)) clearNotices()
   Object.assign(state, {
     access: stored.access ?? null,
     refresh: stored.refresh,
@@ -309,17 +313,36 @@ async function paintTheme(ticket) {
   return state.theme
 }
 
+/** Add a failure to the page-wide message, keeping any failure already there. */
+function sayFailed(text) {
+  state.flash = state.flashFailed && state.flash ? `${state.flash} ${text}` : text
+  state.flashFailed = true
+}
+
 export function dismissFlash() {
   state.flash = ''
+  state.flashFailed = false
 }
 
-/** Show a one-time secret for a tenant the user has left (see ``keepsake``). */
+let keepsakeIds = 0
+
+/** Show a one-time secret for a tenant the user has left (see ``keepsakes``). */
 export function showKeepsake(what, value, tenantName) {
-  state.keepsake = { what, value, tenantName }
+  // Signed out meanwhile: never leave a secret on the login page.
+  if (!state.refresh) return
+  keepsakeIds += 1
+  state.keepsakes.push({ id: keepsakeIds, what, value, tenantName })
 }
 
-export function dismissKeepsake() {
-  state.keepsake = null
+export function dismissKeepsake(id) {
+  state.keepsakes = state.keepsakes.filter((k) => k.id !== id)
+}
+
+/** Drop what the page-wide notices show: they belong to the session that ends. */
+function clearNotices() {
+  state.flash = ''
+  state.flashFailed = false
+  state.keepsakes = []
 }
 
 /** Preview or adopt a theme locally (the Branding page uses this while editing). */
@@ -516,8 +539,7 @@ function clearSession() {
   state.tenants = []
   state.user = null
   state.unread = 0
-  state.flash = ''
-  state.keepsake = null
+  clearNotices()
   persist()
   // Back to the default theme, still light or dark as chosen; on a tenant's
   // subdomain, back to that tenant's (its login page is still branded).

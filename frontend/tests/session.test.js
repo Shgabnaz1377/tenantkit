@@ -838,6 +838,72 @@ describe('fixes from the second pass', () => {
     expect(tenantless).toBe(0)
   })
 
+  it('a failure after a switch is not hidden by a later success', async () => {
+    let s
+    s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/refresh/': jsonResponse(200, {
+        access: 'acc-globex',
+        tenant: SESSION.tenants[1],
+        tenants: SESSION.tenants,
+      }),
+      'POST /api/invitations/': async () => {
+        await s.switchTenant('globex')
+        return jsonResponse(400, { detail: 'Already invited.' })
+      },
+      'POST /api/projects/': async () => {
+        await held
+        return jsonResponse(201, {})
+      },
+    })
+    let release
+    const held = new Promise((resolve) => (release = resolve))
+    await s.login('alice', 'pw')
+    // Both sent for acme before the switch; the success is answered last.
+    const creating = s.api.post('/projects/', { name: 'x' })
+    await s.api.post('/invitations/', { user: 'bob' }).catch(() => {})
+    release()
+    await creating
+    expect(s.session.flash).toBe('In Acme, after you switched away: Already invited.')
+  })
+
+  it('late secrets are all kept, and none outlives the session', async () => {
+    const s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/logout/': jsonResponse(204, null),
+    })
+    await s.login('alice', 'pw')
+    s.showKeepsake('API key', 'tk_1', 'Acme')
+    s.showKeepsake('Invite link', 'https://x/join', 'Acme')
+    expect(s.session.keepsakes.map((k) => k.value)).toEqual(['tk_1', 'https://x/join'])
+    await s.logout()
+    expect(s.session.keepsakes).toEqual([])
+    // A key that comes back after sign-out is not shown on the login page.
+    s.showKeepsake('API key', 'tk_2', 'Acme')
+    expect(s.session.keepsakes).toEqual([])
+  })
+
+  it('taking up another person’s session drops what this one was shown', async () => {
+    const s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+    })
+    await s.login('alice', 'pw')
+    s.showKeepsake('API key', 'tk_1', 'Acme')
+    const newer = JSON.stringify({
+      ...SESSION,
+      refresh: 'ref-b',
+      tenant: 'acme',
+      user: { id: 99, username: 'bob' },
+    })
+    localStorage.setItem('tenantkit.session', newer)
+    window.dispatchEvent(new StorageEvent('storage', { key: 'tenantkit.session', newValue: newer }))
+    expect(s.session.user.username).toBe('bob')
+    expect(s.session.keepsakes).toEqual([])
+  })
+
   it('closing a tenant from its own subdomain revokes the session on the server', async () => {
     const s = await freshSession({
       'GET /api/tenant/current/': jsonResponse(200, { tenant: 'acme' }),

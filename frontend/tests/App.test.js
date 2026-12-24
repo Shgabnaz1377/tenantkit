@@ -14,7 +14,9 @@ vi.mock('../src/auth/session.js', async () => {
     refreshUnread: vi.fn(),
     switchTenant: vi.fn(),
     dismissFlash: vi.fn(),
-    dismissKeepsake: vi.fn(() => (session.keepsake = null)),
+    dismissKeepsake: vi.fn(
+      (id) => (session.keepsakes = session.keepsakes.filter((k) => k.id !== id)),
+    ),
     // Clears at once, like the real one; the server's answer is slow.
     logout: vi.fn(() => {
       session.refresh = null
@@ -64,13 +66,20 @@ describe('App', () => {
     const router = routerWith()
     router.push('/projects')
     await router.isReady()
-    session.keepsake = { what: 'API key', value: 'tk_secret', tenantName: 'Acme' }
+    session.keepsakes = [
+      { id: 1, what: 'API key', value: 'tk_secret', tenantName: 'Acme' },
+      { id: 2, what: 'Invite link', value: 'https://x/join', tenantName: 'Acme' },
+    ]
     const wrapper = mount(App, { global: { plugins: [router] } })
     await flushPromises()
     expect(wrapper.get('[data-testid=keepsake]').text()).toContain('API key for Acme.')
     expect(wrapper.get('[data-testid=keepsake-value]').text()).toBe('tk_secret')
+    // Both stay until each is dismissed: neither can be shown again.
+    expect(wrapper.findAll('[data-testid=keepsake]')).toHaveLength(2)
     await wrapper.get('[data-testid=keepsake] button').trigger('click')
-    expect(wrapper.find('[data-testid=keepsake]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-testid=keepsake-value]').map((k) => k.text())).toEqual([
+      'https://x/join',
+    ])
   })
 
   it('logging out goes to the login page at once, and stays put after', async () => {

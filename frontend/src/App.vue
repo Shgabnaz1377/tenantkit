@@ -117,15 +117,23 @@ async function onLogout() {
   />
   <TwoFactorRequiredBanner v-if="isAuthenticated()" />
   <p v-if="error" class="alert" role="alert">{{ error }}</p>
-  <div v-if="session.keepsake" class="notice" role="status" data-testid="keepsake">
+  <div
+    v-for="kept in session.keepsakes"
+    :key="kept.id"
+    class="notice"
+    role="status"
+    data-testid="keepsake"
+  >
     <p>
-      <strong>{{ session.keepsake.what }} for {{ session.keepsake.tenantName }}.</strong>
+      <strong>{{ kept.what }} for {{ kept.tenantName }}.</strong>
       It came back after you switched away. Copy it now: it won't be shown again.
     </p>
     <p>
-      <code class="secret" data-testid="keepsake-value">{{ session.keepsake.value }}</code>
+      <code class="secret" data-testid="keepsake-value">{{ kept.value }}</code>
     </p>
-    <button class="button button--ghost" type="button" @click="dismissKeepsake">Done</button>
+    <button class="button button--ghost" type="button" @click="dismissKeepsake(kept.id)">
+      Done
+    </button>
   </div>
   <p v-if="session.flash" class="alert" role="alert" data-testid="flash">
     {{ session.flash }}

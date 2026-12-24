@@ -133,6 +133,11 @@ class LoginSerializer(serializers.Serializer):
             raise serializers.ValidationError("Enter a valid username.")
         return value
 
+    def validate_tenant(self, value: str) -> str:
+        if not encodable(value):
+            raise serializers.ValidationError("Enter a valid tenant.")
+        return value
+
     def validate(self, attrs):
         request = self.context.get("request")
         username = stored_username(attrs["username"])

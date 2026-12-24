@@ -276,7 +276,9 @@ def reset_password(uid: str, token: str, password: str):
     with transaction.atomic():
         # Again, locked: an address change confirmed meanwhile moved the account
         # (and spent this link, whose token covers the address).
-        user = get_user_model().objects.select_for_update().filter(pk=user.pk).first()
+        user = (
+            get_user_model().objects.select_for_update().filter(pk=user.pk, is_active=True).first()
+        )
         if user is None or not default_token_generator.check_token(user, token):
             raise ValidationError({"token": [BAD_LINK]})
         user.set_password(password)

@@ -161,6 +161,8 @@ async function create() {
       description: draft.description,
       due_on: draft.due || null,
     })
+    // Switched meanwhile: the form holds what was typed for the new tenant now.
+    if (tenant !== session.tenant) return
     draft.name = ''
     draft.description = ''
     draft.due = ''
@@ -209,6 +211,7 @@ async function saveEdit() {
   try {
     const body = { name, description, due_on: due || null }
     await api.patch(`/projects/${id}/`, body, ifMatch(version))
+    if (tenant !== session.tenant) return
     editing.value = null
     await load()
   } catch (e) {
@@ -260,7 +263,7 @@ async function handOn(project) {
       { user: handing.value.user },
       ifMatch(project.version),
     )
-    handing.value = null
+    if (tenant === session.tenant) handing.value = null
   } catch (e) {
     problem =
       e.status === 412
@@ -322,7 +325,7 @@ async function runBulk(action, extra = {}) {
       error.value = e.data?.ids ? `${e.message} (${namesOf(e.data.ids)})` : e.message
     return false
   }
-  selected.value = new Set()
+  if (tenant === session.tenant) selected.value = new Set()
   return ids
 }
 
@@ -477,6 +480,10 @@ watch(
     trashVersion.value += 1
     trashed.value = null
     linked.value = null
+    // The old tenant's project, open for editing or with its comments or history.
+    editing.value = null
+    commentsFor.value = null
+    historyFor.value = null
     handing.value = null
     bulkOwners.value = null
     bulkOwner.value = ''

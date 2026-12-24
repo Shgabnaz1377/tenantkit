@@ -39,6 +39,7 @@ async function saveRename(row) {
   const tenant = session.tenant
   try {
     await renameApiKey(row.id, renaming.name.trim())
+    if (tenant !== session.tenant) return // A rename begun in the new tenant stays open.
     renaming.id = null
     await load()
   } catch (e) {

@@ -65,7 +65,8 @@ export function createApiClient({
 
     // The tenant the request was for is no longer the session's (for any reason),
     // and whether that is because the user switched (the only case worth telling).
-    const moved = () => withTenant && (getTenant() ?? null) !== (tenant ?? null)
+    // A request that named no tenant (none was open) is not for one, so never moved.
+    const moved = () => withTenant && tenant != null && getTenant() !== tenant
     const switched = () => moved() && getSwitches() !== switches && getSessionId() === sessionId
 
     if (response.status === 401 && token && retry && onUnauthorized) {

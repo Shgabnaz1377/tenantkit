@@ -28,6 +28,7 @@ let answerHand = () => jsonResponse(200, {})
 let mine = {}
 // Runs while a duplicate is on its way (a tenant switch, say).
 let whileDuplicating = async () => {}
+let whileCreating = async () => {}
 
 async function mountAs(role, { pages = 1 } = {}) {
   vi.resetModules()
@@ -71,6 +72,7 @@ async function mountAs(role, { pages = 1 } = {}) {
       }
       if (init.method === 'POST' && url === '/api/projects/') {
         posts.push(JSON.parse(init.body))
+        await whileCreating()
         return jsonResponse(201, project(5, 'New', 'alice'))
       }
       if (init.method === 'PATCH') {
@@ -671,6 +673,37 @@ describe('ProjectsView', () => {
     } finally {
       answerBulk = before
     }
+  })
+
+  it('a create that finishes after a switch keeps what was typed for the new tenant', async () => {
+    const { wrapper } = await mountAs('owner')
+    const session = await import('../src/auth/session.js')
+    whileCreating = async () => {
+      await session.switchTenant('globex')
+      await wrapper.find('input[name=name]').setValue('For Globex') // Typed meanwhile.
+    }
+    try {
+      await wrapper.find('input[name=name]').setValue('For Acme')
+      await wrapper.find('input[name=name]').element.form.dispatchEvent(new Event('submit'))
+      await flushPromises()
+      expect(session.session.tenant).toBe('globex')
+      expect(wrapper.find('input[name=name]').element.value).toBe('For Globex')
+    } finally {
+      whileCreating = async () => {}
+    }
+  })
+
+  it('a switch closes the old tenant’s edit form', async () => {
+    const { wrapper } = await mountAs('owner')
+    const session = await import('../src/auth/session.js')
+    await rowOf(wrapper, 'Mine')
+      .findAll('button')
+      .find((b) => b.text() === 'Edit')
+      .trigger('click')
+    expect(wrapper.find('input[aria-label="Project name"]').exists()).toBe(true)
+    await session.switchTenant('globex')
+    await flushPromises()
+    expect(wrapper.find('input[aria-label="Project name"]').exists()).toBe(false)
   })
 
   it('a copy that finishes after a tenant switch is not announced on the new list', async () => {

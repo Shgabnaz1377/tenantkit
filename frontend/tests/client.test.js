@@ -231,6 +231,25 @@ describe('fieldErrors', () => {
     expect(onError.mock.calls[0][0].data.code).toBeUndefined()
   })
 
+  it('a request sent in no tenant is not "elsewhere" once a tenant is entered', async () => {
+    let tenant = null
+    let switches = 0
+    const settled = vi.fn()
+    const api = createApiClient({
+      getAccessToken: () => 'tok',
+      getTenant: () => tenant,
+      getSwitches: () => switches,
+      onSettledElsewhere: settled,
+      fetchImpl: vi.fn(async () => {
+        tenant = 'acme' // Entered a tenant (accepting an invitation) meanwhile.
+        switches += 1
+        return jsonResponse(200, {})
+      }),
+    })
+    await api.post('/me/invitations/7/decline/', {})
+    expect(settled).not.toHaveBeenCalled()
+  })
+
   it('says nothing to a session that began after the request was sent', async () => {
     let tenant = 'acme'
     let switches = 0

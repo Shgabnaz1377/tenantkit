@@ -228,7 +228,14 @@ export const session = readonly(state)
 /** Take the session another tab saved, when it is a newer one (another refresh token). */
 function adoptStored() {
   const stored = load()
-  if (!stored.refresh || stored.refresh === state.refresh) return false
+  if (!stored.refresh) return false
+  if (stored.refresh === state.refresh) {
+    // Same session, another tab's move (a switch: tokens don't change): this tab
+    // stays where it is, but keeps the mark in step, so a later take-up compares
+    // like with like.
+    state.switchMark = stored.switchMark ?? null
+    return false
+  }
   const before = state.tenant
   // Another person's session: what this one was shown is not theirs to see.
   if ((stored.user?.id ?? null) !== (state.user?.id ?? null)) clearNotices()

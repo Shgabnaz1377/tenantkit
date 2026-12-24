@@ -841,6 +841,29 @@ describe('fixes from the second pass', () => {
     expect(s.session.flash).toBe('')
   })
 
+  it('a switch in another tab is noted, so a later take-up is not counted as one', async () => {
+    const s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+    })
+    await s.login('alice', 'pw')
+    const event = (value) => {
+      const text = JSON.stringify(value)
+      localStorage.setItem('tenantkit.session', text)
+      window.dispatchEvent(
+        new StorageEvent('storage', { key: 'tenantkit.session', newValue: text }),
+      )
+    }
+    // Tab 2 switched (same tokens): this tab stays, but notes the mark.
+    event({ ...SESSION, tenant: 'globex', user: ALICE, switchMark: 'tab-2' })
+    expect(s.session.tenant).toBe('acme')
+    const before = s.session.switches
+    // Tab 2 then changed the password: a new session, no new switch.
+    event({ ...SESSION, refresh: 'ref-2', tenant: 'globex', user: ALICE, switchMark: 'tab-2' })
+    expect(s.session.tenant).toBe('globex')
+    expect(s.session.switches).toBe(before)
+  })
+
   it('a late move out of a tenant does not undo a switch made meanwhile', async () => {
     let s
     s = await freshSession({

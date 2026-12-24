@@ -123,19 +123,24 @@ def send_mention_emails(comment_id: int, user_ids: list[int]) -> int:
     comment = Comment.all_tenants.select_related("project", "tenant").filter(pk=comment_id).first()
     if comment is None or comment.project.deleted_at is not None:
         return 0
+    if not comment.tenant.is_active:  # Closed or suspended since it was queued.
+        return 0
     from django.core.cache import cache
 
-    from .mentions import member_names, names_in
+    from .mentions import mentioned_names
+    from .names import fold
 
     tenant = comment.tenant
     members = Membership.objects.filter(tenant=tenant, user_id__in=user_ids).values_list(
         "user_id", flat=True
     )
     # An edit since may have taken someone out.
-    named = names_in(comment.body, member_names(tenant, comment.body))
+    named = mentioned_names(tenant, comment.body)
+    users = list(get_user_model().objects.filter(pk__in=list(members), is_active=True))
+    folded = fold(u.get_username() for u in users)
     sent = 0
-    for user in get_user_model().objects.filter(pk__in=list(members), is_active=True):
-        if user.pk == comment.author_id or user.get_username().lower() not in named:
+    for user in users:
+        if user.pk == comment.author_id or folded[user.get_username()] not in named:
             continue
         if not is_verified(user) or not wants_mail(user, "mentions"):
             continue

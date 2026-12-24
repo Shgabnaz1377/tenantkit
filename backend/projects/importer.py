@@ -23,6 +23,11 @@ from .csv_export import unsafe
 from .models import Project
 from .names import fold
 
+# The reader refuses fields over 128 KiB by default, and descriptions have no limit.
+# Set once, here: the limit is process-wide, so raising it per call could race. The
+# request size bounds a field anyway.
+csv.field_size_limit(2**31 - 1)
+
 COLUMNS = ("name", "description", "status", "due_on", "owner")
 NAME_MAX = Project._meta.get_field("name").max_length
 
@@ -72,7 +77,9 @@ def parse(text: str) -> list[Row]:
     except csv.Error as exc:
         raise FileError(f"This isn't a readable CSV file: {exc}.") from None
     columns = [column.strip().lower() for column in header]
-    unknown = [c for c in columns if c not in COLUMNS]
+    # A blank column name is a spreadsheet's trailing comma: ignored while it stays
+    # empty. A value under it is an error below, so a cleared header loses nothing.
+    unknown = [c for c in columns if c and c not in COLUMNS]
     if unknown:
         raise FileError(
             f"Unknown column(s): {', '.join(unknown)}. "
@@ -80,7 +87,8 @@ def parse(text: str) -> list[Row]:
         )
     if "name" not in columns:
         raise FileError("The first line must name the columns, and one must be 'name'.")
-    if len(set(columns)) != len(columns):
+    named = [c for c in columns if c]
+    if len(set(named)) != len(named):
         raise FileError("A column is named twice.")
 
     limit = settings.PROJECT_IMPORT_MAX_ROWS
@@ -104,6 +112,10 @@ def parse(text: str) -> list[Row]:
             )
             if len(values) > len(columns):
                 row.errors.append("This line has more values than there are columns.")
+            elif any(
+                not column and value.strip() for column, value in zip(columns, values, strict=False)
+            ):
+                row.errors.append("This line has a value in a column with no name.")
             rows.append(row)
     except csv.Error as exc:
         raise FileError(f"Line {reader.line_num} can't be read: {exc}.") from None

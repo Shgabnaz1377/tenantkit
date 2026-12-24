@@ -54,6 +54,8 @@ def send_invitation_email(invitation_id: int) -> bool:
     invitee = invitation.invitee if invitation else None
     if invitee is None or not invitee.is_active or not is_verified(invitee):
         return False
+    if not invitation.tenant.is_active:  # Closed or suspended since it was queued.
+        return False
     # One notice per person and tenant an hour, however often they are re-invited.
     if not first_in_cooldown("invitation", f"{invitee.pk}_{invitation.tenant_id}", 3600):
         return False

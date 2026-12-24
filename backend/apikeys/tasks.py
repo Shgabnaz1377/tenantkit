@@ -70,6 +70,8 @@ def send_expiry_warning_email(self, key_id: int) -> bool:
     key = ApiKey.all_tenants.select_related("tenant", "user").filter(pk=key_id).first()
     if key is None or key.expires_at is None or key.expires_at <= timezone.now():
         return False
+    if not key.tenant.is_active:  # Closed or suspended since it was queued.
+        return False
     user = key.user
     if not user.is_active or not user.email or not is_verified(user):
         return False

@@ -18,7 +18,9 @@ from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
+from rest_framework.throttling import SimpleRateThrottle
 
+from apikeys.throttles import API_KEY_THROTTLES
 from audit.log import Action, record
 from audit.models import AuditEvent
 from audit.serializers import AuditEventSerializer
@@ -124,6 +126,15 @@ class CanDeleteProject(BasePermission):
         if request.method != "DELETE" and view.action not in ("restore", "purge"):
             return True
         return obj.owner_id == request.user.pk or request.membership.can_manage
+
+
+class _ProjectExportThrottle(SimpleRateThrottle):
+    """Per user, across tenants and API keys (like the "export" scope)."""
+
+    scope = "project_export"
+
+    def get_cache_key(self, request, view):
+        return self.cache_format % {"scope": self.scope, "ident": request.user.pk}
 
 
 @extend_schema_view(
@@ -599,7 +610,14 @@ class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewS
             )
         },
     )
-    @action(detail=False, methods=["get"], url_path="export")
+    @action(
+        detail=False,
+        methods=["get"],
+        url_path="export",
+        # Each download reads every live project and is logged: limited like the
+        # other exports, though more loosely (people download it as they work).
+        throttle_classes=[*API_KEY_THROTTLES, _ProjectExportThrottle],
+    )
     def export_csv(self, request):
         """Download the projects the list would show (same filters, every page) as
         CSV. The file can be imported again as it is, up to the import's row limit.
@@ -694,6 +712,7 @@ class CommentViewSet(
     def get_queryset(self):
         return Comment.objects.filter(project=self.project())
 
+    @transaction.atomic  # The comment and the notifications of whom it mentions, or neither.
     def perform_create(self, serializer):
         user = self.request.user
         comment = serializer.save(
@@ -701,6 +720,7 @@ class CommentViewSet(
         )
         self._tell(comment, mentions.mentioned_members(self.request.tenant, comment.body, user))
 
+    @transaction.atomic
     def perform_update(self, serializer):
         if serializer.instance.author_id != self.request.user.pk:
             raise PermissionDenied("Only its author can edit a comment.")

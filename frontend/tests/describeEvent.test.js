@@ -61,6 +61,37 @@ describe('describeEvent', () => {
     ['project.trashed', { name: 'Roadmap' }, 'alice moved project “Roadmap” to the trash'],
     ['project.restored', {}, 'alice restored project “dave” from the trash'],
     [
+      'project.restored',
+      { renamed_from: 'Old' },
+      'alice restored project “Old” from the trash as “dave”',
+    ],
+    [
+      'project.updated',
+      { changes: { name: ['Old', 'dave'] } },
+      'alice changed project “dave”: renamed it from “Old” to “dave”',
+    ],
+    [
+      'project.updated',
+      { changes: { status: ['active', 'done'], due_on: [null, '2027-03-31'] } },
+      'alice changed project “dave”: set the status to done (was active) and set the due date to 2027-03-31',
+    ],
+    [
+      'project.updated',
+      {
+        changes: {
+          description: ['a', ''],
+          due_on: ['2027-03-31', '2027-04-02'],
+          status: ['done', 'active'],
+        },
+      },
+      'alice changed project “dave”: cleared the description, moved the due date to 2027-04-02 (was 2027-03-31) and set the status to active (was done)',
+    ],
+    [
+      'project.updated',
+      { changes: { due_on: ['2027-03-31', null], description: ['', 'b'] } },
+      'alice changed project “dave”: cleared the due date and changed the description',
+    ],
+    [
       'project.owner_changed',
       { from: 'alice', to: 'erin' },
       'alice handed project “dave” from alice to erin',

@@ -303,6 +303,25 @@ test.describe('handing a project on', () => {
   })
 })
 
+test.describe('project history', () => {
+  test('shows who made the project and what changed since', async ({ page }) => {
+    await signIn(page, 'alice')
+    const name = `History ${Date.now()}`
+    await page.fill('input[name=name]', name)
+    await page.getByRole('button', { name: 'Add', exact: true }).click()
+    const row = page.locator('.list__item', { hasText: name })
+    await row.getByLabel(`Status of ${name}`).selectOption('done')
+    await expect(row.locator('.badge--done')).toBeVisible()
+    await row.getByRole('button', { name: `History of ${name}` }).click()
+    const lines = row.getByTestId('history').locator('li')
+    await expect(lines).toHaveCount(2)
+    await expect(lines.first()).toContainText(
+      `alice changed project “${name}”: set the status to done (was active)`,
+    )
+    await expect(lines.last()).toContainText(`alice created project “${name}”`)
+  })
+})
+
 test.describe('invite links', () => {
   test('a link made on the Members page brings someone in after they sign in', async ({ page }) => {
     await signIn(page, 'alice') // owner of acme

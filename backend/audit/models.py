@@ -18,6 +18,7 @@ class AuditEvent(TenantScopedModel):
         MEMBER_LEFT = "member.left", "Member left"
         THEME_UPDATED = "theme.updated", "Theme updated"
         PROJECT_CREATED = "project.created", "Project created"
+        PROJECT_UPDATED = "project.updated", "Project changed"
         PROJECT_TRASHED = "project.trashed", "Project moved to the trash"
         PROJECT_RESTORED = "project.restored", "Project restored"
         PROJECT_DELETED = "project.deleted", "Project deleted for good"
@@ -59,6 +60,10 @@ class AuditEvent(TenantScopedModel):
             models.Index(fields=["tenant", "-created_at"], name="audit_tenant_recent_idx"),
             # The API pages by id (config.pagination).
             models.Index(fields=["tenant", "-id"], name="audit_tenant_id_idx"),
+            # One thing's history (a project's, say), newest first.
+            models.Index(
+                fields=["tenant", "target_type", "target_id", "-id"], name="audit_target_idx"
+            ),
         ]
 
     def __str__(self) -> str:

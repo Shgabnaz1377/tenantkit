@@ -26,16 +26,28 @@ def archive_stale_projects(days: int | None = None) -> dict[str, int]:
     now = timezone.now()
     cutoff = now - timedelta(days=days)
     archived: dict[str, int] = {}
+    from audit.log import Action, record
+
     for tenant in Tenant.objects.filter(is_active=True).order_by("pk"):
-        with tenant_context(tenant):
-            count = Project.objects.filter(
+        with tenant_context(tenant), transaction.atomic():
+            stale = Project.objects.filter(
                 status=Project.Status.DONE, updated_at__lt=cutoff, deleted_at__isnull=True
-            ).update(
+            ).select_for_update()
+            ids = list(stale.values_list("pk", flat=True))
+            count = Project.objects.filter(pk__in=ids).update(
                 status=Project.Status.ARCHIVED,
                 updated_at=now,
                 # A bulk update skips Project.save(), so bump the ETag here too.
                 version=F("version") + 1,
             )
+            # In each project's history, by no one (the system).
+            for project in Project.objects.filter(pk__in=ids):
+                record(
+                    tenant,
+                    Action.PROJECT_UPDATED,
+                    target=project,
+                    data={"changes": {"status": ["done", "archived"]}, "automatic": True},
+                )
         if count:
             archived[tenant.slug] = count
     logger.info("Archived stale projects: %s", archived or "none")

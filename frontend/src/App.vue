@@ -60,8 +60,12 @@ async function onSwitch(slug) {
 }
 
 async function onLogout() {
-  await logout()
+  // Go now: the session is cleared at once, and the server is told in the
+  // background. Waiting for it first would yank the person back to the login page
+  // if they had moved on meanwhile (to "Forgot your password?", say).
+  const told = logout()
   router.push({ name: 'login' })
+  await told
 }
 </script>
 

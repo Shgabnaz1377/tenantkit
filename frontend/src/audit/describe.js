@@ -32,7 +32,11 @@ export function describeEvent(event) {
     case 'project.trashed':
       return `${who} moved project “${event.data.name ?? what}” to the trash`
     case 'project.restored':
-      return `${who} restored project “${what}” from the trash`
+      return event.data.renamed_from
+        ? `${who} restored project “${event.data.renamed_from}” from the trash as “${what}”`
+        : `${who} restored project “${what}” from the trash`
+    case 'project.updated':
+      return `${who} changed project “${what}”: ${describeChanges(event.data.changes ?? {})}`
     case 'project.owner_changed':
       return `${who} handed project “${what}” from ${event.data.from ?? 'nobody'} to ${event.data.to}`
     case 'project.deleted':
@@ -68,4 +72,24 @@ export function describeEvent(event) {
     default:
       return `${who}: ${event.action_label}`
   }
+}
+
+// "renamed it from “A” to “B”, set the status to done and cleared the due date"
+function describeChanges(changes) {
+  const parts = Object.entries(changes).map(([field, [before, after]]) => {
+    if (field === 'name') return `renamed it from “${before}” to “${after}”`
+    if (field === 'status') return `set the status to ${after} (was ${before})`
+    if (field === 'due_on') {
+      if (!after) return 'cleared the due date'
+      return before
+        ? `moved the due date to ${after} (was ${before})`
+        : `set the due date to ${after}`
+    }
+    if (field === 'description')
+      return after ? 'changed the description' : 'cleared the description'
+    return `changed ${field}`
+  })
+  if (!parts.length) return 'changed nothing'
+  if (parts.length === 1) return parts[0]
+  return `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`
 }

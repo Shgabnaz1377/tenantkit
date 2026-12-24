@@ -5,6 +5,7 @@ import { api, canManageTenant, session, switchTenant } from '../auth/session.js'
 import ProjectTrash from '../components/ProjectTrash.vue'
 import ProjectImport from '../components/ProjectImport.vue'
 import ProjectComments from '../components/ProjectComments.vue'
+import ProjectHistory from '../components/ProjectHistory.vue'
 import { dueWords } from '../util/dueDate.js'
 
 const STATUSES = ['active', 'done', 'archived']
@@ -40,6 +41,8 @@ const draft = reactive({ name: '', description: '', due: '' })
 const editing = ref(null)
 // The project whose comments are open (one at a time).
 const commentsFor = ref(null)
+// The project whose history is open (one at a time).
+const historyFor = ref(null)
 // What was just moved to the trash, for the "Undo" notice: `{ ids, label }`.
 const trashed = ref(null)
 // Ticked projects on this page, by id.
@@ -651,6 +654,15 @@ watch([filter, due, owner, ordering], restart)
               Comments
             </button>
             <button
+              class="button button--ghost"
+              type="button"
+              :aria-expanded="historyFor === project.id"
+              :aria-label="`History of ${project.name}`"
+              @click="historyFor = historyFor === project.id ? null : project.id"
+            >
+              History
+            </button>
+            <button
               v-if="canDelete(project)"
               class="button button--danger"
               type="button"
@@ -663,6 +675,12 @@ watch([filter, due, owner, ordering], restart)
             v-if="commentsFor === project.id"
             :project-id="project.id"
             :project-name="project.name"
+          />
+          <ProjectHistory
+            v-if="historyFor === project.id"
+            :project-id="project.id"
+            :project-name="project.name"
+            :version="project.version"
           />
         </template>
       </li>

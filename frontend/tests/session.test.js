@@ -971,6 +971,73 @@ describe('fixes from the second pass', () => {
     expect(localStorage.getItem('tenantkit.session')).not.toBe(null)
   })
 
+  it('a request that names no tenant is sent again when a switch came during its refresh', async () => {
+    let s
+    let marked = 0
+    s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/refresh/': async (body) => {
+        if (body.tenant === 'globex') {
+          return jsonResponse(200, { ...SESSION, access: 'acc-globex', tenant: SESSION.tenants[1] })
+        }
+        await s.switchTenant('globex') // While this refresh is out.
+        return jsonResponse(200, SESSION)
+      },
+      'POST /api/me/notifications/read/': () => {
+        marked += 1
+        return marked === 1
+          ? jsonResponse(401, { detail: 'Token expired.' })
+          : jsonResponse(200, { unread: 0 })
+      },
+    })
+    await s.login('alice', 'pw')
+    await s.api.post('/me/notifications/read/', {}, { tenant: false })
+    expect(marked).toBe(2)
+    expect(s.session.tenant).toBe('globex')
+    expect(s.session.access).toBe('acc-globex')
+  })
+
+  it('account changes name no tenant, so a switch while one is out is not reported', async () => {
+    let s
+    let header
+    s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/refresh/': jsonResponse(200, { ...SESSION, tenant: SESSION.tenants[1] }),
+      'POST /api/auth/2fa/disable/': async (body, init) => {
+        header = init.headers['X-Tenant']
+        await s.switchTenant('globex')
+        return jsonResponse(204, null)
+      },
+    })
+    await s.login('alice', 'pw')
+    await s.disableTwoFactor('pw', '123456')
+    expect(header).toBeUndefined()
+    expect(s.session.flash).toBe('')
+  })
+
+  it('a password change answered after another person signed in here is not applied', async () => {
+    let s
+    const BOB = { id: 99, username: 'bob' }
+    s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/password/': () => {
+        const newer = JSON.stringify({ ...SESSION, refresh: 'ref-bob', tenant: 'acme', user: BOB })
+        localStorage.setItem('tenantkit.session', newer)
+        window.dispatchEvent(
+          new StorageEvent('storage', { key: 'tenantkit.session', newValue: newer }),
+        )
+        return jsonResponse(200, { ...SESSION, refresh: 'ref-alice-2', user: ALICE })
+      },
+    })
+    await s.login('alice', 'pw')
+    await s.changePassword('old', 'new')
+    expect(s.session.user.username).toBe('bob')
+    expect(s.session.refresh).toBe('ref-bob')
+  })
+
   it('closing a tenant from its own subdomain revokes the session on the server', async () => {
     const s = await freshSession({
       'GET /api/tenant/current/': jsonResponse(200, { tenant: 'acme' }),

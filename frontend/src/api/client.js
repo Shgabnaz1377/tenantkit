@@ -71,7 +71,7 @@ export function createApiClient({
     if (response.status === 401 && token && retry && onUnauthorized) {
       // A retry after the refresh would run in the tenant switched to: refuse,
       // whether the switch came before the refresh or during it.
-      const refreshed = !moved() && (await onUnauthorized())
+      const refreshed = !moved() && (await onUnauthorized({ pinned: withTenant }))
       if (refreshed && !moved()) {
         return request(method, path, body, {
           retry: false,

@@ -1,7 +1,7 @@
 <script setup>
 import { reactive } from 'vue'
 import { useRouter } from 'vue-router'
-import { closeTenant, session } from '../auth/session.js'
+import { api, closeTenant, session } from '../auth/session.js'
 import { fieldErrors } from '../api/client.js'
 
 const props = defineProps({
@@ -10,7 +10,18 @@ const props = defineProps({
 
 const router = useRouter()
 const form = reactive({ slug: '', password: '' })
-const state = reactive({ open: false, busy: false, errors: {}, error: '' })
+const state = reactive({ open: false, busy: false, errors: {}, error: '', others: null })
+
+/** Open the form, saying first how many other people lose access. */
+async function open() {
+  state.open = true
+  try {
+    const members = await api.get('/members/')
+    state.others = members.filter((m) => !m.is_you).length
+  } catch {
+    state.others = null // The form still works; it just can't say how many.
+  }
+}
 
 async function submit() {
   Object.assign(state, { busy: true, errors: {}, error: '' })
@@ -39,15 +50,14 @@ async function submit() {
       Everyone loses access at once. The data is kept for a grace period (30 days by default) in
       case you change your mind, then deleted for good.
     </p>
-    <button
-      v-if="!state.open"
-      type="button"
-      class="button button--danger"
-      @click="state.open = true"
-    >
+    <button v-if="!state.open" type="button" class="button button--danger" @click="open">
       Close this tenant…
     </button>
     <form v-else class="form" @submit.prevent="submit">
+      <p v-if="state.others" class="alert" role="alert" data-testid="close-others">
+        {{ state.others }} other {{ state.others === 1 ? 'person loses' : 'people lose' }} access to
+        {{ props.tenant.name }} at once, and nobody will own it while it waits to be deleted.
+      </p>
       <label>
         Type <code>{{ props.tenant.slug }}</code> to confirm
         <input v-model="form.slug" name="confirm_slug" autocomplete="off" required />

@@ -64,7 +64,9 @@ class MemberSerializer(serializers.ModelSerializer):
 
     user_id = serializers.IntegerField(source="user.pk", read_only=True)
     username = serializers.CharField(source="user.username", read_only=True)
-    email = serializers.EmailField(source="user.email", read_only=True)
+    email = serializers.SerializerMethodField(
+        help_text="Shown to owners and admins, and on your own row; null otherwise."
+    )
     joined_at = serializers.DateTimeField(source="created_at", read_only=True)
     is_active = serializers.BooleanField(
         source="user.is_active",
@@ -103,6 +105,13 @@ class MemberSerializer(serializers.ModelSerializer):
                 tenant_id=obj.tenant_id, owner_id=obj.user_id, deleted_at__isnull=True
             ).count()
         return value
+
+    def get_email(self, obj) -> str | None:
+        request = self.context.get("request")
+        viewer = getattr(request, "membership", None) if request else None
+        if viewer is None or not (viewer.can_manage or viewer.user_id == obj.user_id):
+            return None
+        return obj.user.email
 
     def get_two_factor(self, obj) -> bool | None:
         request = self.context.get("request")

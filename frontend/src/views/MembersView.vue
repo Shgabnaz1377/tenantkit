@@ -84,6 +84,19 @@ function sendInvite() {
   }, `Invited ${user.trim()}. If they have an account, they'll see the invitation on their Tenants page.`)
 }
 
+// Inviting the same person again replaces the invitation: a fresh expiry, and
+// (if they have an account) a fresh notice. Admins can't renew an owner invitation.
+function canResend(invitation) {
+  return invitation.role !== 'owner' || isOwner.value
+}
+
+function resend(invitation) {
+  return run(
+    () => api.post('/invitations/', { user: invitation.identifier, role: invitation.role }),
+    `Sent the invitation for ${invitation.identifier} again, with a new expiry date.`,
+  )
+}
+
 function revoke(invitation) {
   return run(
     () => api.delete(`/invitations/${invitation.id}/`),
@@ -223,6 +236,15 @@ watch(() => session.tenant, load)
               </span>
             </div>
             <div class="list__actions">
+              <button
+                v-if="canResend(invitation)"
+                class="button button--ghost"
+                type="button"
+                :aria-label="`Send again to ${invitation.identifier}`"
+                @click="resend(invitation)"
+              >
+                Send again
+              </button>
               <button class="button button--ghost" type="button" @click="revoke(invitation)">
                 Withdraw
               </button>

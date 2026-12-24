@@ -183,6 +183,7 @@ export const session = readonly(state)
 function adoptStored() {
   const stored = load()
   if (!stored.refresh || stored.refresh === state.refresh) return false
+  const before = state.tenant
   Object.assign(state, {
     access: stored.access ?? null,
     refresh: stored.refresh,
@@ -190,6 +191,8 @@ function adoptStored() {
     tenants: stored.tenants ?? [],
     user: stored.user ?? null,
   })
+  // Another tab signed in to another tenant: brand the page for it.
+  if (state.tenant !== before) void loadTheme()
   return true
 }
 
@@ -239,11 +242,19 @@ export async function detectHostTenant() {
 }
 
 // Only the newest loadTheme() may paint: an older answer (for the tenant before a
-// switch, say) that arrives late is dropped.
+// switch, say) that arrives late is dropped, and its caller gets the newest one's
+// theme instead (the Branding page fills its form from it). A local preview
+// (setTheme) counts as newest too.
 let latestTheme = 0
+let newestLoad = null
 
-export async function loadTheme() {
-  const ticket = ++latestTheme
+export function loadTheme() {
+  const load = paintTheme(++latestTheme)
+  newestLoad = load
+  return load
+}
+
+async function paintTheme(ticket) {
   if (!state.hostTenant && !state.tenant) {
     // Main site, nobody signed in: nothing to brand, so don't ask (it would 404).
     state.theme = resolveTheme()
@@ -258,7 +269,8 @@ export async function loadTheme() {
   } catch {
     // No tenant for this request (e.g. plain localhost before login): defaults.
   }
-  if (ticket !== latestTheme) return state.theme
+  // Superseded: newestLoad is a later call's (never this one), or null after a preview.
+  if (ticket !== latestTheme) return newestLoad ?? state.theme
   state.theme = resolveTheme(theme ?? undefined)
   state.themeTenantName = theme?.tenant_name ?? null
   document.title = theme?.tenant_name ? `${theme.tenant_name} · tenantkit` : 'tenantkit'
@@ -268,6 +280,8 @@ export async function loadTheme() {
 
 /** Preview or adopt a theme locally (the Branding page uses this while editing). */
 export function setTheme(theme) {
+  latestTheme += 1 // A load still on its way mustn't paint over the preview.
+  newestLoad = null
   state.theme = resolveTheme(theme)
   repaint()
 }

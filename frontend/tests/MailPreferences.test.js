@@ -24,6 +24,17 @@ describe('MailPreferences', () => {
     expect(wrapper.text()).toContain('Saved.')
   })
 
+  it('due reminders have their own switch', async () => {
+    prefs.get.mockResolvedValueOnce({ mentions: true, due_reminders: true })
+    prefs.set.mockResolvedValueOnce({ mentions: true, due_reminders: false })
+    const wrapper = mount(MailPreferences)
+    await flushPromises()
+    await wrapper.get('input[name=mail_due_reminders]').setValue(false)
+    await flushPromises()
+    expect(prefs.set).toHaveBeenCalledWith({ due_reminders: false })
+    expect(wrapper.get('input[name=mail_mentions]').element.checked).toBe(true)
+  })
+
   it('puts the box back when saving fails', async () => {
     prefs.get.mockResolvedValueOnce({ mentions: true })
     prefs.set.mockRejectedValueOnce(new ApiError(503, { detail: 'Try again.' }))

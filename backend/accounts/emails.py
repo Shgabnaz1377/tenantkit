@@ -99,7 +99,7 @@ def send_template_mail(
 # an old mail should still work. It only ever turns a kind *off*.
 
 UNSUBSCRIBE_SALT = "tenantkit.accounts.unsubscribe"
-OPTIONAL_MAILS = ("mentions",)  # Fields of EmailPreferences.
+OPTIONAL_MAILS = ("mentions", "due_reminders")  # Fields of EmailPreferences.
 
 
 def unsubscribe_token(user, kind: str) -> str:

@@ -32,6 +32,16 @@ describe('UnsubscribeView', () => {
     expect(wrapper.text()).toContain('Sign in')
   })
 
+  it('names due reminders too', async () => {
+    s.unsubscribe.mockResolvedValueOnce('due_reminders')
+    const wrapper = mount(UnsubscribeView, { global: { stubs } })
+    await wrapper.get('[data-testid="unsubscribe"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="unsubscribed"]').text()).toContain(
+      'no more due-date reminder emails',
+    )
+  })
+
   it('shows what is wrong with a bad link', async () => {
     s.unsubscribe.mockRejectedValueOnce(
       new ApiError(400, { token: ['This unsubscribe link is not valid.'] }),

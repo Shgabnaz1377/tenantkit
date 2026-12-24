@@ -84,9 +84,10 @@ class TestMentionMail:
 
     def test_not_when_turned_off(self, owner, dave, project, commit, mailoutbox, client_for):
         session = client_for("dave", "acme")
-        assert session.get(PREFS).json() == {"mentions": True}
+        assert session.get(PREFS).json() == {"mentions": True, "due_reminders": True}
         assert session.patch(PREFS, {"mentions": False}, format="json").json() == {
-            "mentions": False
+            "mentions": False,
+            "due_reminders": True,
         }
         say(owner, project, "@dave", commit)
         assert mailoutbox == []
@@ -187,7 +188,7 @@ class TestPreferences:
         access = login("zed")["access"]
         api.credentials(HTTP_AUTHORIZATION=f"Bearer {access}")
         assert api.patch(PREFS, {"mentions": False}, format="json").status_code == 200
-        assert api.get(PREFS).json() == {"mentions": False}
+        assert api.get(PREFS).json() == {"mentions": False, "due_reminders": True}
 
     def test_are_in_the_account_export(self, dave, client_for):
         session = client_for("dave", "acme")
@@ -223,7 +224,7 @@ class TestUnsubscribe:
         response = api.post(UNSUBSCRIBE, {"token": token}, format="json")
         assert response.status_code == 200
         assert response.json() == {"kind": "mentions"}
-        assert client_for("dave", "acme").get(PREFS).json() == {"mentions": False}
+        assert client_for("dave", "acme").get(PREFS).json()["mentions"] is False
 
     def test_a_mail_apps_one_click_post(self, mail, api, dave, client_for):
         url = mail.extra_headers["List-Unsubscribe"][1:-1]
@@ -234,7 +235,7 @@ class TestUnsubscribe:
             content_type="application/x-www-form-urlencoded",
         )
         assert response.status_code == 200
-        assert client_for("dave", "acme").get(PREFS).json() == {"mentions": False}
+        assert client_for("dave", "acme").get(PREFS).json()["mentions"] is False
 
     def test_then_no_more_mentions(self, mail, api, owner, project, commit, mailoutbox):
         url = urlsplit(mail.extra_headers["List-Unsubscribe"][1:-1])
@@ -249,7 +250,7 @@ class TestUnsubscribe:
     def test_a_get_does_nothing(self, mail, api, dave, client_for):
         url = urlsplit(mail.extra_headers["List-Unsubscribe"][1:-1])
         assert api.get(f"{url.path}?{url.query}").status_code == 405
-        assert client_for("dave", "acme").get(PREFS).json() == {"mentions": True}
+        assert client_for("dave", "acme").get(PREFS).json()["mentions"] is True
 
     @pytest.mark.parametrize("token", ["", "nonsense", None])
     def test_a_bad_link_is_400(self, db, api, token):

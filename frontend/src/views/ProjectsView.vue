@@ -329,7 +329,8 @@ function onRestored(project) {
 }
 
 // A link from a mention mail: /projects?tenant=acme&comments=7 opens that project's
-// comments (in that tenant) above the list, wherever the project is in it.
+// comments (in that tenant) above the list, wherever the project is in it. A due
+// reminder's, /projects?tenant=acme&due=soon, moves into the tenant and filters.
 const route = useRoute()
 const router = useRouter()
 const linked = ref(null) // { id, name }
@@ -337,14 +338,16 @@ const linkError = ref('')
 
 async function openLinked() {
   const { tenant, comments, ...rest } = route.query
-  if (!comments) return false
+  if (!comments && !tenant) return false
   router.replace({ query: rest })
   const elsewhere =
     tenant && tenant !== session.tenant && session.tenants.some((t) => t.slug === tenant)
   try {
     if (elsewhere) await switchTenant(tenant) // The tenant watcher below loads the list.
-    const project = await api.get(`/projects/${Number(comments)}/`)
-    linked.value = { id: project.id, name: project.name }
+    if (comments) {
+      const project = await api.get(`/projects/${Number(comments)}/`)
+      linked.value = { id: project.id, name: project.name }
+    }
   } catch (e) {
     linkError.value = e.status === 404 ? 'That project is gone, or in the trash.' : e.message
   }

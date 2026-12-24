@@ -42,6 +42,15 @@ async function change(field, value) {
         />
         Email me when someone mentions me (@name) in a comment
       </label>
+      <label>
+        <input
+          type="checkbox"
+          name="mail_due_reminders"
+          :checked="prefs.due_reminders"
+          @change="change('due_reminders', $event.target.checked)"
+        />
+        Email me in the morning when a project I own is due today or tomorrow
+      </label>
       <p class="muted small">
         Security notices and links you ask for (password reset, confirmation) always come.
       </p>

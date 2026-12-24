@@ -1,0 +1,11 @@
+{% autoescape off %}Hi {{ user.username }},
+
+{% if projects|length == 1 %}A project you own is due {{ projects.0.when }}:{% else %}These projects you own are due soon:{% endif %}
+{% for p in projects %}
+- {{ p.name }} ({{ p.tenant }}), due {{ p.when }}
+  {{ p.link }}
+{% endfor %}
+You get this when a project you own is due today or tomorrow. To stop these mails,
+turn off "Due reminders" on your Account page, or open:
+{{ unsubscribe }}
+{% endautoescape %}

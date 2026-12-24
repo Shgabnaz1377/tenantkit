@@ -154,3 +154,87 @@ class TestReminders:
         owner.delete(url)
         assert self.inbox(owner) == []
         assert Notification.objects.filter(kind="project_due").count() == 1  # Hidden, kept.
+
+
+@pytest.mark.django_db
+class TestReminderMail:
+    @pytest.fixture
+    def remind(self, django_capture_on_commit_callbacks):
+        def run():
+            with django_capture_on_commit_callbacks(execute=True):
+                return remind_due_projects()
+
+        return run
+
+    @pytest.fixture
+    def verified(self, alice):
+        from accounts.emails import mark_verified
+
+        mark_verified(alice)
+        return alice
+
+    def test_one_mail_listing_what_is_due(self, remind, owner, verified, mailoutbox):
+        make(owner, "Gemini", day(1))
+        make(owner, "Apollo", day(0))
+        make(owner, "Later", day(3))
+        remind()
+        (mail,) = mailoutbox
+        assert mail.to == ["alice@example.com"]
+        assert mail.subject == "2 of your projects are due soon"
+        body = mail.body
+        assert body.index("Apollo (Acme") < body.index("Gemini (Acme")  # Soonest first.
+        assert "due today" in body and "due tomorrow" in body
+        assert "Later" not in body
+        assert "/projects?tenant=acme&due=soon" in body
+        assert "/unsubscribe?token=" in body
+        assert mail.extra_headers["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
+
+    def test_one_project_names_it(self, remind, owner, verified, mailoutbox):
+        make(owner, "Apollo", day(1))
+        remind()
+        assert mailoutbox[0].subject == "Apollo is due tomorrow"
+
+    def test_once_per_date(self, remind, owner, verified, mailoutbox):
+        make(owner, "Apollo", day(1))
+        remind()
+        remind()
+        assert len(mailoutbox) == 1
+
+    def test_not_to_an_unconfirmed_address(self, remind, owner, alice, mailoutbox):
+        make(owner, "Apollo", day(1))
+        assert remind() == 1  # The in-app line still comes.
+        assert mailoutbox == []
+
+    def test_not_when_turned_off_but_the_line_still_comes(
+        self, remind, owner, verified, mailoutbox
+    ):
+        prefs = owner.patch(
+            "/api/auth/preferences/", {"due_reminders": False}, format="json"
+        ).json()
+        assert prefs == {"mentions": True, "due_reminders": False}
+        make(owner, "Apollo", day(1))
+        assert remind() == 1
+        assert mailoutbox == []
+
+    def test_its_unsubscribe_link_turns_off_only_these(
+        self, remind, owner, verified, mailoutbox, api
+    ):
+        from urllib.parse import parse_qs, urlsplit
+
+        make(owner, "Apollo", day(1))
+        remind()
+        url = urlsplit(mailoutbox[0].extra_headers["List-Unsubscribe"][1:-1])
+        token = parse_qs(url.query)["token"][0]
+        response = api.post("/api/auth/unsubscribe/", {"token": token}, format="json")
+        assert response.json() == {"kind": "due_reminders"}
+        prefs = owner.get("/api/auth/preferences/").json()
+        assert prefs == {"mentions": True, "due_reminders": False}
+
+    def test_checked_again_when_it_goes(self, remind, owner, verified, mailoutbox, alice):
+        from projects.tasks import send_due_reminder_email
+
+        project = make(owner, "Apollo", day(1))
+        owner.patch(f"{PROJECTS}{project['id']}/", {"status": "done"}, format="json")
+        assert send_due_reminder_email(alice.pk, [project["id"]]) == 0
+        assert send_due_reminder_email(alice.pk + 999, [project["id"]]) == 0
+        assert mailoutbox == []

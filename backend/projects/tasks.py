@@ -162,11 +162,15 @@ def remind_due_projects() -> int:
         .select_related("tenant", "owner")
         .order_by("pk")
     )
+    from accounts.emails import queue
+
     sent = 0
+    mail: dict[int, list[int]] = {}  # One mail per owner, listing everything due.
     for project in due:
         with transaction.atomic():
             # Only an owner still in the tenant; mark it either way, to not look again.
             if Membership.objects.filter(tenant=project.tenant, user=project.owner).exists():
+                mail.setdefault(project.owner_id, []).append(project.pk)
                 sent += notify(
                     [project.owner],
                     Notification.Kind.PROJECT_DUE,
@@ -175,4 +179,50 @@ def remind_due_projects() -> int:
                     data={"due_on": project.due_on.isoformat()},
                 )
             Project.all_tenants.filter(pk=project.pk).update(reminded_for=project.due_on)
+    for user_id, project_ids in mail.items():
+        queue(send_due_reminder_email, user_id, project_ids)
     return sent
+
+
+@shared_task
+def send_due_reminder_email(user_id: int, project_ids: list[int]) -> int:
+    """Mail an owner the projects of theirs due today or tomorrow, if they want it.
+    Checked again here: still theirs, still active, still due. Returns 1 if sent."""
+    from django.contrib.auth import get_user_model
+
+    from accounts.emails import app_link, is_verified, send_template_mail, unsubscribe_context
+    from accounts.models import wants_mail
+
+    user = get_user_model().objects.filter(pk=user_id, is_active=True).first()
+    if user is None or not is_verified(user) or not wants_mail(user, "due_reminders"):
+        return 0
+    today = timezone.localdate()
+    projects = list(
+        Project.all_tenants.filter(
+            pk__in=project_ids,
+            owner=user,
+            tenant__is_active=True,
+            tenant__memberships__user=user,
+            status=Project.Status.ACTIVE,
+            deleted_at__isnull=True,
+            due_on__gte=today,
+            due_on__lte=today + timedelta(days=1),
+        )
+        .select_related("tenant")
+        .order_by("due_on", "name")
+    )
+    if not projects:
+        return 0
+    lines = [
+        {
+            "name": p.name,
+            "tenant": p.tenant.name,
+            "when": "today" if p.due_on == today else "tomorrow",
+            "link": app_link("/projects", tenant=p.tenant.slug, due="soon"),
+        }
+        for p in projects
+    ]
+    context = {"user": user, "projects": lines}
+    context["unsubscribe"], headers = unsubscribe_context(user, "due_reminders")
+    send_template_mail(user.email, "due_reminder", context, headers=headers)
+    return 1

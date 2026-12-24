@@ -44,8 +44,21 @@ describe('AccountView', () => {
     changePassword.mockResolvedValueOnce(undefined)
     const wrapper = mount(AccountView)
     await fillPassword(wrapper)
-    expect(changePassword).toHaveBeenCalledWith('old', 'new-pass')
+    expect(changePassword).toHaveBeenCalledWith('old', 'new-pass', '')
     expect(wrapper.find('[data-testid=password-changed]').exists()).toBe(true)
+  })
+
+  it('asks for a code to change the password when two-factor is on', async () => {
+    session.user.two_factor = true
+    try {
+      changePassword.mockResolvedValueOnce(undefined)
+      const wrapper = mount(AccountView)
+      await wrapper.find('input[name=password_code]').setValue(' 123456 ')
+      await fillPassword(wrapper)
+      expect(changePassword).toHaveBeenCalledWith('old', 'new-pass', '123456')
+    } finally {
+      session.user.two_factor = false
+    }
   })
 
   it('catches a mistyped repeat before asking the server', async () => {

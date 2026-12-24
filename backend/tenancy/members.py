@@ -33,6 +33,23 @@ def _is_owner(membership: Membership) -> bool:
     return membership.role == Role.OWNER
 
 
+def _locked(actor: Membership, target: Membership) -> tuple[Membership, Membership]:
+    """Both memberships as they are now, locked (in id order, so two members acting
+    on each other can't deadlock). Roles checked from the rows loaded earlier could
+    be stale: demoted or removed while this request ran."""
+    rows = {
+        m.pk: m
+        for m in Membership.objects.select_for_update()
+        .filter(pk__in={actor.pk, target.pk})
+        .order_by("pk")
+    }
+    if actor.pk not in rows:
+        raise PermissionDenied("You are no longer a member of this tenant.")
+    if target.pk not in rows:
+        raise NotFound("No such member.")
+    return rows[actor.pk], rows[target.pk]
+
+
 def _require_manager(actor: Membership) -> None:
     if not actor.can_manage:
         raise PermissionDenied("Only tenant owners and admins can manage members.")
@@ -269,6 +286,7 @@ def decline(user, invitation_id: int) -> None:
 
 @transaction.atomic
 def change_role(actor: Membership, target: Membership, role: str) -> Membership:
+    actor, target = _locked(actor, target)
     _require_manager(actor)
     if role == target.role:
         return target
@@ -302,6 +320,7 @@ def change_role(actor: Membership, target: Membership, role: str) -> Membership:
 
 @transaction.atomic
 def remove_member(actor: Membership, target: Membership) -> None:
+    actor, target = _locked(actor, target)
     leaving_self = actor.pk == target.pk
     if not leaving_self:
         _require_manager(actor)

@@ -23,7 +23,7 @@ const APPEARANCE_LABELS = [
   ['dark', 'Dark'],
 ]
 
-const pw = reactive({ current: '', next: '', confirm: '' })
+const pw = reactive({ current: '', next: '', confirm: '', code: '' })
 const pwState = reactive({ busy: false, done: false, errors: {}, error: '' })
 
 const mail = reactive({ email: '', password: '', code: '' })
@@ -42,8 +42,8 @@ async function submitPassword() {
   }
   pwState.busy = true
   try {
-    await changePassword(pw.current, pw.next)
-    Object.assign(pw, { current: '', next: '', confirm: '' })
+    await changePassword(pw.current, pw.next, pw.code.trim())
+    Object.assign(pw, { current: '', next: '', confirm: '', code: '' })
     pwState.done = true
   } catch (e) {
     failed(pwState, e)
@@ -154,6 +154,13 @@ async function submitEmail() {
       <p v-if="pwState.errors.new_password" class="field-error">
         {{ pwState.errors.new_password }}
       </p>
+      <template v-if="session.user?.two_factor">
+        <label>
+          Code from your authenticator app
+          <input v-model="pw.code" name="password_code" autocomplete="one-time-code" required />
+        </label>
+        <p v-if="pwState.errors.code" class="field-error">{{ pwState.errors.code }}</p>
+      </template>
       <p v-if="pwState.error" class="alert" role="alert">{{ pwState.error }}</p>
       <p v-if="pwState.done" class="notice" role="status" data-testid="password-changed">
         Password changed. Other devices are signed out.

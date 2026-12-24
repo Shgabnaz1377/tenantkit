@@ -719,6 +719,54 @@ describe('fixes from a bug hunt', () => {
     expect(s.session.refresh).toBe('ref-bob')
   })
 
+  it('leaving a tenant while another tab signs in again still moves out of it', async () => {
+    let s
+    let asks = 0
+    s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/refresh/': (body) => {
+        asks += 1
+        if (asks === 1) {
+          // Tab 2 signed in again (same person, same tenant) while this was out.
+          const newer = JSON.stringify({
+            ...SESSION,
+            refresh: 'ref-2',
+            tenant: 'acme',
+            user: ALICE,
+          })
+          localStorage.setItem('tenantkit.session', newer)
+          window.dispatchEvent(
+            new StorageEvent('storage', { key: 'tenantkit.session', newValue: newer }),
+          )
+          return jsonResponse(401, { detail: 'Token is blacklisted' })
+        }
+        expect(body.refresh).toBe('ref-2')
+        return jsonResponse(200, { ...SESSION, refresh: 'ref-2', tenant: SESSION.tenants[1] })
+      },
+    })
+    await s.login('alice', 'pw')
+    expect(await s.afterLeavingTenant()).toBe('globex')
+    expect(asks).toBe(2)
+  })
+
+  it('an account delete answered after a sign-out still counts as done', async () => {
+    let s
+    s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/account/delete/': () => {
+        localStorage.removeItem('tenantkit.session')
+        window.dispatchEvent(
+          new StorageEvent('storage', { key: 'tenantkit.session', newValue: null }),
+        )
+        return jsonResponse(200, { closed_tenants: ['acme'] })
+      },
+    })
+    await s.login('alice', 'pw')
+    expect(await s.deleteAccount('pw', '')).toEqual(['acme'])
+  })
+
   it('refreshing and switching name the tenant in the body only', async () => {
     const s = await freshSession({
       'POST /api/auth/login/': jsonResponse(200, SESSION),

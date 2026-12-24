@@ -191,15 +191,20 @@ async function leaveBlockedTenant() {
 }
 
 /** New access token for whichever tenant the server picks (the first one open), or none. */
-async function refreshWithoutTenant() {
+async function refreshWithoutTenant(again = true) {
   if (!state.refresh) return false
   const { tenant, sessionId, refresh } = state
+  // Only the token changed (another tab of this person signed in again): still in
+  // the tenant to move out of, so ask once more with the new token.
+  const renewed = () =>
+    again && state.tenant === tenant && state.sessionId === sessionId && state.refresh !== refresh
   try {
     const data = await api.post(
       '/auth/refresh/',
       { refresh: state.refresh },
       { auth: false, tenant: false, retry: false },
     )
+    if (renewed()) return refreshWithoutTenant(false)
     // Moved meanwhile (a switch, say), or another session taken up (another
     // person's, or a newer one of this person's): applying this would undo that.
     if (state.tenant !== tenant || state.sessionId !== sessionId || state.refresh !== refresh) {
@@ -209,7 +214,7 @@ async function refreshWithoutTenant() {
     await loadTheme()
     return true
   } catch {
-    return false
+    return renewed() ? refreshWithoutTenant(false) : false
   }
 }
 
@@ -556,7 +561,7 @@ async function enterIfTenantless(slug) {
  * Returns the new tenant slug, or null when there is none (or the session
  * could not be renewed, in which case it ends).
  */
-export async function afterLeavingTenant() {
+export async function afterLeavingTenant(again = true) {
   if (state.hostTenant) {
     // This page's subdomain belongs to the tenant just left, and no session can
     // continue here: the user's other tenants are on the main site.
@@ -566,6 +571,10 @@ export async function afterLeavingTenant() {
   const { tenant, sessionId, refresh } = state
   const moved = () =>
     state.tenant !== tenant || state.sessionId !== sessionId || state.refresh !== refresh
+  // Only the token changed (this person signed in again in another tab): still in
+  // the tenant just left, so ask once more with the new token.
+  const renewed = () =>
+    again && state.tenant === tenant && state.sessionId === sessionId && state.refresh !== refresh
   try {
     // No tenant in the body or header: the server picks the oldest membership.
     const data = await api.post(
@@ -573,12 +582,14 @@ export async function afterLeavingTenant() {
       { refresh: state.refresh },
       { auth: false, tenant: false, retry: false },
     )
-    // Moved meanwhile (a switch, say), or a newer session taken up: stay there.
+    if (renewed()) return afterLeavingTenant(false)
+    // Moved meanwhile (a switch, say), or another person's session taken up: stay.
     if (moved()) return state.tenant
     applySession(data)
     await loadTheme()
     return state.tenant
   } catch {
+    if (renewed()) return afterLeavingTenant(false)
     if (moved()) return state.tenant
     await logout()
     return null
@@ -738,8 +749,8 @@ export async function deleteAccount(password, code) {
   const sessionId = state.sessionId
   const { closed_tenants: closed } = await api.post('/auth/account/delete/', body, ACCOUNT)
   // Another person signed in here meanwhile: their session stays, and the page
-  // that asked is told (null) not to move on.
-  if (sessionId !== state.sessionId) return null
+  // that asked is told (null) not to move on. Merely signed out: still done.
+  if (sessionId !== state.sessionId && state.refresh) return null
   clearSession()
   return closed
 }

@@ -23,9 +23,6 @@ export function createApiClient({
   baseUrl = '/api',
   getAccessToken = () => null,
   getTenant = () => null,
-  // Goes up each time the user switches tenant (and only then): tells a switch
-  // apart from the session moving on its own (signed out, removed, ...).
-  getSwitches = () => 0,
   // Goes up when the session ends or another person's is taken up: an answer to a
   // request sent before that is no longer this session's to tell about.
   getSessionId = () => 0,
@@ -54,7 +51,6 @@ export function createApiClient({
     if (token) headers.Authorization = `Bearer ${token}`
     const tenant = withTenant ? getTenant() : null
     if (tenant) headers['X-Tenant'] = tenant
-    const switches = getSwitches()
     const sessionId = getSessionId()
 
     const response = await fetchImpl(`${baseUrl}${path}`, {
@@ -63,11 +59,9 @@ export function createApiClient({
       body: body === undefined ? undefined : JSON.stringify(body),
     })
 
-    // The tenant the request was for is no longer the session's (for any reason),
-    // and whether that is because the user switched (the only case worth telling).
+    // The tenant the request was for is no longer the session's (for any reason).
     // A request that named no tenant (none was open) is not for one, so never moved.
     const moved = () => withTenant && tenant != null && getTenant() !== tenant
-    const switched = () => moved() && getSwitches() !== switches && getSessionId() === sessionId
 
     if (response.status === 401 && token && retry && onUnauthorized) {
       // A retry after the refresh would run in the tenant switched to: refuse,
@@ -82,10 +76,12 @@ export function createApiClient({
           headers: extraHeaders,
         })
       }
-      if (switched() && method !== 'GET') {
+      // Any move but a sign-out (a switch, or removed meanwhile): the raw token
+      // error would say nothing useful about it.
+      if (moved() && getSessionId() === sessionId && method !== 'GET') {
         const error = new ApiError(401, {
           detail:
-            'This page moved to another tenant while this was being sent, so it was not done.',
+            'This page moved away from that tenant while this was being sent, so it was not done.',
           code: 'tenant_changed',
         })
         // Told through onError too: the page that sent it shows another tenant

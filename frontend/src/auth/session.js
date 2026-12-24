@@ -62,8 +62,8 @@ const state = reactive({
   // Goes up when the session ends or another person's is taken up (see sessionId).
   sessionId: 0,
   // Goes up when this tab moves to another tenant by the user's switch here, or by
-  // taking up another tab's session (see the API client's getSwitches). Moves this
-  // tab makes on its own (signed out, removed) don't count.
+  // taking up another tab's session; views read it to tell a switch from other
+  // moves. Moves this tab makes on its own (signed out, removed) don't count.
   switches: 0,
   // The Branding editor shows the theme exactly as saved (light), whatever the
   // appearance: it edits the colours that dark mode would replace.
@@ -130,7 +130,6 @@ const ACCOUNT = { tenant: false }
 export const api = createApiClient({
   getAccessToken: () => state.access,
   getTenant: () => state.tenant,
-  getSwitches: () => state.switches,
   getSessionId: () => state.sessionId,
   onUnauthorized: ({ pinned } = {}) => refreshAccess(state.tenant, { pinned }),
   // The page that sent it shows another tenant now (and drops its outcome), so the
@@ -138,9 +137,9 @@ export const api = createApiClient({
   onSettledElsewhere: ({ tenant, error }) => {
     if (!state.refresh) return // Signed out meanwhile: nothing to tell.
     const name = state.tenants.find((t) => t.slug === tenant)?.name ?? tenant
-    if (error) sayFailed(`In ${name}, after this page moved to another tenant: ${error.message}`)
+    if (error) sayFailed(`In ${name}, after this page moved away from it: ${error.message}`)
     else if (!state.flashFailed)
-      state.flash = `Done in ${name}, after this page moved to another tenant.`
+      state.flash = `Done in ${name}, after this page moved away from it.`
   },
   onError: (error, { tenant, method } = {}) => {
     if (error.data?.code === 'tenant_changed') {
@@ -194,16 +193,18 @@ async function leaveBlockedTenant() {
 /** New access token for whichever tenant the server picks (the first one open), or none. */
 async function refreshWithoutTenant() {
   if (!state.refresh) return false
-  const { tenant, sessionId } = state
+  const { tenant, sessionId, refresh } = state
   try {
     const data = await api.post(
       '/auth/refresh/',
       { refresh: state.refresh },
       { auth: false, tenant: false, retry: false },
     )
-    // Moved meanwhile (a switch, say), or another person's session taken up:
-    // applying this would undo that.
-    if (state.tenant !== tenant || state.sessionId !== sessionId) return false
+    // Moved meanwhile (a switch, say), or another session taken up (another
+    // person's, or a newer one of this person's): applying this would undo that.
+    if (state.tenant !== tenant || state.sessionId !== sessionId || state.refresh !== refresh) {
+      return false
+    }
     applySession(data)
     await loadTheme()
     return true
@@ -500,12 +501,14 @@ export async function switchTenant(slug) {
     throw new Error(`This page is pinned to '${state.hostTenant}' by its subdomain.`)
   }
   const body = { refresh: state.refresh, tenant: slug }
-  const sessionId = state.sessionId
+  const { sessionId, refresh } = state
   // Throws (403) if the user is not a member: the current session stays untouched.
   const data = await api.post('/auth/refresh/', body, { auth: false, retry: false, tenant: false })
-  // Signed out meanwhile (another tab, say), or another person signed in: applying
-  // this would sign back in, or write over their session.
-  if (!state.refresh || sessionId !== state.sessionId) return
+  // Signed out meanwhile (another tab, say), another person signed in, or a newer
+  // session taken up: applying this would sign back in, or write over it.
+  if (!state.refresh || sessionId !== state.sessionId || state.refresh !== refresh) {
+    throw new Error('The session changed while switching, so this page did not switch.')
+  }
   applySession(data)
   state.switches += 1
   await loadTheme()
@@ -560,7 +563,9 @@ export async function afterLeavingTenant() {
     await logout()
     return null
   }
-  const { tenant, sessionId } = state
+  const { tenant, sessionId, refresh } = state
+  const moved = () =>
+    state.tenant !== tenant || state.sessionId !== sessionId || state.refresh !== refresh
   try {
     // No tenant in the body or header: the server picks the oldest membership.
     const data = await api.post(
@@ -568,13 +573,13 @@ export async function afterLeavingTenant() {
       { refresh: state.refresh },
       { auth: false, tenant: false, retry: false },
     )
-    // Moved meanwhile (a switch, say): stay there.
-    if (state.tenant !== tenant || state.sessionId !== sessionId) return state.tenant
+    // Moved meanwhile (a switch, say), or a newer session taken up: stay there.
+    if (moved()) return state.tenant
     applySession(data)
     await loadTheme()
     return state.tenant
   } catch {
-    if (state.tenant !== tenant || state.sessionId !== sessionId) return state.tenant
+    if (moved()) return state.tenant
     await logout()
     return null
   }
@@ -732,8 +737,10 @@ export async function deleteAccount(password, code) {
   const body = { password, ...(code ? { code } : {}) }
   const sessionId = state.sessionId
   const { closed_tenants: closed } = await api.post('/auth/account/delete/', body, ACCOUNT)
-  // Another person signed in here meanwhile: their session stays.
-  if (sessionId === state.sessionId) clearSession()
+  // Another person signed in here meanwhile: their session stays, and the page
+  // that asked is told (null) not to move on.
+  if (sessionId !== state.sessionId) return null
+  clearSession()
   return closed
 }
 
@@ -757,16 +764,17 @@ export function twoFactorStatus() {
 
 /** Returns {secret, otpauth_uri} to put into an authenticator app. */
 /** The secret a request sent in session ``sessionId`` got back: not for anyone else. */
-function onlyFor(sessionId, value) {
+function onlyFor(sessionId, value, done = 'This was done') {
   if (sessionId !== state.sessionId || !state.refresh) {
-    throw new Error('You were signed out while this was being sent.')
+    throw new Error(`${done}, but the session here changed meanwhile, so it can't be shown.`)
   }
   return value
 }
 
 export async function beginTwoFactor(password) {
   const sessionId = state.sessionId
-  return onlyFor(sessionId, await api.post('/auth/2fa/setup/', { password }, ACCOUNT))
+  const setup = await api.post('/auth/2fa/setup/', { password }, ACCOUNT)
+  return onlyFor(sessionId, setup, 'Setup started')
 }
 
 /** Turns two-factor on. Other devices are signed out; this one gets a new session.
@@ -776,7 +784,8 @@ export async function confirmTwoFactor(code) {
   const sessionId = state.sessionId
   const { recovery_codes: codes, ...data } = await api.post('/auth/2fa/confirm/', { code }, ACCOUNT)
   await applyFor(tenant, sessionId, data)
-  onlyFor(sessionId) // Another person's tab by now: never show them these codes.
+  // Another person's tab by now: never show them these codes.
+  onlyFor(sessionId, null, 'Two-factor sign-in is on now. Make new recovery codes to see them')
   if (!state.tenant && state.tenants.some((t) => t.requires_two_factor)) {
     // A tenant was waiting for this: go in now (the server picks the first one open).
     await refreshWithoutTenant()
@@ -800,7 +809,12 @@ export async function newRecoveryCodes(password, code) {
     { password, code },
     ACCOUNT,
   )
-  return onlyFor(sessionId, codes)
+  // The old codes are gone either way: say so, rather than seem to have failed.
+  return onlyFor(
+    sessionId,
+    codes,
+    'New recovery codes were made and the old ones no longer work. Make them again to see them',
+  )
 }
 
 // --- Sessions (devices) -------------------------------------------------------------

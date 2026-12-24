@@ -59,6 +59,7 @@ async function submitDelete() {
   Object.assign(delState, { busy: true, errors: {}, error: '' })
   try {
     const closed = await deleteAccount(del.password, del.code.trim())
+    if (!closed) return // Someone else is signed in here now: leave their page be.
     router.push({ name: 'login', query: { deleted: closed.length ? closed.join(',') : '1' } })
   } catch (e) {
     failed(delState, e)

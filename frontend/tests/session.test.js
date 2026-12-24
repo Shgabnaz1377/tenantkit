@@ -666,7 +666,7 @@ describe('fixes from a bug hunt', () => {
       },
     })
     await s.login('alice', 'pw')
-    await s.switchTenant('globex')
+    await expect(s.switchTenant('globex')).rejects.toThrow('did not switch')
     expect(s.session.refresh).toBe(null)
     expect(localStorage.getItem('tenantkit.session')).toBe(null)
   })
@@ -691,7 +691,32 @@ describe('fixes from a bug hunt', () => {
       },
     })
     await s.login('alice', 'pw')
-    await expect(s.newRecoveryCodes('pw', '123456')).rejects.toThrow('signed out')
+    // Said as done (the old codes are gone), but not shown to bob.
+    await expect(s.newRecoveryCodes('pw', '123456')).rejects.toThrow('old ones no longer work')
+  })
+
+  it('an account delete answered after another person signed in leaves them signed in', async () => {
+    let s
+    s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/account/delete/': () => {
+        const bob = JSON.stringify({
+          ...SESSION,
+          refresh: 'ref-bob',
+          tenant: 'acme',
+          user: { id: 99, username: 'bob' },
+        })
+        localStorage.setItem('tenantkit.session', bob)
+        window.dispatchEvent(
+          new StorageEvent('storage', { key: 'tenantkit.session', newValue: bob }),
+        )
+        return jsonResponse(200, { closed_tenants: [] })
+      },
+    })
+    await s.login('alice', 'pw')
+    expect(await s.deleteAccount('pw', '')).toBe(null)
+    expect(s.session.refresh).toBe('ref-bob')
   })
 
   it('refreshing and switching name the tenant in the body only', async () => {
@@ -845,7 +870,7 @@ describe('fixes from the second pass', () => {
     })
     await s.login('alice', 'pw')
     await s.api.post('/invitations/', { user: 'bob' })
-    expect(s.session.flash).toBe('Done in Acme, after this page moved to another tenant.')
+    expect(s.session.flash).toBe('Done in Acme, after this page moved away from it.')
   })
 
   it('a change that finishes after another tab switched tenant is reported page-wide', async () => {
@@ -870,9 +895,7 @@ describe('fixes from the second pass', () => {
     await s.login('alice', 'pw')
     await expect(s.api.post('/invitations/', { user: 'bob' })).rejects.toThrow()
     expect(s.session.tenant).toBe('globex')
-    expect(s.session.flash).toBe(
-      'In Acme, after this page moved to another tenant: Already invited.',
-    )
+    expect(s.session.flash).toBe('In Acme, after this page moved away from it: Already invited.')
   })
 
   it('a move another tab made is reported in words true whatever it did', async () => {
@@ -899,7 +922,7 @@ describe('fixes from the second pass', () => {
     await s.api.post('/projects/', { name: 'x' })
     expect(s.session.tenant).toBe('globex')
     // Not "you switched": the user did nothing here.
-    expect(s.session.flash).toBe('Done in Acme, after this page moved to another tenant.')
+    expect(s.session.flash).toBe('Done in Acme, after this page moved away from it.')
   })
 
   it('a request whose refresh lost to another tab’s new session is sent again with it', async () => {
@@ -1007,9 +1030,7 @@ describe('fixes from the second pass', () => {
     await s.api.post('/invitations/', { user: 'bob' }).catch(() => {})
     release()
     await creating
-    expect(s.session.flash).toBe(
-      'In Acme, after this page moved to another tenant: Already invited.',
-    )
+    expect(s.session.flash).toBe('In Acme, after this page moved away from it: Already invited.')
   })
 
   it('late secrets are all kept, and none outlives the session', async () => {

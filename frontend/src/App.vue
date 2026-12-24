@@ -126,7 +126,8 @@ async function onLogout() {
   >
     <p>
       <strong>{{ kept.what }} for {{ kept.tenantName }}.</strong>
-      It came back after this page moved to another tenant. Copy it now: it won't be shown again.
+      It came back after this page moved away from that tenant. Copy it now: it won't be shown
+      again.
     </p>
     <p>
       <code class="secret" data-testid="keepsake-value">{{ kept.value }}</code>

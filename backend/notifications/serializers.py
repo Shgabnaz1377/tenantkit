@@ -40,6 +40,12 @@ class NotificationSerializer(serializers.ModelSerializer):
                 due_on=project.due_on.isoformat() if project.due_on else None,
                 is_overdue=project.is_overdue,
             )
+        api_key = obj.api_key
+        if api_key is not None:
+            data.update(
+                name=api_key.name,
+                expires_at=api_key.expires_at.isoformat() if api_key.expires_at else None,
+            )
         return data
 
 

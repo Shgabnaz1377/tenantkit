@@ -93,3 +93,31 @@ describe('a project given to you', () => {
     expect(targetOf(item)).toEqual({ name: 'projects', query: { comments: '7' } })
   })
 })
+
+describe('an API key that expires soon', () => {
+  const now = new Date('2027-03-01T12:00:00Z')
+  const item = (expires_at) => ({
+    kind: 'api_key_expiring',
+    actor: '',
+    tenant: acme,
+    data: { name: 'CI deploy', expires_at },
+  })
+  const day = (iso) =>
+    new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+
+  it('names the key, the day and the tenant, and leads to the API keys page', () => {
+    const soon = '2027-03-05T09:00:00Z'
+    expect(describeNotification(item(soon), now)).toBe(
+      `Your API key "CI deploy" expires ${day(soon)} in Acme`,
+    )
+    expect(targetOf(item(soon))).toEqual({ name: 'api-keys' })
+    expect(needsTenant(item(soon))).toBe(true)
+  })
+
+  it('says expired once the day has passed', () => {
+    const past = '2027-02-27T09:00:00Z'
+    expect(describeNotification(item(past), now)).toBe(
+      `Your API key "CI deploy" expired ${day(past)} in Acme`,
+    )
+  })
+})

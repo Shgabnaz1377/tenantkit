@@ -2,7 +2,7 @@
 // actor, tenant, data); the words live here, like the activity log's.
 import { dueWords } from './dueDate.js'
 
-export function describeNotification(item) {
+export function describeNotification(item, now = new Date()) {
   const who = item.actor || 'Someone'
   const where = item.tenant?.name ?? 'a tenant'
   switch (item.kind) {
@@ -20,6 +20,12 @@ export function describeNotification(item) {
       const verb = when.startsWith('due') ? 'is ' : ''
       return `${item.data.project_name} ${verb}${when} in ${where}`
     }
+    case 'api_key_expiring': {
+      const at = item.data.expires_at ? new Date(item.data.expires_at) : null
+      const when = at ? at.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : ''
+      const verb = at && at <= now ? 'expired' : 'expires'
+      return `Your API key "${item.data.name}" ${verb} ${when} in ${where}`.trimEnd()
+    }
     default:
       return `${who}: ${item.kind}`
   }
@@ -36,6 +42,8 @@ export function targetOf(item) {
       return { name: 'members' }
     case 'project_assigned':
       return { name: 'projects', query: { comments: String(item.data.project) } }
+    case 'api_key_expiring':
+      return { name: 'api-keys' }
     case 'project_due':
       return { name: 'projects', query: { due: item.data.is_overdue ? 'overdue' : 'soon' } }
     default:

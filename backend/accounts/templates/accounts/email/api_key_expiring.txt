@@ -1,0 +1,10 @@
+{% autoescape off %}Hi {{ user.username }},
+
+Your API key "{{ name }}" (tk_{{ prefix }}…) in {{ tenant }} expires on {{ expires }}.
+After that, anything that uses it gets "This API key has expired."
+
+If it's still in use, make a new key and swap it in before then:
+{{ link }}
+
+If nothing uses it any more, there is nothing to do: it stops working by itself.
+{% endautoescape %}

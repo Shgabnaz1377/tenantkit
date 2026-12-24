@@ -31,6 +31,8 @@ class ApiKey(TenantScopedModel):
     created_at = models.DateTimeField(auto_now_add=True)
     last_used_at = models.DateTimeField(null=True, blank=True)
     expires_at = models.DateTimeField(null=True, blank=True)
+    # When its owner was told it expires soon (``apikeys.tasks``): once per key.
+    expiry_warned_at = models.DateTimeField(null=True, blank=True, editable=False)
 
     class Meta(TenantScopedModel.Meta):
         ordering = ["-created_at", "-id"]

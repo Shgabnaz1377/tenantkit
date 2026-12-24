@@ -246,6 +246,7 @@ AUDIT_EXPORT_MAX_ROWS = env_int("AUDIT_EXPORT_MAX_ROWS", 100_000)
 
 # API keys a user may hold in one tenant.
 API_KEYS_PER_USER = env_int("API_KEYS_PER_USER", 10)
+API_KEY_EXPIRY_WARNING_DAYS = env_int("API_KEY_EXPIRY_WARNING_DAYS", 7)  # Warn this early.
 
 # Plans (tenancy/plans.py): limits per tenant. A missing or None limit is
 # unlimited. Edit these to match what you sell; Tenant.plan holds the name.
@@ -376,6 +377,10 @@ CELERY_BEAT_SCHEDULE = {
     "prune-notifications": {
         "task": "notifications.tasks.prune_notifications",
         "schedule": crontab(hour=4, minute=50),
+    },
+    "warn-expiring-api-keys": {
+        "task": "apikeys.tasks.warn_expiring_api_keys",
+        "schedule": crontab(hour=8, minute=10),
     },
     "flush-expired-tokens": {
         "task": "accounts.tasks.flush_expired_tokens",

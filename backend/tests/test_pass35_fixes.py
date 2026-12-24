@@ -136,3 +136,29 @@ def test_spellings_of_one_name_share_the_failed_sign_in_budget(acme, api, monkey
         for name in ["sam", "\u017fam", "\u017fam"]
     ]
     assert codes == [401, 401, 429]
+
+
+def test_a_username_with_a_nul_is_refused_not_a_crash(acme, api):
+    response = api.post("/api/auth/login/", {"username": "a\x00b", "password": "x"}, format="json")
+    assert response.status_code == 400, response.content
+
+
+@pytest.mark.skipif(connection.vendor != "postgresql", reason="SQLite folds ASCII only")
+def test_padding_a_spelling_does_not_get_a_budget_of_its_own(acme, api, monkeypatch):
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT UPPER(%s)", ["\u017fam"])
+        if cursor.fetchone()[0] != "SAM":
+            pytest.skip("This database's locale doesn't fold a long s")
+    from rest_framework.throttling import SimpleRateThrottle
+
+    monkeypatch.setattr(
+        SimpleRateThrottle,
+        "THROTTLE_RATES",
+        {**SimpleRateThrottle.THROTTLE_RATES, "auth_user_failures": "2/min"},
+    )
+    _user("sam")
+    codes = [
+        api.post("/api/auth/login/", {"username": name, "password": "no"}).status_code
+        for name in ["sam", " \u017fam", " \u017fam "]
+    ]
+    assert codes == [401, 401, 429]

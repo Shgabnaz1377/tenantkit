@@ -116,11 +116,13 @@ class LoginView(PublicAuthView):
     )
     def post(self, request):
         username = request.data.get("username") if hasattr(request.data, "get") else None
-        if isinstance(username, str):
-            # One budget per account, however its name is spelt (sign-in ignores case).
+        if isinstance(username, str) and username.strip() and "\x00" not in username:
+            # One budget per account, however its name is spelt (sign-in ignores
+            # case), trimmed as the serializer trims it. A NUL is refused there (400);
+            # the database would refuse to compare it.
             from .serializers import stored_username
 
-            username = stored_username(username)
+            username = stored_username(username.strip())
         limit = FailedLoginLimit(username)
         if not limit.reserve():
             raise Throttled(wait=limit.wait())

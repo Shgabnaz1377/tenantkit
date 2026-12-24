@@ -82,6 +82,12 @@ def app_link(path: str, **params) -> str:
     return f"{settings.APP_URL.rstrip('/')}{path}?{urlencode(params)}"
 
 
+def one_line(text: str) -> str:
+    """``text`` with any line breaks and runs of spaces made single spaces: for a
+    name that goes into a subject (a header can't hold a line break)."""
+    return " ".join(text.split())
+
+
 def send_template_mail(
     to: str, template: str, context: dict, *, headers: dict | None = None
 ) -> None:
@@ -99,7 +105,7 @@ def send_template_mail(
 # an old mail should still work. It only ever turns a kind *off*.
 
 UNSUBSCRIBE_SALT = "tenantkit.accounts.unsubscribe"
-OPTIONAL_MAILS = ("mentions",)  # Fields of EmailPreferences.
+OPTIONAL_MAILS = ("mentions", "due_reminders")  # Fields of EmailPreferences.
 
 
 def unsubscribe_token(user, kind: str) -> str:
@@ -371,4 +377,5 @@ def export_section(sender, user, **kwargs):
         "verified_at": record.verified_at.isoformat() if record else None,
         "current_email_verified": verification_status(user),
         "mail_on_mentions": wants_mail(user, "mentions"),
+        "mail_on_due_reminders": wants_mail(user, "due_reminders"),
     }

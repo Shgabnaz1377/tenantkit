@@ -150,6 +150,9 @@ class EmailPreferences(models.Model):
     mentions = models.BooleanField(
         default=True, help_text="Mail me when someone @mentions me in a comment."
     )
+    due_reminders = models.BooleanField(
+        default=True, help_text="Mail me in the morning about my projects due today or tomorrow."
+    )
     updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self) -> str:

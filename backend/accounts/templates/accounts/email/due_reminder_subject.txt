@@ -1,0 +1,2 @@
+{% autoescape off %}{% if projects|length == 1 %}{{ projects.0.name }} is due {{ projects.0.when }}{% else %}{{ projects|length }} of your projects are due soon{% endif %}
+{% endautoescape %}

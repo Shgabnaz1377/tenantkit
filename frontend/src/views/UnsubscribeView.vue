@@ -6,7 +6,7 @@ import { useRoute } from 'vue-router'
 import { isAuthenticated, unsubscribe } from '../auth/session.js'
 import { fieldErrors } from '../api/client.js'
 
-const KINDS = { mentions: 'mention' }
+const KINDS = { mentions: 'mention', due_reminders: 'due-date reminder' }
 
 const route = useRoute()
 const token = String(route.query.token ?? '')
@@ -30,7 +30,7 @@ async function confirm() {
   <section class="card card--narrow">
     <h1>Email preferences</h1>
     <template v-if="state === 'ask' || state === 'working'">
-      <p>Stop the emails you get when someone @mentions you in a comment?</p>
+      <p>Stop getting this kind of email? Other emails, such as security notices, still come.</p>
       <button
         class="button"
         type="button"
@@ -42,8 +42,8 @@ async function confirm() {
       </button>
     </template>
     <p v-else-if="state === 'done'" class="notice" role="status" data-testid="unsubscribed">
-      Done: no more {{ KINDS[kind] ?? kind }} emails. You still see mentions under Notifications,
-      and you can turn the emails back on from your Account page.
+      Done: no more {{ KINDS[kind] ?? kind }} emails. You still see them under Notifications, and
+      you can turn the emails back on from your Account page.
     </p>
     <p v-else class="alert" role="alert">{{ error }}</p>
     <p v-if="state === 'done' || state === 'failed'">

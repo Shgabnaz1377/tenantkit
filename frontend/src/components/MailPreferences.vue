@@ -19,8 +19,10 @@ async function change(field, value) {
   saved.value = false
   const before = prefs.value[field]
   prefs.value = { ...prefs.value, [field]: value }
+  // Only this box's answer is applied: another box may be saving at the same time.
   try {
-    prefs.value = await setMailPreferences({ [field]: value })
+    const answer = await setMailPreferences({ [field]: value })
+    prefs.value = { ...prefs.value, [field]: answer[field] }
     saved.value = true
   } catch (e) {
     prefs.value = { ...prefs.value, [field]: before }
@@ -41,6 +43,15 @@ async function change(field, value) {
           @change="change('mentions', $event.target.checked)"
         />
         Email me when someone mentions me (@name) in a comment
+      </label>
+      <label>
+        <input
+          type="checkbox"
+          name="mail_due_reminders"
+          :checked="prefs.due_reminders"
+          @change="change('due_reminders', $event.target.checked)"
+        />
+        Email me in the morning when a project I own is due today or tomorrow
       </label>
       <p class="muted small">
         Security notices and links you ask for (password reset, confirmation) always come.

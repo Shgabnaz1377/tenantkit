@@ -891,6 +891,11 @@ or "Was due Mar 30", and an active project past its date gets an **overdue** bad
   the projects due soon. Once per date: moving the date reminds again. The line shows
   the project as it is now, and hides while the project is done, archived or in the
   trash.
+- The same morning the owner also gets one email listing everything of theirs due
+  today or tomorrow, with a link into the right tenant. It is optional ("Due
+  reminders" under **Email** on the Account page, `due_reminders` in
+  `/api/auth/preferences/`), only goes to a confirmed address, and carries the same
+  one-click unsubscribe as mention mails.
 - Due dates are in the tenant export.
 
 ### Notifications
@@ -1037,7 +1042,7 @@ All endpoints are under `/api/`. "Tenant" means the one resolved from the subdom
 | `POST` | `/projects/bulk/` | member (trash, restore: owner of each project or admin) | `{ids, action: set_status\|trash\|restore, status?}` for up to 100, all or nothing |
 | `GET` · `POST` | `/projects/{id}/comments/` | member | Comments, oldest first (cursor) · `{body}` → 201 |
 | `PATCH` · `DELETE` | `/projects/{id}/comments/{cid}/` | author (delete: also admin) | `{body}` · 204; an admin's delete is logged |
-| `GET` · `PATCH` | `/auth/preferences/` | user | `{mentions}`: which optional mails I get |
+| `GET` · `PATCH` | `/auth/preferences/` | user | `{mentions, due_reminders}`: which optional mails I get |
 | `POST` | `/auth/unsubscribe/` | — | `{token}` from the mail (or `?token=`): turn that kind off |
 | `GET` | `/me/notifications/` · `/me/notifications/unread/` | user | My inbox, newest first (cursor) · `{unread}` |
 | `POST` | `/me/notifications/read/` | user | `{ids?}` → `{unread}`; no ids marks all read |

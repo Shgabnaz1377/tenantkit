@@ -400,7 +400,9 @@ class UnsubscribeSerializer(serializers.Serializer):
 
 
 class UnsubscribedSerializer(serializers.Serializer):
-    kind = serializers.ChoiceField(choices=["mentions"], help_text="The kind turned off.")
+    kind = serializers.ChoiceField(
+        choices=["mentions", "due_reminders"], help_text="The kind turned off."
+    )
 
 
 class ChangePasswordSerializer(serializers.Serializer):
@@ -520,3 +522,6 @@ class MeResponseSerializer(serializers.Serializer):
 
 class EmailPreferencesSerializer(serializers.Serializer):
     mentions = serializers.BooleanField(help_text="Mail me when someone @mentions me in a comment.")
+    due_reminders = serializers.BooleanField(
+        help_text="Mail me in the morning about my projects due today or tomorrow."
+    )

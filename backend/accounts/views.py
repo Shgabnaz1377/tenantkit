@@ -382,8 +382,7 @@ class EmailPreferencesView(AccountView):
 
     @extend_schema(tags=["account"], responses=EmailPreferencesSerializer)
     def get(self, request):
-        prefs = self._prefs(request.user)
-        return Response(EmailPreferencesSerializer({"mentions": prefs.mentions}).data)
+        return Response(EmailPreferencesSerializer(self._prefs(request.user)).data)
 
     @extend_schema(
         tags=["account"], request=EmailPreferencesSerializer, responses=EmailPreferencesSerializer
@@ -395,7 +394,7 @@ class EmailPreferencesView(AccountView):
         for field, value in serializer.validated_data.items():
             setattr(prefs, field, value)
         prefs.save()
-        return Response(EmailPreferencesSerializer({"mentions": prefs.mentions}).data)
+        return Response(EmailPreferencesSerializer(prefs).data)
 
 
 class ChangePasswordView(AccountView):

@@ -70,6 +70,21 @@ class TestDueDate:
         assert names("due=soon&ordering=due_on") == ["Today", "Next week"]
         assert len(names("due=nonsense")) == 6  # Ignored, like an unknown status.
 
+    def test_sorting_by_date_pages_reliably(self, owner, settings):
+        for i in range(5):
+            make(owner, f"Undated {i}")
+        make(owner, "Soon", day(1))
+        make(owner, "Sooner", day(0))
+
+        def names(query):
+            return [p["name"] for p in owner.get(f"{PROJECTS}?{query}").json()["results"]]
+
+        # Dated first, in date order; the undated last, ties by newest first.
+        expected = ["Sooner", "Soon", *(f"Undated {i}" for i in reversed(range(5)))]
+        assert names("ordering=due_on") == expected
+        assert names("ordering=-due_on")[:2] == ["Soon", "Sooner"]
+        assert names("ordering=-due_on")[2:] == expected[2:]
+
     def test_in_the_tenant_export(self, owner, acme):
         make(owner, "Apollo", day(3))
         from tenancy.export import export_tenant

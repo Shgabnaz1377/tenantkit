@@ -67,6 +67,8 @@ export function describeEvent(event) {
       return `${who} made two-factor sign-in required for every member`
     case 'tenant.two_factor_optional':
       return `${who} made two-factor sign-in optional`
+    case 'project.exported':
+      return `${who} downloaded the projects as CSV`
     case 'tenant.exported':
       return `${who} downloaded the tenant's data`
     case 'tenant.closed':

@@ -62,6 +62,11 @@ class TestExport:
             {"name": "Zeus", "description": "", "status": "done", "due_on": "", "owner": "dave"},
         ]
 
+    def test_each_download_is_logged_with_its_filters(self, owner, alice, acme):
+        read(owner.get(f"{EXPORT}?status=done&search=ap&page=3"))
+        event = AuditEvent.all_tenants.get(tenant=acme, action="project.exported")
+        assert event.actor == alice and event.data == {"status": "done", "search": "ap"}
+
     def test_the_lists_filters_apply(self, owner, alice, dave, acme):
         make(acme, alice, name="Apollo")
         make(acme, dave, name="Zeus", status="done")

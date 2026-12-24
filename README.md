@@ -848,7 +848,8 @@ the Projects page exports what the filters show.
   importer gives those projects to whoever imports instead of refusing the file.
 - The export has no row limit, but an import takes at most `PROJECT_IMPORT_MAX_ROWS`
   lines: split a bigger file, or filter the export (by status, say) and send each.
-- Any member can export: it's the same rows the list already shows them.
+- Any member can export: it's the same rows the list already shows them. Each download
+  is logged as `project.exported`, with the filters it used.
 
 ### Comments on projects
 

@@ -64,6 +64,7 @@ describe('describeEvent', () => {
       { copied_from: 'Apollo', copied_from_id: 3 },
       'alice created project “dave” as a copy of “Apollo”',
     ],
+    ['project.exported', { status: 'done' }, 'alice downloaded the projects as CSV'],
     ['project.restored', {}, 'alice restored project “dave” from the trash'],
     [
       'project.restored',

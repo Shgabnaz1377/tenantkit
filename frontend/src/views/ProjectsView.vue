@@ -398,6 +398,8 @@ async function undo() {
       if (tenant === session.tenant) error.value = e.message
       return
     }
+    // Switched meanwhile: it would go to the new tenant, with the old one's ids.
+    if (tenant !== session.tenant) return
     try {
       await restore(rest)
     } catch (again) {

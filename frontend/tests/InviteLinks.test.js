@@ -9,7 +9,7 @@ const api = {
   revokeInviteLink: vi.fn(),
   currentMembership: () => ({ name: 'Acme', slug: 'acme' }),
   showKeepsake: vi.fn(),
-  session: reactive({ tenant: 'acme' }),
+  session: reactive({ tenant: 'acme', sessionId: 0 }),
 }
 vi.mock('../src/auth/session.js', () => api)
 
@@ -125,6 +125,7 @@ describe('InviteLinks', () => {
       'Invite link',
       'https://app.example.com/join?token=abc',
       'Acme',
+      0,
     )
     api.session.tenant = 'acme'
   })

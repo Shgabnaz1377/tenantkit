@@ -49,6 +49,7 @@ async function create() {
   copied.value = false
   const tenant = session.tenant
   const tenantName = currentMembership()?.name ?? tenant
+  const sessionId = session.sessionId
   try {
     const link = await createInviteLink({
       role: form.role,
@@ -58,7 +59,7 @@ async function create() {
     })
     if (tenant !== session.tenant) {
       // Switched meanwhile: the link is shown only now, so show it, saying whose it is.
-      showKeepsake('Invite link', link.url, tenantName) // App-wide: this panel may be gone.
+      showKeepsake('Invite link', link.url, tenantName, sessionId) // App-wide: this panel may be gone.
       return
     }
     created.value = { id: link.id, url: link.url }

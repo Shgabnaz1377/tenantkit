@@ -76,6 +76,7 @@ async function create() {
   copied.value = false
   const tenant = session.tenant
   const tenantName = currentMembership()?.name ?? tenant
+  const sessionId = session.sessionId
   try {
     const made = await createApiKey({
       name: form.name.trim(),
@@ -85,7 +86,7 @@ async function create() {
     // Switched tenant meanwhile: the key still exists and is shown only now, so
     // show it, saying which tenant it is for.
     if (tenant !== session.tenant) {
-      showKeepsake('API key', made.key, tenantName) // App-wide: this page may be gone.
+      showKeepsake('API key', made.key, tenantName, sessionId) // App-wide: this page may be gone.
       return
     }
     created.value = made

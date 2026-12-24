@@ -643,6 +643,36 @@ describe('ProjectsView', () => {
     }
   })
 
+  it('an Undo half refused after a switch sends nothing to the new tenant', async () => {
+    const { wrapper, requests } = await mountAs('admin')
+    const session = await import('../src/auth/session.js')
+    const before = answerBulk
+    bulkCalls = []
+    answerBulk = async (body) => {
+      if (body.action !== 'restore') return jsonResponse(200, { results: [] })
+      await session.switchTenant('globex') // While the restore is on its way.
+      return jsonResponse(409, { detail: 'Name taken.', code: 'name_taken', ids: [2] })
+    }
+    try {
+      await wrapper.find('input[aria-label="Select every project on this page"]').setValue(true)
+      await wrapper
+        .findAll('button')
+        .find((b) => b.text() === 'Move to trash')
+        .trigger('click')
+      await flushPromises()
+      await wrapper
+        .findAll('button')
+        .find((b) => b.text() === 'Undo')
+        .trigger('click')
+      await flushPromises()
+      expect(session.session.tenant).toBe('globex')
+      expect(bulkCalls.map((b) => b.action)).toEqual(['trash', 'restore'])
+      expect(requests).not.toContain('POST /api/projects/1/restore/')
+    } finally {
+      answerBulk = before
+    }
+  })
+
   it('a copy that finishes after a tenant switch is not announced on the new list', async () => {
     route.query = {}
     const { wrapper } = await mountAs('owner')

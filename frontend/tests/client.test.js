@@ -230,4 +230,27 @@ describe('fieldErrors', () => {
     expect(settled).not.toHaveBeenCalled()
     expect(onError.mock.calls[0][0].data.code).toBeUndefined()
   })
+
+  it('says nothing to a session that began after the request was sent', async () => {
+    let tenant = 'acme'
+    let switches = 0
+    let sessionId = 0
+    const settled = vi.fn()
+    const api = createApiClient({
+      getAccessToken: () => 'tok',
+      getTenant: () => tenant,
+      getSwitches: () => switches,
+      getSessionId: () => sessionId,
+      onSettledElsewhere: settled,
+      fetchImpl: vi.fn(async () => {
+        // Signed out, and someone else signed in and switched, before the answer.
+        sessionId += 1
+        tenant = 'globex'
+        switches += 1
+        return jsonResponse(201, {})
+      }),
+    })
+    await api.post('/projects/', {})
+    expect(settled).not.toHaveBeenCalled()
+  })
 })

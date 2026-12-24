@@ -59,6 +59,8 @@ const state = reactive({
   // that asked may be gone. Each is shown only once, so none replaces another.
   // [{ id, what, value, tenantName }]
   keepsakes: [],
+  // Goes up when the session ends or another person's is taken up (see sessionId).
+  sessionId: 0,
   // How many times the user switched tenant (see the API client's getSwitches).
   switches: 0,
   // The Branding editor shows the theme exactly as saved (light), whatever the
@@ -123,6 +125,7 @@ export const api = createApiClient({
   getAccessToken: () => state.access,
   getTenant: () => state.tenant,
   getSwitches: () => state.switches,
+  getSessionId: () => state.sessionId,
   onUnauthorized: () => refreshAccess(),
   // The page that sent it shows another tenant now (and drops its outcome), so the
   // whole app says how it went.
@@ -327,9 +330,11 @@ export function dismissFlash() {
 let keepsakeIds = 0
 
 /** Show a one-time secret for a tenant the user has left (see ``keepsakes``). */
-export function showKeepsake(what, value, tenantName) {
-  // Signed out meanwhile: never leave a secret on the login page.
-  if (!state.refresh) return
+export function showKeepsake(what, value, tenantName, sessionId) {
+  // Signed out meanwhile, or another person signed in: never leave a secret on the
+  // login page, or show it to them. ``sessionId`` is ``session.sessionId`` as it
+  // was when the request was sent.
+  if (!state.refresh || sessionId !== state.sessionId) return
   keepsakeIds += 1
   state.keepsakes.push({ id: keepsakeIds, what, value, tenantName })
 }
@@ -340,6 +345,7 @@ export function dismissKeepsake(id) {
 
 /** Drop what the page-wide notices show: they belong to the session that ends. */
 function clearNotices() {
+  state.sessionId += 1
   state.flash = ''
   state.flashFailed = false
   state.keepsakes = []
@@ -413,8 +419,9 @@ export async function loginWithLink(token) {
 /** Exchange the refresh token for an access token (optionally for another tenant). */
 export async function refreshAccess(tenant = state.tenant) {
   if (!state.refresh) return false
+  const sent = state.refresh
   try {
-    const body = { refresh: state.refresh }
+    const body = { refresh: sent }
     if (tenant) body.tenant = tenant
     // The tenant goes in the body only: a header naming a tenant that was closed
     // meanwhile would be refused before the refresh could move the session on.
@@ -437,6 +444,9 @@ export async function refreshAccess(tenant = state.tenant) {
       // only when it is the same person in the same tenant; else the request
       // would run as someone else, or in another tenant.
       const before = state.user?.id
+      // Another tab's session was taken up while this refresh was out (its storage
+      // event came first): the dead token was the old one, so don't sign out.
+      if (state.refresh !== sent) return false
       if (adoptStored()) {
         const after = state.user?.id
         return before != null && after === before && state.tenant === tenant
@@ -628,6 +638,8 @@ export async function changePassword(currentPassword, newPassword, code = '') {
  * quietly moving back.
  */
 async function applyFor(tenant, data) {
+  // Signed out meanwhile: don't sign back in.
+  if (!state.refresh) return
   if ((state.tenant ?? null) === (tenant ?? null)) return applySession(data)
   // eslint-disable-next-line no-unused-vars
   const { access, tenant: _left, ...rest } = data
@@ -659,6 +671,11 @@ export async function closeTenant(slug, password, code = '') {
   // address stops resolving), so the close itself revokes this device's session.
   if (state.hostTenant) body.refresh = state.refresh
   await api.post('/tenant/close/', body)
+  if (!state.hostTenant && state.tenant !== slug) {
+    // Moved on meanwhile (a switch, say): stay there, just drop the closed tenant.
+    if (state.refresh) await loadTenants()
+    return state.tenant
+  }
   if (state.hostTenant) {
     // No session can continue here. The user's other tenants are on the main site.
     clearSession()

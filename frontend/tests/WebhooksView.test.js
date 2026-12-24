@@ -14,7 +14,7 @@ const api = {
   redeliverWebhook: vi.fn(),
   showKeepsake: vi.fn(),
   currentMembership: () => ({ name: 'Acme', slug: 'acme' }),
-  session: reactive({ tenant: 'acme' }),
+  session: reactive({ tenant: 'acme', sessionId: 0 }),
 }
 vi.mock('../src/auth/session.js', () => api)
 
@@ -226,6 +226,7 @@ describe('WebhooksView', () => {
       `Signing secret for ${hook.url}`,
       'whsec_abc',
       'Acme',
+      0,
     )
     expect(wrapper.find('[data-testid=webhook-secret]').exists()).toBe(false)
   })

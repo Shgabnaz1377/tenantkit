@@ -875,13 +875,18 @@ describe('fixes from the second pass', () => {
       'POST /api/auth/logout/': jsonResponse(204, null),
     })
     await s.login('alice', 'pw')
-    s.showKeepsake('API key', 'tk_1', 'Acme')
-    s.showKeepsake('Invite link', 'https://x/join', 'Acme')
+    const sent = s.session.sessionId
+    s.showKeepsake('API key', 'tk_1', 'Acme', sent)
+    s.showKeepsake('Invite link', 'https://x/join', 'Acme', sent)
     expect(s.session.keepsakes.map((k) => k.value)).toEqual(['tk_1', 'https://x/join'])
     await s.logout()
     expect(s.session.keepsakes).toEqual([])
     // A key that comes back after sign-out is not shown on the login page.
-    s.showKeepsake('API key', 'tk_2', 'Acme')
+    s.showKeepsake('API key', 'tk_2', 'Acme', sent)
+    expect(s.session.keepsakes).toEqual([])
+    // Nor after someone else signs in here.
+    await s.login('alice', 'pw')
+    s.showKeepsake('API key', 'tk_2', 'Acme', sent)
     expect(s.session.keepsakes).toEqual([])
   })
 
@@ -891,7 +896,7 @@ describe('fixes from the second pass', () => {
       'GET /api/tenant/theme/': jsonResponse(200, THEME),
     })
     await s.login('alice', 'pw')
-    s.showKeepsake('API key', 'tk_1', 'Acme')
+    s.showKeepsake('API key', 'tk_1', 'Acme', s.session.sessionId)
     const newer = JSON.stringify({
       ...SESSION,
       refresh: 'ref-b',
@@ -902,6 +907,68 @@ describe('fixes from the second pass', () => {
     window.dispatchEvent(new StorageEvent('storage', { key: 'tenantkit.session', newValue: newer }))
     expect(s.session.user.username).toBe('bob')
     expect(s.session.keepsakes).toEqual([])
+  })
+
+  it('closing a tenant and switching before it answers stays in the tenant switched to', async () => {
+    let s
+    let tenantless = 0
+    s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'GET /api/tenants/': jsonResponse(200, [SESSION.tenants[1]]),
+      'POST /api/auth/refresh/': (body) => {
+        if (!body.tenant) tenantless += 1
+        return jsonResponse(200, { ...SESSION, tenant: SESSION.tenants[1] })
+      },
+      'POST /api/tenant/close/': async () => {
+        await s.switchTenant('globex')
+        return jsonResponse(204, null)
+      },
+    })
+    await s.login('alice', 'pw')
+    expect(await s.closeTenant('acme', 'pw')).toBe('globex')
+    expect(s.session.tenant).toBe('globex')
+    expect(tenantless).toBe(0)
+    expect(s.session.tenants.map((t) => t.slug)).toEqual(['globex'])
+  })
+
+  it('a password change that answers after signing out does not sign back in', async () => {
+    let s
+    s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/logout/': jsonResponse(204, null),
+      'POST /api/auth/refresh/': jsonResponse(200, SESSION),
+      'POST /api/auth/password/': async () => {
+        await s.logout()
+        return jsonResponse(200, { ...SESSION, refresh: 'ref-new', user: ALICE })
+      },
+    })
+    await s.login('alice', 'pw')
+    await s.changePassword('old', 'new')
+    expect(s.session.refresh).toBe(null)
+    expect(localStorage.getItem('tenantkit.session')).toBe(null)
+  })
+
+  it('a refresh refused for the token another tab replaced meanwhile keeps the session', async () => {
+    let s
+    s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/refresh/': () => {
+        // Another tab changed the password while this refresh was out.
+        const newer = JSON.stringify({ ...SESSION, refresh: 'ref-2', tenant: 'acme', user: ALICE })
+        localStorage.setItem('tenantkit.session', newer)
+        window.dispatchEvent(
+          new StorageEvent('storage', { key: 'tenantkit.session', newValue: newer }),
+        )
+        return jsonResponse(401, { detail: 'Token is blacklisted' })
+      },
+    })
+    await s.login('alice', 'pw')
+    await s.refreshAccess()
+    expect(s.session.refresh).toBe('ref-2')
+    expect(localStorage.getItem('tenantkit.session')).not.toBe(null)
   })
 
   it('closing a tenant from its own subdomain revokes the session on the server', async () => {

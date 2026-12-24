@@ -72,6 +72,7 @@ async function create() {
   Object.assign(state, { busy: true, errors: {}, error: '' })
   const tenant = session.tenant
   const tenantName = currentMembership()?.name ?? tenant
+  const sessionId = session.sessionId
   try {
     const made = await createWebhook({
       url: form.url.trim(),
@@ -81,7 +82,7 @@ async function create() {
     // Switched tenant meanwhile: the secret is shown only now, so show it, saying
     // which tenant's webhook it is for.
     if (tenant !== session.tenant) {
-      showKeepsake(`Signing secret for ${made.url}`, made.secret, tenantName)
+      showKeepsake(`Signing secret for ${made.url}`, made.secret, tenantName, sessionId)
       return
     }
     showSecret(made, made.secret)
@@ -111,10 +112,11 @@ const rotate = (hook) =>
   run(async () => {
     const tenant = session.tenant
     const tenantName = currentMembership()?.name ?? tenant
+    const sessionId = session.sessionId
     const { secret: value } = await rotateWebhookSecret(hook.id)
     // The old secret has stopped working: show the new one even after a switch.
     if (tenant === session.tenant) showSecret(hook, value)
-    else showKeepsake(`Signing secret for ${hook.url}`, value, tenantName)
+    else showKeepsake(`Signing secret for ${hook.url}`, value, tenantName, sessionId)
   })
 
 const toggle = (hook) =>

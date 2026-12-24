@@ -10,7 +10,7 @@ const api = {
   showKeepsake: vi.fn(),
   canManageTenant: () => false,
   currentMembership: () => ({ name: 'Acme', slug: 'acme' }),
-  session: reactive({ tenant: 'acme' }),
+  session: reactive({ tenant: 'acme', sessionId: 0 }),
 }
 vi.mock('../src/auth/session.js', () => api)
 
@@ -190,7 +190,7 @@ describe('ApiKeysView', () => {
     made({ ...row, key: 'tk_abc123abc123_secret' })
     await flushPromises()
     // App-wide, since this page may be gone by then; not on this tenant's page.
-    expect(api.showKeepsake).toHaveBeenCalledWith('API key', 'tk_abc123abc123_secret', 'Acme')
+    expect(api.showKeepsake).toHaveBeenCalledWith('API key', 'tk_abc123abc123_secret', 'Acme', 0)
     expect(wrapper.find('[data-testid=new-key]').exists()).toBe(false)
   })
 

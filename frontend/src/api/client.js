@@ -26,6 +26,9 @@ export function createApiClient({
   // Goes up each time the user switches tenant (and only then): tells a switch
   // apart from the session moving on its own (signed out, removed, ...).
   getSwitches = () => 0,
+  // Goes up when the session ends or another person's is taken up: an answer to a
+  // request sent before that is no longer this session's to tell about.
+  getSessionId = () => 0,
   onUnauthorized = null,
   onError = null,
   // Called when a change (not a GET) finishes after the tenant it was sent for
@@ -52,6 +55,7 @@ export function createApiClient({
     const tenant = withTenant ? getTenant() : null
     if (tenant) headers['X-Tenant'] = tenant
     const switches = getSwitches()
+    const sessionId = getSessionId()
 
     const response = await fetchImpl(`${baseUrl}${path}`, {
       method,
@@ -62,7 +66,7 @@ export function createApiClient({
     // The tenant the request was for is no longer the session's (for any reason),
     // and whether that is because the user switched (the only case worth telling).
     const moved = () => withTenant && (getTenant() ?? null) !== (tenant ?? null)
-    const switched = () => moved() && getSwitches() !== switches
+    const switched = () => moved() && getSwitches() !== switches && getSessionId() === sessionId
 
     if (response.status === 401 && token && retry && onUnauthorized) {
       // A retry after the refresh would run in the tenant switched to: refuse,

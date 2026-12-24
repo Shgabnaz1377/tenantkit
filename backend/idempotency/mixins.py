@@ -160,7 +160,10 @@ class IdempotentMixin:
             if code >= 500 or code == status.HTTP_429_TOO_MANY_REQUESTS:
                 record.delete()  # Not an answer worth repeating: let a retry run.
             else:
-                record.status_code = code
-                record.response_body = getattr(response, "data", None)
-                record.save(update_fields=["status_code", "response_body"])
+                # update(), not save(): a request that outlived its lease may find its
+                # claim already gone (a retry or the prune took it), and save() would
+                # then fail an answer whose work is done.
+                IdempotencyKey.all_tenants.filter(pk=record.pk).update(
+                    status_code=code, response_body=getattr(response, "data", None)
+                )
         return super().finalize_response(request, response, *args, **kwargs)

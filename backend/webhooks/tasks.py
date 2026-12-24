@@ -13,9 +13,9 @@ logger = logging.getLogger(__name__)
 
 # Killed well before the lease runs out, in case a send hangs where no timeout reaches.
 @shared_task(time_limit=int(dispatch.LEASE.total_seconds()) - 60)
-def deliver_webhook(delivery_id: int) -> str | None:
+def deliver_webhook(delivery_id: int, queued_until: str | None = None) -> str | None:
     """One attempt at one delivery. Failures are retried by the sweep below."""
-    delivery = dispatch.attempt(delivery_id)
+    delivery = dispatch.attempt(delivery_id, queued_until)
     return delivery.status if delivery else None
 
 
@@ -26,9 +26,9 @@ def retry_webhook_deliveries() -> int:
     Retries are driven from the database rather than Celery's countdowns, so
     they survive a lost broker and a restarted worker.
     """
-    due = dispatch.due_deliveries()
+    due, hold = dispatch.due_deliveries()
     for delivery_id in due:
-        deliver_webhook.delay(delivery_id)
+        deliver_webhook.delay(delivery_id, hold)
     return len(due)
 
 

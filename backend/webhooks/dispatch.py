@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import F
+from django.db.models import F, Q
 from django.utils import timezone
 
 from . import net, signing
@@ -23,6 +23,9 @@ MAX_ATTEMPTS = len(BACKOFF) + 1
 # How long an attempt holds a delivery before the retry sweep may take it.
 # Well over the longest attempt (net.total_timeout(), plus DNS).
 LEASE = timedelta(minutes=5)
+# How long the sweep holds a delivery it queued, so the next sweeps don't queue it
+# again while it waits in the broker (a lost message frees it after this).
+QUEUED = timedelta(minutes=10)
 USER_AGENT = "tenantkit-webhooks/1"
 
 
@@ -87,12 +90,19 @@ def queue(delivery_id: int) -> None:
     queue_task(deliver_webhook, delivery_id)
 
 
-def attempt(delivery_id: int) -> Delivery | None:
-    """Make one attempt, if the delivery is due and no other attempt holds it."""
+def attempt(delivery_id: int, queued_until: str | None = None) -> Delivery | None:
+    """Make one attempt, if the delivery is due and no other attempt holds it.
+
+    ``queued_until`` is the hold the sweep put on it when queueing this attempt
+    (``due_deliveries``): it may go while that hold is still on.
+    """
     now = timezone.now()
+    due = Q(next_attempt_at__lte=now)
+    if queued_until:
+        due |= Q(next_attempt_at=datetime.fromisoformat(queued_until))
     claimed = (
         _sendable()
-        .filter(pk=delivery_id, next_attempt_at__lte=now)
+        .filter(due, pk=delivery_id)
         .update(next_attempt_at=now + LEASE, attempts=F("attempts") + 1)
     )
     if not claimed:
@@ -126,6 +136,9 @@ def _sendable():
 
 @transaction.atomic
 def record_result(delivery: Delivery, result: net.Result) -> None:
+    """Store an attempt's result, unless the delivery moved on meanwhile (turned
+    off, or sent again by hand): then this attempt's answer is stale."""
+    lease = delivery.next_attempt_at  # As this attempt claimed it.
     now = timezone.now()
     fields = {
         "last_attempt_at": now,
@@ -144,7 +157,11 @@ def record_result(delivery: Delivery, result: net.Result) -> None:
         setattr(delivery, name, value)
     # update(), not save(): the endpoint may have been deleted meanwhile, taking
     # the delivery with it, and save() would then try to insert it again.
-    if not Delivery.all_tenants.filter(pk=delivery.pk).update(**fields):
+    # Matching the lease also skips a stale attempt's result.
+    mine = Delivery.all_tenants.filter(
+        pk=delivery.pk, status=Delivery.Status.PENDING, next_attempt_at=lease
+    )
+    if not mine.update(**fields):
         return
 
     endpoint = Endpoint.all_tenants.select_for_update().filter(pk=delivery.endpoint_id).first()
@@ -184,16 +201,23 @@ def stop_pending(endpoint: Endpoint, reason: str) -> None:
     )
 
 
-def due_deliveries(limit: int = 500) -> list[int]:
+@transaction.atomic
+def due_deliveries(limit: int = 500) -> tuple[list[int], str]:
+    """Deliveries to queue now, held (``QUEUED``) so the next sweep skips them;
+    and the hold, which the attempt passes back (``attempt``)."""
     now = timezone.now()
     # An attempt that died before recording its result (a crashed worker) used
     # up its try; once none are left, the delivery has failed.
     Delivery.all_tenants.filter(
         status=Delivery.Status.PENDING, attempts__gte=MAX_ATTEMPTS, next_attempt_at__lte=now
     ).update(status=Delivery.Status.FAILED, next_attempt_at=None, error="Gave up.")
-    return list(
+    ids = list(
         _sendable()
         .filter(next_attempt_at__lte=now)
         .order_by("next_attempt_at")
+        .select_for_update(skip_locked=True)
         .values_list("pk", flat=True)[:limit]
     )
+    hold = now + QUEUED
+    Delivery.all_tenants.filter(pk__in=ids).update(next_attempt_at=hold)
+    return ids, hold.isoformat()

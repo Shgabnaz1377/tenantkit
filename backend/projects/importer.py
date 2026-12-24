@@ -23,6 +23,11 @@ from .csv_export import unsafe
 from .models import Project
 from .names import fold
 
+# The reader refuses fields over 128 KiB by default, and descriptions have no limit.
+# Set once, here: the limit is process-wide, so raising it per call could race. The
+# request size bounds a field anyway.
+csv.field_size_limit(2**31 - 1)
+
 COLUMNS = ("name", "description", "status", "due_on", "owner")
 NAME_MAX = Project._meta.get_field("name").max_length
 
@@ -64,9 +69,6 @@ class Row:
 def parse(text: str) -> list[Row]:
     """Rows of ``text``, each with its own errors. Raises ``FileError``."""
     text = text.removeprefix("\ufeff")
-    # The reader refuses fields over 128 KiB by default, and descriptions have no
-    # limit: let a field be as long as the file (the request size bounds that).
-    csv.field_size_limit(max(csv.field_size_limit(), len(text)))
     reader = csv.reader(io.StringIO(text, newline=""))
     try:
         header = next(reader)
@@ -75,7 +77,8 @@ def parse(text: str) -> list[Row]:
     except csv.Error as exc:
         raise FileError(f"This isn't a readable CSV file: {exc}.") from None
     columns = [column.strip().lower() for column in header]
-    # A blank column name is a spreadsheet's trailing comma: ignored, with its values.
+    # A blank column name is a spreadsheet's trailing comma: ignored while it stays
+    # empty. A value under it is an error below, so a cleared header loses nothing.
     unknown = [c for c in columns if c and c not in COLUMNS]
     if unknown:
         raise FileError(
@@ -109,6 +112,10 @@ def parse(text: str) -> list[Row]:
             )
             if len(values) > len(columns):
                 row.errors.append("This line has more values than there are columns.")
+            elif any(
+                not column and value.strip() for column, value in zip(columns, values, strict=False)
+            ):
+                row.errors.append("This line has a value in a column with no name.")
             rows.append(row)
     except csv.Error as exc:
         raise FileError(f"Line {reader.line_num} can't be read: {exc}.") from None

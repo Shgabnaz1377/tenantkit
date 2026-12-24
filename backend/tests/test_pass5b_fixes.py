@@ -101,3 +101,31 @@ class TestImportFiles:
         response = owner.post(IMPORT, {"csv": exported}, format="json")
         assert response.status_code == 201, response.content
         assert Project.all_tenants.get(name="Notes").description == long
+
+    def test_a_value_under_a_blank_header_is_an_error(self, owner):
+        response = owner.post(
+            IMPORT, {"csv": "name,,description\nApollo,done,To the moon\n"}, format="json"
+        )
+        assert response.status_code == 400, response.content
+        assert "column with no name" in str(response.json())
+        assert not Project.all_tenants.exists()
+
+
+def test_no_mention_or_invitation_mail_for_a_tenant_closed_since(
+    owner, acme, project, dave, mailoutbox
+):
+    from projects.tasks import send_mention_emails
+    from tenancy.models import Invitation
+    from tenancy.tasks import send_invitation_email
+
+    mark_verified(dave)
+    comment = owner.post(f"{PROJECTS}{project}/comments/", {"body": "Hi @dave"}, format="json")
+    nina = _user("nina")
+    mark_verified(nina)
+    owner.post("/api/invitations/", {"user": "nina"}, format="json")
+    mailoutbox.clear()
+    Tenant.objects.filter(pk=acme.pk).update(is_active=False)
+    assert send_mention_emails(comment.json()["id"], [dave.pk]) == 0
+    invitation = Invitation.all_tenants.get(invitee=nina)
+    assert send_invitation_email(invitation.pk) is False
+    assert mailoutbox == []

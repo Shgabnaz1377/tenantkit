@@ -123,6 +123,8 @@ def send_mention_emails(comment_id: int, user_ids: list[int]) -> int:
     comment = Comment.all_tenants.select_related("project", "tenant").filter(pk=comment_id).first()
     if comment is None or comment.project.deleted_at is not None:
         return 0
+    if not comment.tenant.is_active:  # Closed or suspended since it was queued.
+        return 0
     from django.core.cache import cache
 
     from .mentions import mentioned_names

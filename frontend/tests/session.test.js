@@ -691,8 +691,8 @@ describe('fixes from a bug hunt', () => {
       },
     })
     await s.login('alice', 'pw')
-    // Said as done (the old codes are gone), but not shown to bob.
-    await expect(s.newRecoveryCodes('pw', '123456')).rejects.toThrow('old ones no longer work')
+    // Not shown to bob, and said in words about no account.
+    await expect(s.newRecoveryCodes('pw', '123456')).rejects.toThrow('session here changed')
   })
 
   it('an account delete answered after another person signed in leaves them signed in', async () => {
@@ -765,6 +765,57 @@ describe('fixes from a bug hunt', () => {
     })
     await s.login('alice', 'pw')
     expect(await s.deleteAccount('pw', '')).toEqual(['acme'])
+  })
+
+  it('a switch while another tab signs in again asks again with the new token', async () => {
+    let s
+    const sent = []
+    s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/refresh/': (body) => {
+        sent.push(body.refresh)
+        if (sent.length === 1) {
+          const newer = JSON.stringify({
+            ...SESSION,
+            refresh: 'ref-2',
+            tenant: 'acme',
+            user: ALICE,
+          })
+          localStorage.setItem('tenantkit.session', newer)
+          window.dispatchEvent(
+            new StorageEvent('storage', { key: 'tenantkit.session', newValue: newer }),
+          )
+        }
+        return jsonResponse(200, { ...SESSION, refresh: body.refresh, tenant: SESSION.tenants[1] })
+      },
+    })
+    await s.login('alice', 'pw')
+    await s.switchTenant('globex')
+    expect(sent).toEqual(['ref-1', 'ref-2'])
+    expect(s.session.tenant).toBe('globex')
+    expect(s.session.refresh).toBe('ref-2')
+  })
+
+  it('a change blocked by a tenant now asking for two-factor is reported once', async () => {
+    const s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'PATCH /api/projects/1/': jsonResponse(401, { detail: 'Token expired.' }),
+      'POST /api/auth/refresh/': (body) =>
+        body.tenant === 'acme'
+          ? jsonResponse(403, {
+              detail: 'Acme asks every member to use two-factor sign-in.',
+              code: 'two_factor_required',
+              tenant: 'acme',
+            })
+          : jsonResponse(200, { ...SESSION, tenant: SESSION.tenants[1] }),
+    })
+    await s.login('alice', 'pw')
+    await expect(s.api.patch('/projects/1/', {})).rejects.toThrow()
+    expect(s.session.flash).toBe(
+      'This page moved away from that tenant while this was being sent, so it was not done.',
+    )
   })
 
   it('refreshing and switching name the tenant in the body only', async () => {

@@ -62,7 +62,7 @@ async function submitDelete() {
     if (!closed) {
       // Someone else is signed in here now: leave their page be, without the
       // password typed for the account just deleted.
-      Object.assign(del, { password: '', code: '' })
+      Object.assign(del, { open: false, password: '', code: '', sure: false })
       return
     }
     router.push({ name: 'login', query: { deleted: closed.length ? closed.join(',') : '1' } })

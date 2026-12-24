@@ -149,7 +149,9 @@ export const api = createApiClient({
     // Moving out of the tenant: the page that sent this shows another one by the
     // time it hears back, and drops the error, so say here that a change failed.
     const leave = () => {
-      if (method && method !== 'GET' && state.refresh) {
+      // Only for a change that named this tenant: a refused token refresh (which
+      // names none) is reported by the change that needed it (see the API client).
+      if (method && method !== 'GET' && tenant && state.refresh) {
         const name = state.tenants.find((t) => t.slug === state.tenant)?.name ?? state.tenant
         sayFailed(`Not done in ${name}: ${error.message}`)
       }
@@ -191,20 +193,23 @@ async function leaveBlockedTenant() {
 }
 
 /** New access token for whichever tenant the server picks (the first one open), or none. */
-async function refreshWithoutTenant(again = true) {
+async function refreshWithoutTenant(tries = 3) {
   if (!state.refresh) return false
   const { tenant, sessionId, refresh } = state
   // Only the token changed (another tab of this person signed in again): still in
-  // the tenant to move out of, so ask once more with the new token.
+  // the tenant to move out of, so ask again with the new token (a few times at most).
   const renewed = () =>
-    again && state.tenant === tenant && state.sessionId === sessionId && state.refresh !== refresh
+    tries > 1 &&
+    state.tenant === tenant &&
+    state.sessionId === sessionId &&
+    state.refresh !== refresh
   try {
     const data = await api.post(
       '/auth/refresh/',
       { refresh: state.refresh },
       { auth: false, tenant: false, retry: false },
     )
-    if (renewed()) return refreshWithoutTenant(false)
+    if (renewed()) return refreshWithoutTenant(tries - 1)
     // Moved meanwhile (a switch, say), or another session taken up (another
     // person's, or a newer one of this person's): applying this would undo that.
     if (state.tenant !== tenant || state.sessionId !== sessionId || state.refresh !== refresh) {
@@ -214,7 +219,7 @@ async function refreshWithoutTenant(again = true) {
     await loadTheme()
     return true
   } catch {
-    return renewed() ? refreshWithoutTenant(false) : false
+    return renewed() ? refreshWithoutTenant(tries - 1) : false
   }
 }
 
@@ -500,7 +505,7 @@ export async function refreshAccess(tenant = state.tenant, { pinned = true } = {
   }
 }
 
-export async function switchTenant(slug) {
+export async function switchTenant(slug, tries = 3) {
   if (slug === state.tenant) return
   if (state.hostTenant && slug !== state.hostTenant) {
     throw new Error(`This page is pinned to '${state.hostTenant}' by its subdomain.`)
@@ -509,8 +514,13 @@ export async function switchTenant(slug) {
   const { sessionId, refresh } = state
   // Throws (403) if the user is not a member: the current session stays untouched.
   const data = await api.post('/auth/refresh/', body, { auth: false, retry: false, tenant: false })
-  // Signed out meanwhile (another tab, say), another person signed in, or a newer
-  // session taken up: applying this would sign back in, or write over it.
+  // Only the token changed (this person signed in again in another tab): ask again
+  // with it, a few times at most.
+  if (state.refresh && sessionId === state.sessionId && state.refresh !== refresh && tries > 1) {
+    return switchTenant(slug, tries - 1)
+  }
+  // Signed out meanwhile (another tab, say), or another person signed in: applying
+  // this would sign back in, or write over their session.
   if (!state.refresh || sessionId !== state.sessionId || state.refresh !== refresh) {
     throw new Error('The session changed while switching, so this page did not switch.')
   }
@@ -561,7 +571,7 @@ async function enterIfTenantless(slug) {
  * Returns the new tenant slug, or null when there is none (or the session
  * could not be renewed, in which case it ends).
  */
-export async function afterLeavingTenant(again = true) {
+export async function afterLeavingTenant(tries = 3) {
   if (state.hostTenant) {
     // This page's subdomain belongs to the tenant just left, and no session can
     // continue here: the user's other tenants are on the main site.
@@ -572,9 +582,12 @@ export async function afterLeavingTenant(again = true) {
   const moved = () =>
     state.tenant !== tenant || state.sessionId !== sessionId || state.refresh !== refresh
   // Only the token changed (this person signed in again in another tab): still in
-  // the tenant just left, so ask once more with the new token.
+  // the tenant just left, so ask again with the new token (a few times at most).
   const renewed = () =>
-    again && state.tenant === tenant && state.sessionId === sessionId && state.refresh !== refresh
+    tries > 1 &&
+    state.tenant === tenant &&
+    state.sessionId === sessionId &&
+    state.refresh !== refresh
   try {
     // No tenant in the body or header: the server picks the oldest membership.
     const data = await api.post(
@@ -582,14 +595,14 @@ export async function afterLeavingTenant(again = true) {
       { refresh: state.refresh },
       { auth: false, tenant: false, retry: false },
     )
-    if (renewed()) return afterLeavingTenant(false)
+    if (renewed()) return afterLeavingTenant(tries - 1)
     // Moved meanwhile (a switch, say), or another person's session taken up: stay.
     if (moved()) return state.tenant
     applySession(data)
     await loadTheme()
     return state.tenant
   } catch {
-    if (renewed()) return afterLeavingTenant(false)
+    if (renewed()) return afterLeavingTenant(tries - 1)
     if (moved()) return state.tenant
     await logout()
     return null
@@ -775,9 +788,11 @@ export function twoFactorStatus() {
 
 /** Returns {secret, otpauth_uri} to put into an authenticator app. */
 /** The secret a request sent in session ``sessionId`` got back: not for anyone else. */
-function onlyFor(sessionId, value, done = 'This was done') {
+function onlyFor(sessionId, value) {
+  // Said in words about no account: whoever reads it may be someone else. (The
+  // page that asked starts afresh anyway when the session changes: App.vue.)
   if (sessionId !== state.sessionId || !state.refresh) {
-    throw new Error(`${done}, but the session here changed meanwhile, so it can't be shown.`)
+    throw new Error('The session here changed while this was being sent.')
   }
   return value
 }
@@ -785,7 +800,7 @@ function onlyFor(sessionId, value, done = 'This was done') {
 export async function beginTwoFactor(password) {
   const sessionId = state.sessionId
   const setup = await api.post('/auth/2fa/setup/', { password }, ACCOUNT)
-  return onlyFor(sessionId, setup, 'Setup started')
+  return onlyFor(sessionId, setup)
 }
 
 /** Turns two-factor on. Other devices are signed out; this one gets a new session.
@@ -796,7 +811,7 @@ export async function confirmTwoFactor(code) {
   const { recovery_codes: codes, ...data } = await api.post('/auth/2fa/confirm/', { code }, ACCOUNT)
   await applyFor(tenant, sessionId, data)
   // Another person's tab by now: never show them these codes.
-  onlyFor(sessionId, null, 'Two-factor sign-in is on now. Make new recovery codes to see them')
+  onlyFor(sessionId, null)
   if (!state.tenant && state.tenants.some((t) => t.requires_two_factor)) {
     // A tenant was waiting for this: go in now (the server picks the first one open).
     await refreshWithoutTenant()
@@ -820,12 +835,7 @@ export async function newRecoveryCodes(password, code) {
     { password, code },
     ACCOUNT,
   )
-  // The old codes are gone either way: say so, rather than seem to have failed.
-  return onlyFor(
-    sessionId,
-    codes,
-    'New recovery codes were made and the old ones no longer work. Make them again to see them',
-  )
+  return onlyFor(sessionId, codes)
 }
 
 // --- Sessions (devices) -------------------------------------------------------------

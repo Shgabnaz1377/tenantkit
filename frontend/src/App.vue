@@ -141,6 +141,8 @@ async function onLogout() {
     <button class="button button--ghost" type="button" @click="dismissFlash">Dismiss</button>
   </p>
   <main class="page">
-    <RouterView />
+    <!-- Another person, or signed out: every page starts afresh, holding nothing
+         typed or shown for the session before. -->
+    <RouterView :key="session.sessionId" />
   </main>
 </template>

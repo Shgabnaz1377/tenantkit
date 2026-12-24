@@ -867,6 +867,15 @@ Every project has a thread of comments: the **Comments** button on its row opens
   nothing, so link scanners can't unsubscribe anyone. The links are signed, don't
   expire, and can only turn a kind of mail off.
 
+### Handing a project on
+
+A project's owner, or a tenant owner or admin, can give it to another member: **Hand
+on** under the project, or `POST /api/projects/{id}/owner/` with `{user}` (a username;
+`If-Match` works as for edits). Only an active member of the tenant can receive it. The
+change goes in the activity log (`project.owner_changed`, from and to), the new owner
+gets a line in their Notifications, and the project's due reminders go to them from then
+on. Giving it to its current owner changes nothing.
+
 ### Due dates
 
 A project can have a due date (`due_on`, a calendar day; set it when adding or editing
@@ -890,7 +899,8 @@ Each person has an inbox across all their tenants: the **Notifications** link in
 header, with an unread count that updates on every page and once a minute.
 
 - It gets a line when someone mentions you in a comment (whatever your mail setting),
-  invites your account to a tenant, changes your role, or a project you own is due. Clicking one marks it read,
+  invites your account to a tenant, changes your role, gives you a project, or a project
+  you own is due. Clicking one marks it read,
   moves into its tenant if needed and opens the thing: the project's comments, the
   Tenants page for an invitation, the Members page for a role.
 - `GET /api/me/notifications/` (newest first, by cursor), `GET .../unread/` →
@@ -1033,6 +1043,7 @@ All endpoints are under `/api/`. "Tenant" means the one resolved from the subdom
 | `POST` | `/me/notifications/read/` | user | `{ids?}` → `{unread}`; no ids marks all read |
 | `GET` | `/projects/trash/?page=` | member | Projects in the trash, with `deleted_by` and `purge_at` |
 | `POST` | `/projects/{id}/restore/` · `purge/` | owner of project or tenant admin | `{name?}` takes it out of the trash (409 if the name is taken) · delete it for good |
+| `POST` | `/projects/{id}/owner/` | owner of project or tenant admin | `{user}`: give it to another active member |
 
 Example:
 

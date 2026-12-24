@@ -16,6 +16,7 @@ class Notification(models.Model):
         INVITATION = "invitation", "Invited to a tenant"
         ROLE_CHANGED = "role_changed", "Role changed"
         PROJECT_DUE = "project_due", "A project of theirs is due"
+        PROJECT_ASSIGNED = "project_assigned", "Given a project to own"
 
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="notifications"

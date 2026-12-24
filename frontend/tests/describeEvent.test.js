@@ -60,6 +60,16 @@ describe('describeEvent', () => {
     ],
     ['project.trashed', { name: 'Roadmap' }, 'alice moved project “Roadmap” to the trash'],
     ['project.restored', {}, 'alice restored project “dave” from the trash'],
+    [
+      'project.owner_changed',
+      { from: 'alice', to: 'erin' },
+      'alice handed project “dave” from alice to erin',
+    ],
+    [
+      'project.owner_changed',
+      { from: null, to: 'erin' },
+      'alice handed project “dave” from nobody to erin',
+    ],
   ])('%s', (action, data, expected) => {
     expect(describeEvent({ ...base, action, data })).toBe(expected)
   })

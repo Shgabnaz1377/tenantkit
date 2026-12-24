@@ -66,6 +66,12 @@ class TrashedProjectSerializer(ProjectSerializer):
         return (project.deleted_at + timedelta(days=settings.PROJECT_TRASH_DAYS)).isoformat()
 
 
+class OwnerSerializer(serializers.Serializer):
+    user = serializers.CharField(
+        max_length=150, help_text="Username of the new owner: an active member of the tenant."
+    )
+
+
 class RestoreSerializer(serializers.Serializer):
     name = serializers.CharField(
         max_length=200, required=False, help_text="Restore under this name instead."

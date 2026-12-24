@@ -19,6 +19,8 @@ let answerPatch = () => jsonResponse(200, {})
 let bulkCalls = []
 let answerBulk = () => jsonResponse(200, { results: [] })
 let posts = []
+let handed = []
+let answerHand = () => jsonResponse(200, {})
 // Extra fields on "Mine" in the list (a due date, say).
 let mine = {}
 
@@ -45,6 +47,18 @@ async function mountAs(role, { pages = 1 } = {}) {
         const body = JSON.parse(init.body)
         bulkCalls.push(body)
         return answerBulk(body)
+      }
+      if (url === '/api/members/') {
+        return jsonResponse(200, [
+          { username: 'alice', is_active: true },
+          { username: 'dave', is_active: true },
+          { username: 'carl', is_active: true },
+          { username: 'gone', is_active: false },
+        ])
+      }
+      if (init.method === 'POST' && url.match(/^\/api\/projects\/\d+\/owner\/$/)) {
+        handed.push({ url, ifMatch: init.headers['If-Match'], body: JSON.parse(init.body) })
+        return answerHand()
       }
       if (init.method === 'POST' && url === '/api/projects/') {
         posts.push(JSON.parse(init.body))
@@ -171,6 +185,43 @@ describe('ProjectsView', () => {
     expect(searches).toHaveLength(1)
     expect(searches[0]).toContain('search=rocket')
     expect(searches[0]).toContain('ordering=-created_at')
+  })
+
+  describe('handing a project on', () => {
+    it('offers it where allowed, lists other active members, sends the version', async () => {
+      handed = []
+      const { wrapper } = await mountAs('member')
+      expect(rowOf(wrapper, 'Theirs').text()).not.toContain('Hand on')
+      await rowOf(wrapper, 'Mine')
+        .findAll('button')
+        .find((b) => b.text() === 'Hand on')
+        .trigger('click')
+      await flushPromises()
+      const picker = wrapper.get('[data-testid=hand-on]')
+      const options = picker.findAll('option').map((o) => o.text())
+      expect(options).toEqual(['carl', 'dave']) // Not the owner, not a deactivated account.
+      await picker.get('select').setValue('dave')
+      await picker.trigger('submit')
+      await flushPromises()
+      expect(handed).toEqual([
+        { url: '/api/projects/1/owner/', ifMatch: '"3"', body: { user: 'dave' } },
+      ])
+      expect(wrapper.find('[data-testid=hand-on]').exists()).toBe(false)
+    })
+
+    it('says why it was refused', async () => {
+      answerHand = () => jsonResponse(400, { user: ['Choose an active member of this tenant.'] })
+      const { wrapper } = await mountAs('admin')
+      await rowOf(wrapper, 'Theirs')
+        .findAll('button')
+        .find((b) => b.text() === 'Hand on')
+        .trigger('click')
+      await flushPromises()
+      await wrapper.get('[data-testid=hand-on]').trigger('submit')
+      await flushPromises()
+      expect(wrapper.get('[role=alert]').text()).toBe('Choose an active member of this tenant.')
+      answerHand = () => jsonResponse(200, {})
+    })
   })
 
   describe('due dates', () => {

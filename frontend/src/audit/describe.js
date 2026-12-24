@@ -33,6 +33,8 @@ export function describeEvent(event) {
       return `${who} moved project “${event.data.name ?? what}” to the trash`
     case 'project.restored':
       return `${who} restored project “${what}” from the trash`
+    case 'project.owner_changed':
+      return `${who} handed project “${what}” from ${event.data.from ?? 'nobody'} to ${event.data.to}`
     case 'project.deleted':
       return event.data.from_trash
         ? `Project “${event.data.name ?? what}” was emptied from the trash`

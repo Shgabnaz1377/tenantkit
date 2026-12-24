@@ -255,6 +255,27 @@ test.describe('due dates', () => {
   })
 })
 
+test.describe('handing a project on', () => {
+  test('alice gives a project to carol, who is told', async ({ page }) => {
+    await signIn(page, 'alice')
+    const name = `Handed ${Date.now()}`
+    await page.fill('input[name=name]', name)
+    await page.getByRole('button', { name: 'Add', exact: true }).click()
+    const row = page.locator('.list__item', { hasText: name })
+    await row.getByRole('button', { name: `Hand on ${name}` }).click()
+    await row.locator('select[name=new-owner]').selectOption('carol')
+    await row.getByRole('button', { name: 'Give', exact: true }).click()
+    await expect(row).toContainText('Owner: carol')
+
+    await page.getByRole('button', { name: 'Log out' }).click()
+    await signIn(page, 'carol')
+    await page.getByTestId('notifications-link').click()
+    await expect(page.getByTestId('notifications')).toContainText(
+      `alice gave you ${name} to own in Acme Robotics`,
+    )
+  })
+})
+
 test.describe('invite links', () => {
   test('a link made on the Members page brings someone in after they sign in', async ({ page }) => {
     await signIn(page, 'alice') // owner of acme

@@ -56,6 +56,8 @@ def visible_to(user):
         Q(tenant__isnull=True) | Q(tenant_id__in=tenants)
     )
     live = Q(comment__isnull=True) | Q(comment__project__deleted_at__isnull=True)
-    # A due reminder hides once the project is done, archived or in the trash.
-    live &= Q(project__isnull=True) | Q(project__deleted_at__isnull=True, project__status="active")
+    # A line about a project hides while it is in the trash; a due reminder also
+    # once the project is done or archived.
+    live &= Q(project__isnull=True) | Q(project__deleted_at__isnull=True)
+    live &= ~Q(kind=Notification.Kind.PROJECT_DUE) | Q(project__status="active")
     return Notification.objects.filter(user=user).filter((invitation | in_my_tenants) & live)

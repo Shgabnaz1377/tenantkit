@@ -4,9 +4,9 @@
 
 const OPEN = /(?:^|[^\p{L}\p{N}_.+@-])@([\p{L}\p{N}_.+-]*)$/u
 const NAME_GOES_ON = /^[\p{L}\p{N}_.+-]/u
-// A name the server reads back whole: no @ (alice@acme reads as alice), and not
-// ending in . or - (taken as punctuation).
-const MENTIONABLE = /^[\p{L}\p{N}_.+-]*[\p{L}\p{N}_+]$/u
+// A name the server reads back whole: no @ (alice@acme reads as alice). A
+// trailing . or - is kept when a member's name has it ("dave."), else dropped.
+const MENTIONABLE = /^[\p{L}\p{N}_.+-]+$/u
 
 export function canMention(username) {
   return MENTIONABLE.test(username)

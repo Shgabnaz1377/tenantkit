@@ -84,6 +84,10 @@ class StableOrdering(filters.OrderingFilter):
 NULLABLE_ORDERING = {"due_on"}
 # Writes to one project: its row is locked while If-Match is checked and the write made.
 WRITE_ACTIONS = {"update", "partial_update", "destroy", "change_owner"}
+# Also locked (no If-Match): two at once must not both act on the same trashed project.
+LOCKED_ACTIONS = WRITE_ACTIONS | {"restore", "purge"}
+# The list's ?status=, ?owner= and ?due= narrow these; a single project ignores them.
+FILTERED_ACTIONS = {"list", "export_csv"}
 # Answers that carry one project, and so its ETag.
 ETAG_ACTIONS = {
     "retrieve",
@@ -176,6 +180,8 @@ class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewS
         queryset = Project.objects.select_related("owner").filter(deleted_at__isnull=not trashed)
         if trashed:
             return queryset.select_related("deleted_by").order_by("-deleted_at", "-id")
+        if self.action not in FILTERED_ACTIONS:
+            return queryset
         status = self.request.query_params.get("status")
         if status in Project.Status.values:
             queryset = queryset.filter(status=status)
@@ -194,9 +200,16 @@ class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewS
 
     def get_object(self):
         project = super().get_object()
-        if self.action in WRITE_ACTIONS:
+        if self.action in LOCKED_ACTIONS:
             # Lock, then read again: the version checked is the one the write replaces.
-            project = self.get_queryset().select_for_update(of=("self",)).get(pk=project.pk)
+            # Another request may have trashed, restored or purged it meanwhile (404),
+            # or handed it to someone else (permissions are checked again).
+            locked = self.get_queryset().select_for_update(of=("self",)).filter(pk=project.pk)
+            project = locked.first()
+            if project is None:
+                raise NotFound()
+            self.check_object_permissions(self.request, project)
+        if self.action in WRITE_ACTIONS:
             preconditions.check_if_match(
                 self.request, project, lambda: ProjectSerializer(project).data
             )
@@ -248,6 +261,9 @@ class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewS
         methods=["get"],
         pagination_class=NewestFirstCursorPagination,
         serializer_class=AuditEventSerializer,
+        # The cursor takes its order from the view's ordering filter, which knows
+        # only project fields: ?ordering=name would order events by "name".
+        filter_backends=[],
     )
     def history(self, request, pk=None):
         """What happened to this project, newest first: made, changed, handed on,
@@ -374,9 +390,10 @@ class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewS
     def restore(self, request, pk=None):
         """Take the project out of the trash, optionally under a new ``name``.
         The project owner or a tenant admin."""
-        project = self.get_object()
-        # Lock first, so the name check below can't race a create.
+        # Lock first, so the name check below can't race a create (and in the
+        # same order as a rename: tenant, then project).
         lock_tenant(request.tenant)
+        project = self.get_object()
         plans.enforce(request.tenant, "projects")
         body = RestoreSerializer(data=request.data)
         body.is_valid(raise_exception=True)

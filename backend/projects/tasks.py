@@ -26,32 +26,42 @@ def archive_stale_projects(days: int | None = None) -> dict[str, int]:
     now = timezone.now()
     cutoff = now - timedelta(days=days)
     archived: dict[str, int] = {}
-    from audit.log import Action, record
-
     for tenant in Tenant.objects.filter(is_active=True).order_by("pk"):
-        with tenant_context(tenant), transaction.atomic():
-            stale = Project.objects.filter(
-                status=Project.Status.DONE, updated_at__lt=cutoff, deleted_at__isnull=True
-            ).select_for_update()
-            ids = list(stale.values_list("pk", flat=True))
-            count = Project.objects.filter(pk__in=ids).update(
-                status=Project.Status.ARCHIVED,
-                updated_at=now,
-                # A bulk update skips Project.save(), so bump the ETag here too.
-                version=F("version") + 1,
-            )
-            # In each project's history, by no one (the system).
-            for project in Project.objects.filter(pk__in=ids):
-                record(
-                    tenant,
-                    Action.PROJECT_UPDATED,
-                    target=project,
-                    data={"changes": {"status": ["done", "archived"]}, "automatic": True},
-                )
+        try:
+            count = _archive_stale(tenant, cutoff, now)
+        except Exception:
+            # One bad tenant mustn't hold up everyone else's; the next run tries again.
+            logger.exception("Could not archive stale projects in tenant %s", tenant.pk)
+            continue
         if count:
             archived[tenant.slug] = count
     logger.info("Archived stale projects: %s", archived or "none")
     return archived
+
+
+def _archive_stale(tenant, cutoff, now) -> int:
+    from audit.log import Action, record
+
+    with tenant_context(tenant), transaction.atomic():
+        stale = Project.objects.filter(
+            status=Project.Status.DONE, updated_at__lt=cutoff, deleted_at__isnull=True
+        ).select_for_update()
+        ids = list(stale.values_list("pk", flat=True))
+        count = Project.objects.filter(pk__in=ids).update(
+            status=Project.Status.ARCHIVED,
+            updated_at=now,
+            # A bulk update skips Project.save(), so bump the ETag here too.
+            version=F("version") + 1,
+        )
+        # In each project's history, by no one (the system).
+        for project in Project.objects.filter(pk__in=ids):
+            record(
+                tenant,
+                Action.PROJECT_UPDATED,
+                target=project,
+                data={"changes": {"status": ["done", "archived"]}, "automatic": True},
+            )
+    return count
 
 
 @shared_task
@@ -115,13 +125,14 @@ def send_mention_emails(comment_id: int, user_ids: list[int]) -> int:
         return 0
     from django.core.cache import cache
 
-    from .mentions import names_in
+    from .mentions import member_names, names_in
 
     tenant = comment.tenant
     members = Membership.objects.filter(tenant=tenant, user_id__in=user_ids).values_list(
         "user_id", flat=True
     )
-    named = names_in(comment.body)  # An edit since may have taken someone out.
+    # An edit since may have taken someone out.
+    named = names_in(comment.body, member_names(tenant, comment.body))
     sent = 0
     for user in get_user_model().objects.filter(pk__in=list(members), is_active=True):
         if user.pk == comment.author_id or user.get_username().lower() not in named:

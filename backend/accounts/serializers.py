@@ -105,6 +105,15 @@ def _warn_if_new_device(user, kind: str = "password_on_new_device") -> None:
         notify(user, kind, user_agent=agent)
 
 
+def encodable(value: str) -> bool:
+    """Whether the database can take ``value`` (JSON may hold a lone surrogate)."""
+    try:
+        value.encode()
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def stored_username(typed: str) -> str:
     """The username as stored, for one typed in any case.
 
@@ -125,6 +134,11 @@ class LoginSerializer(serializers.Serializer):
     username = serializers.CharField()
     password = serializers.CharField(write_only=True, trim_whitespace=False)
     tenant = serializers.CharField(required=False, allow_blank=True)
+
+    def validate_username(self, value: str) -> str:
+        if not encodable(value):
+            raise serializers.ValidationError("Enter a valid username.")
+        return value
 
     def validate(self, attrs):
         request = self.context.get("request")

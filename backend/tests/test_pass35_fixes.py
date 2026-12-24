@@ -162,3 +162,20 @@ def test_padding_a_spelling_does_not_get_a_budget_of_its_own(acme, api, monkeypa
         for name in ["sam", " \u017fam", " \u017fam "]
     ]
     assert codes == [401, 401, 429]
+
+
+def test_a_username_with_a_lone_surrogate_is_refused_not_a_crash(acme, api):
+    body = '{"username": "\\ud800", "password": "x"}'
+    response = api.post("/api/auth/login/", body, content_type="application/json")
+    assert response.status_code == 400, response.content
+
+
+def test_look_alike_usernames_are_never_guessed_between(acme):
+    from accounts.emails import find_account
+    from tenancy.members import resolve_invitee
+
+    _user("Max")
+    max_ = get_user_model().objects.create_user(username="max", email="m2@example.com")
+    for find in (find_account, resolve_invitee):
+        assert find("max") == max_
+        assert find("MAX") is None

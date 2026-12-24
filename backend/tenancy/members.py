@@ -90,7 +90,9 @@ def resolve_invitee(identifier: str):
             users.filter(email__iexact=identifier, verified_email__email__iexact=identifier)[:2]
         )
         return matches[0] if len(matches) == 1 else None
-    return users.filter(username__iexact=identifier).first()
+    from accounts.emails import by_username
+
+    return by_username(users, identifier)
 
 
 @transaction.atomic

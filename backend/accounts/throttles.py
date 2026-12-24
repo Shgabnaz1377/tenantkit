@@ -93,7 +93,8 @@ class FailedLoginLimit:
             self.window_end = (window + 1) * (self.duration or 0)
             # Hashed: a name can hold anything (spaces, control characters), and a
             # cache key must not.
-            name = hashlib.sha256(username.strip().lower().encode()).hexdigest()
+            folded = username.strip().lower()
+            name = hashlib.sha256(folded.encode(errors="surrogatepass")).hexdigest()
             self.username_key = f"throttle_{self.scope}_{name}_{window}"
         else:
             self.username_key = None  # Nothing to key on; the IP limit still applies.

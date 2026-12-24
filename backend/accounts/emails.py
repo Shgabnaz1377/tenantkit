@@ -216,7 +216,19 @@ def find_account(identifier: str):
     if "@" in identifier:
         matches = list(users.filter(email__iexact=identifier)[:2])
         return matches[0] if len(matches) == 1 else None
-    return users.filter(username__iexact=identifier).first()
+    return by_username(users, identifier)
+
+
+def by_username(users, name: str):
+    """The account in ``users`` named ``name`` in any case, as signing in finds it.
+
+    Accounts from before usernames were unique regardless of case may differ only
+    in case: then only the exact name matches, never a guess between them.
+    """
+    matches = list(users.filter(username__iexact=name)[:2])
+    if len(matches) == 1:
+        return matches[0]
+    return users.filter(username=name).first() if matches else None
 
 
 def request_password_reset(identifier: str) -> None:
@@ -244,6 +256,11 @@ def reset_password(uid: str, token: str, password: str):
     except DjangoValidationError as exc:
         raise ValidationError({"password": list(exc.messages)}) from exc
     with transaction.atomic():
+        # Again, locked: an address change confirmed meanwhile moved the account
+        # (and spent this link, whose token covers the address).
+        user = get_user_model().objects.select_for_update().filter(pk=user.pk).first()
+        if user is None or not default_token_generator.check_token(user, token):
+            raise ValidationError({"token": [BAD_LINK]})
         user.set_password(password)
         user.save(update_fields=["password"])
         if user.email:

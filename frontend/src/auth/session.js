@@ -49,6 +49,9 @@ const state = reactive({
   hostTenant: null,
   appearance: loadAppearance(),
   unread: 0,
+  // A message for the whole page, whatever it shows (App.vue): set when an action
+  // was not done because the tenant changed under it.
+  flash: '',
   // The Branding editor shows the theme exactly as saved (light), whatever the
   // appearance: it edits the colours that dark mode would replace.
   editingTheme: false,
@@ -112,6 +115,10 @@ export const api = createApiClient({
   getTenant: () => state.tenant,
   onUnauthorized: () => refreshAccess(),
   onError: (error) => {
+    if (error.data?.code === 'tenant_changed') {
+      state.flash = error.message
+      return undefined
+    }
     if (isTwoFactorRefusal(error) && error.data.tenant === state.tenant) return leaveBlockedTenant()
     // The current tenant was closed (or suspended) meanwhile: every request names
     // it and fails, so move to another one, or to none.
@@ -276,6 +283,10 @@ async function paintTheme(ticket) {
   document.title = theme?.tenant_name ? `${theme.tenant_name} · tenantkit` : 'tenantkit'
   repaint()
   return state.theme
+}
+
+export function dismissFlash() {
+  state.flash = ''
 }
 
 /** Preview or adopt a theme locally (the Branding page uses this while editing). */
@@ -462,6 +473,7 @@ function clearSession() {
   state.tenants = []
   state.user = null
   state.unread = 0
+  state.flash = ''
   persist()
   // Back to the default theme, still light or dark as chosen; on a tenant's
   // subdomain, back to that tenant's (its login page is still branded).

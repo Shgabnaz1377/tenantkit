@@ -131,6 +131,7 @@ describe('fieldErrors', () => {
   })
 
   it('does not retry in another tenant after a switch during the refresh', async () => {
+    const onError = vi.fn()
     let tenant = 'acme'
     const fetchImpl = vi.fn().mockResolvedValue(jsonResponse(401, {}))
     const api = createApiClient({
@@ -140,6 +141,7 @@ describe('fieldErrors', () => {
         tenant = 'globex' // The user switched while the token was refreshed.
         return true
       },
+      onError,
       fetchImpl,
     })
     await expect(api.patch('/tenant/security/', {})).rejects.toMatchObject({
@@ -147,6 +149,8 @@ describe('fieldErrors', () => {
       data: { code: 'tenant_changed' },
     })
     expect(fetchImpl).toHaveBeenCalledTimes(1)
+    // Told to the app too (it shows the message whatever page is up).
+    expect(onError.mock.calls[0][0].data.code).toBe('tenant_changed')
   })
 
   it('does not refresh for a request whose tenant was already left', async () => {

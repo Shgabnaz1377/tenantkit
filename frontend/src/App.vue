@@ -6,6 +6,7 @@ import VerifyEmailBanner from './components/VerifyEmailBanner.vue'
 import TwoFactorRequiredBanner from './components/TwoFactorRequiredBanner.vue'
 import {
   canManageTenant,
+  dismissFlash,
   hasTenant,
   isAuthenticated,
   logout,
@@ -115,6 +116,10 @@ async function onLogout() {
   />
   <TwoFactorRequiredBanner v-if="isAuthenticated()" />
   <p v-if="error" class="alert" role="alert">{{ error }}</p>
+  <p v-if="session.flash" class="alert" role="alert" data-testid="flash">
+    {{ session.flash }}
+    <button class="button button--ghost" type="button" @click="dismissFlash">Dismiss</button>
+  </p>
   <main class="page">
     <RouterView />
   </main>

@@ -58,10 +58,14 @@ export function createApiClient({
       const moved = () => withTenant && (getTenant() ?? null) !== (tenant ?? null)
       if (!moved() && (await onUnauthorized())) {
         if (moved()) {
-          throw new ApiError(401, {
+          const error = new ApiError(401, {
             detail: 'You switched tenant while this was being sent, so it was not done.',
             code: 'tenant_changed',
           })
+          // Told through onError too: the page that sent it may be showing
+          // another tenant now and drop its own errors.
+          if (onError) await onError(error)
+          throw error
         }
         return request(method, path, body, {
           retry: false,

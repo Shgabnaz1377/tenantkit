@@ -80,3 +80,16 @@ describe('due reminders', () => {
     expect(needsTenant(due({}))).toBe(true)
   })
 })
+
+describe('a project given to you', () => {
+  const item = {
+    kind: 'project_assigned',
+    actor: 'alice',
+    tenant: acme,
+    data: { project: 7, project_name: 'Apollo', from: 'alice' },
+  }
+  it('says who gave it, and opens it', () => {
+    expect(describeNotification(item)).toBe('alice gave you Apollo to own in Acme')
+    expect(targetOf(item)).toEqual({ name: 'projects', query: { comments: '7' } })
+  })
+})

@@ -14,7 +14,7 @@ from drf_spectacular.utils import (
 )
 from rest_framework import filters, mixins, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import NotFound, PermissionDenied
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 
@@ -23,7 +23,7 @@ from config.pagination import OldestFirstCursorPagination
 from idempotency.mixins import IdempotentMixin
 from tenancy import plans
 from tenancy.mixins import TenantScopedViewMixin
-from tenancy.models import Tenant
+from tenancy.models import Membership, Tenant
 
 from . import importer, mentions, preconditions
 from .models import Comment, Project
@@ -33,6 +33,7 @@ from .serializers import (
     CommentSerializer,
     ImportResultSerializer,
     ImportSerializer,
+    OwnerSerializer,
     ProjectSerializer,
     RestoreSerializer,
     TrashedProjectSerializer,
@@ -78,9 +79,9 @@ class StableOrdering(filters.OrderingFilter):
 
 NULLABLE_ORDERING = {"due_on"}
 # Writes to one project: its row is locked while If-Match is checked and the write made.
-WRITE_ACTIONS = {"update", "partial_update", "destroy"}
+WRITE_ACTIONS = {"update", "partial_update", "destroy", "change_owner"}
 # Answers that carry one project, and so its ETag.
-ETAG_ACTIONS = {"retrieve", "create", "update", "partial_update", "restore"}
+ETAG_ACTIONS = {"retrieve", "create", "update", "partial_update", "restore", "change_owner"}
 
 IF_MATCH = OpenApiParameter(
     "If-Match",
@@ -255,6 +256,63 @@ class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewS
         queryset = self.filter_queryset(self.get_queryset())
         page = self.paginate_queryset(queryset)
         return self.get_paginated_response(TrashedProjectSerializer(page, many=True).data)
+
+    @extend_schema(
+        request=OwnerSerializer,
+        parameters=[IF_MATCH],
+        responses={
+            200: ProjectSerializer,
+            400: OpenApiResponse(description="Not an active member of the tenant."),
+            403: OpenApiResponse(description="Not the project's owner nor a tenant admin."),
+            412: STALE,
+        },
+    )
+    @action(detail=True, methods=["post"], url_path="owner")
+    @transaction.atomic
+    def change_owner(self, request, pk=None):
+        """Hand the project to another member. Its owner or a tenant admin. The new
+        owner is told in their Notifications, and gets its due reminders from now."""
+        from notifications.models import Notification
+        from notifications.services import notify
+
+        project = self.get_object()
+        if not (project.owner_id == request.user.pk or request.membership.can_manage):
+            raise PermissionDenied("Only the project's owner or a tenant admin can hand it on.")
+        body = OwnerSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        membership = (
+            Membership.objects.filter(
+                tenant=request.tenant,
+                user__username__iexact=body.validated_data["user"].strip(),
+                user__is_active=True,
+            )
+            .select_related("user")
+            .first()
+        )
+        if membership is None:
+            raise ValidationError({"user": "Choose an active member of this tenant."})
+        new = membership.user
+        if new.pk != project.owner_id:
+            before = project.owner.get_username() if project.owner else None
+            project.owner = new
+            project.reminded_for = None  # The new owner hears about the date too.
+            project.save(update_fields=["owner", "reminded_for", "updated_at"])
+            record(
+                request.tenant,
+                Action.PROJECT_OWNER_CHANGED,
+                actor=request.user,
+                target=project,
+                data={"from": before, "to": new.get_username()},
+            )
+            notify(
+                [new],
+                Notification.Kind.PROJECT_ASSIGNED,
+                tenant=request.tenant,
+                actor=request.user,
+                project=project,
+                data={"from": before},
+            )
+        return Response(ProjectSerializer(project).data)
 
     @extend_schema(
         request=RestoreSerializer,

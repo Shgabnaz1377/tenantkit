@@ -21,6 +21,7 @@ class AuditEvent(TenantScopedModel):
         PROJECT_TRASHED = "project.trashed", "Project moved to the trash"
         PROJECT_RESTORED = "project.restored", "Project restored"
         PROJECT_DELETED = "project.deleted", "Project deleted for good"
+        PROJECT_OWNER_CHANGED = "project.owner_changed", "Project handed to someone else"
         COMMENT_DELETED = "comment.deleted", "Comment removed by an admin"
         TENANT_CLOSED = "tenant.closed", "Tenant closed"
         TENANT_EXPORTED = "tenant.exported", "Tenant data exported"

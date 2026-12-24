@@ -12,6 +12,8 @@ export function describeNotification(item) {
       return `${who} invited you to ${where} as ${item.data.role}`
     case 'role_changed':
       return `${who} made you ${item.data.to} in ${where} (was ${item.data.from})`
+    case 'project_assigned':
+      return `${who} gave you ${item.data.project_name} to own in ${where}`
     case 'project_due': {
       // The date as it is now: it may have moved, or passed, since the reminder.
       const when = item.data.due_on ? dueWords(item.data.due_on) : 'no longer has a due date'
@@ -32,6 +34,8 @@ export function targetOf(item) {
       return { name: 'tenants' }
     case 'role_changed':
       return { name: 'members' }
+    case 'project_assigned':
+      return { name: 'projects', query: { comments: String(item.data.project) } }
     case 'project_due':
       return { name: 'projects', query: { due: item.data.is_overdue ? 'overdue' : 'soon' } }
     default:

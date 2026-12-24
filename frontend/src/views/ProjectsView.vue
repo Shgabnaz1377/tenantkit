@@ -167,6 +167,44 @@ function useTheirs() {
   Object.assign(editing.value, { name, description, due: due_on ?? '', version, theirs: null })
 }
 
+// Handing a project to another member: `{ id, user }` while the picker is open.
+const handing = ref(null)
+const members = ref([])
+
+async function startHanding(project) {
+  error.value = ''
+  try {
+    const all = await api.get('/members/')
+    members.value = all
+      .filter((m) => m.is_active !== false && m.username !== project.owner)
+      .map((m) => m.username)
+      .sort((a, b) => a.localeCompare(b))
+    handing.value = { id: project.id, user: members.value[0] ?? '' }
+  } catch (e) {
+    error.value = e.message
+  }
+}
+
+async function handOn(project) {
+  error.value = ''
+  let problem = ''
+  try {
+    await api.post(
+      `/projects/${project.id}/owner/`,
+      { user: handing.value.user },
+      ifMatch(project.version),
+    )
+    handing.value = null
+  } catch (e) {
+    problem =
+      e.status === 412
+        ? `${e.message} The list now shows it as it is.`
+        : (e.data?.user?.[0] ?? e.message)
+  }
+  await load()
+  error.value = problem
+}
+
 async function setStatus(project, status) {
   error.value = ''
   let problem = ''
@@ -323,6 +361,7 @@ watch(
   () => {
     trashed.value = null
     linked.value = null
+    handing.value = null
     selected.value = new Set()
     restart()
   },
@@ -489,8 +528,41 @@ watch([filter, due, ordering], restart)
             <span :class="['badge', `badge--${project.status}`]">{{ project.status }}</span>
             <span v-if="project.is_overdue" class="badge badge--overdue">overdue</span>
             <p v-if="project.description" class="muted">{{ project.description }}</p>
+            <form
+              v-if="handing && handing.id === project.id"
+              class="form form--row small"
+              data-testid="hand-on"
+              @submit.prevent="handOn(project)"
+            >
+              <label class="inline">
+                Give to
+                <select v-model="handing.user" name="new-owner" required>
+                  <option v-for="name in members" :key="name" :value="name">{{ name }}</option>
+                </select>
+              </label>
+              <button class="button button--small" type="submit" :disabled="!handing.user">
+                Give
+              </button>
+              <button
+                class="button button--ghost button--small"
+                type="button"
+                @click="handing = null"
+              >
+                Cancel
+              </button>
+              <span v-if="!members.length" class="muted">Nobody else to give it to.</span>
+            </form>
             <p class="muted small">
               Owner: {{ project.owner ?? '—' }}
+              <button
+                v-if="canDelete(project) && !(handing && handing.id === project.id)"
+                class="link-button"
+                type="button"
+                :aria-label="`Hand on ${project.name}`"
+                @click="startHanding(project)"
+              >
+                Hand on
+              </button>
               <template v-if="project.due_on">
                 · <span data-testid="due">{{ capitalize(dueWords(project.due_on)) }}</span>
               </template>

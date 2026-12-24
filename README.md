@@ -894,6 +894,7 @@ on. Giving it to its current owner changes nothing.
 - Before someone leaves: the Members page says how many projects each member owns
   (`projects_owned`, not counting the trash), linking to `/projects?owner=<name>`, the
   list filtered to theirs (`GET /api/projects/?owner=`), ready to tick and give away.
+- **Only mine** on the Projects page is the same filter with your own name.
 
 ### Due dates
 
@@ -1165,6 +1166,9 @@ cd backend && pytest --cov   # SQLite in memory, Celery eager, coverage report
 cd frontend && npm test
 make lint              # ruff, plus ESLint and Prettier on the frontend
 ```
+
+`tests/test_query_counts.py` measures the queries each list endpoint makes with a little
+data and again with more: the counts must match, so an N+1 query fails the suite.
 
 End-to-end tests drive the production build in Chromium through Vite's proxy, against a real
 Django server with the demo data. They start both servers themselves and reset their

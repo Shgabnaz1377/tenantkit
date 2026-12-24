@@ -164,6 +164,18 @@ describe('ProjectsView', () => {
     expect(wrapper.find('[data-testid=owner-filter]').exists()).toBe(false)
   })
 
+  it('"Only mine" lists the projects the viewer owns', async () => {
+    const { wrapper, requests } = await mountAs('member')
+    const lists = () => requests.filter((r) => r.startsWith('GET /api/projects/?'))
+    await wrapper.get('input[name=only-mine]').setValue(true)
+    await flushPromises()
+    expect(lists().at(-1)).toContain('owner=alice')
+    expect(wrapper.find('[data-testid=owner-filter]').exists()).toBe(false)
+    await wrapper.get('input[name=only-mine]').setValue(false)
+    await flushPromises()
+    expect(lists().at(-1)).not.toContain('owner=')
+  })
+
   it('says so when the linked project is gone', async () => {
     route.query = { comments: '99' }
     const { wrapper } = await mountAs('member')

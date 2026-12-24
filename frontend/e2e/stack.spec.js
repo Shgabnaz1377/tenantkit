@@ -454,6 +454,24 @@ test.describe('CSV import', () => {
     await expect(page.getByLabel(`Status of Imported ${stamp}`)).toHaveValue('done')
     await expect(page.getByText(`Second ${stamp}`)).toBeVisible()
   })
+
+  test('downloads the filtered list as CSV in the columns the importer takes', async ({ page }) => {
+    await signIn(page, 'alice')
+    const name = `Exported ${Date.now()}`
+    await page.fill('input[name=name]', name)
+    await page.getByRole('button', { name: 'Add', exact: true }).click()
+    await expect(page.getByText(name)).toBeVisible()
+    await page.getByLabel('Search projects').fill(name)
+    await expect(page.locator('.list__item')).toHaveCount(1)
+    const file = page.waitForEvent('download')
+    await page.getByRole('button', { name: 'Download CSV' }).click()
+    const download = await file
+    expect(download.suggestedFilename()).toMatch(/^acme-projects-.*\.csv$/)
+    const text = readFileSync(await download.path(), 'utf8')
+    expect(text.startsWith('\ufeff')).toBe(true) // So Excel reads it as UTF-8.
+    const lines = text.slice(1).trim().split(/\r?\n/)
+    expect(lines).toEqual(['name,description,status,due_on,owner', `${name},,active,,alice`])
+  })
 })
 
 test.describe('comments', () => {

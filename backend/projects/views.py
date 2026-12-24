@@ -3,9 +3,10 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import F
+from django.db.models import Exists, F, OuterRef
 from django.db.models.functions import Lower
 from django.utils import timezone
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import (
     OpenApiParameter,
     OpenApiResponse,
@@ -25,9 +26,9 @@ from config.pagination import NewestFirstCursorPagination, OldestFirstCursorPagi
 from idempotency.mixins import IdempotentMixin
 from tenancy import plans
 from tenancy.mixins import TenantScopedViewMixin
-from tenancy.models import Tenant
+from tenancy.models import Membership, Tenant
 
-from . import history, importer, mentions, ownership, preconditions
+from . import csv_export, history, importer, mentions, ownership, preconditions
 from .models import Comment, Project
 from .serializers import (
     BulkResultSerializer,
@@ -476,7 +477,8 @@ class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewS
             lock_tenant(request.tenant)  # So the name check below can't race a create.
         # On a dry run too, so the preview says if the plan has no room.
         plans.enforce(request.tenant, "projects", adding=len(rows))
-        ok = importer.check(rows)
+        owners = _owners(request.tenant, rows)
+        ok = importer.check(rows, owners)
         result = {"dry_run": dry_run, "created": 0, "rows": [r.as_dict() for r in rows]}
         if not ok:
             return Response(
@@ -504,8 +506,42 @@ class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewS
                 target=project,
                 data={"import": True},
             )
+            if row.owner:  # Logged and told like any hand-on; a no-op if it's the importer.
+                owner = owners[row.owner.lower()]
+                ownership.hand_on(project, owner, tenant=request.tenant, actor=request.user)
         result["created"] = len(rows)
         return Response(result, status=status.HTTP_201_CREATED)
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter("status", str, description="Only projects with this status."),
+            OpenApiParameter("owner", str, description="Only projects this user owns."),
+            OpenApiParameter("due", str, enum=sorted(DUE_FILTERS)),
+            OpenApiParameter("search", str),
+            OpenApiParameter("ordering", str),
+        ],
+        responses={
+            (200, "text/csv"): OpenApiResponse(
+                OpenApiTypes.STR,
+                description="The live projects that match, in the importer's columns "
+                "(name, description, status, due_on, owner).",
+            )
+        },
+    )
+    @action(detail=False, methods=["get"], url_path="export")
+    def export_csv(self, request):
+        """Download the projects the list would show (same filters, every page) as
+        CSV. The file can be imported again as it is, up to the import's row limit.
+        An owner who is no longer an active member is left blank."""
+        member = Membership.objects.filter(
+            tenant=request.tenant, user=OuterRef("owner"), user__is_active=True
+        )
+        projects = self.filter_queryset(self.get_queryset()).annotate(
+            owner_is_member=Exists(member)
+        )
+        stamp = timezone.now().strftime("%Y-%m-%d")
+        name = f"{request.tenant.slug}-projects-{stamp}.csv"
+        return csv_export.response(projects, request.tenant, name)
 
     @staticmethod
     def _bulk_refusal(code: int, name: str, detail: str, ids: list[int]) -> Response:
@@ -634,3 +670,16 @@ class CommentViewSet(
                     data={"author": instance.author_username, "comment": instance.pk},
                 )
             instance.delete()
+
+
+def _owners(tenant, rows) -> dict:
+    """The tenant's active members named in ``rows``' owner column, by lower-cased name."""
+    wanted = {row.owner.lower() for row in rows if row.owner}
+    if not wanted:
+        return {}
+    members = Membership.objects.filter(tenant=tenant, user__is_active=True).select_related("user")
+    return {
+        m.user.get_username().lower(): m.user
+        for m in members
+        if m.user.get_username().lower() in wanted
+    }

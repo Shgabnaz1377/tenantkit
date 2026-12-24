@@ -816,7 +816,7 @@ uses it for the ticked projects, with Undo after a bulk trash.
 
 **CSV import.** `POST /api/projects/import/` takes `{csv, dry_run?}`: CSV text whose
 first line names the columns, `name` (required), and optionally `description`,
-`status` and `due_on` (YYYY-MM-DD) (`projects/importer.py`). The Projects page has an Import CSV panel that
+`status`, `due_on` (YYYY-MM-DD) and `owner` (`projects/importer.py`). The Projects page has an Import CSV panel that
 previews the file with a dry run, then imports it in one click.
 
 - Every line is checked before anything is made: a name is needed, at most 200
@@ -830,6 +830,25 @@ previews the file with a dry run, then imports it in one click.
 - The plan's project limit counts the whole file, on a dry run too.
 - Each project made is audited as `project.created` with `import: true`, and the
   request takes `Idempotency-Key`.
+- `owner` is the user name of an active member of the tenant, in any case; left out
+  or empty, it's whoever imports. A project given to someone else is handed on as
+  usual: `project.owner_changed` in the log, and they get a notification.
+
+**CSV export.** `GET /api/projects/export/` downloads the live projects the list would
+show, every page of them, with the same `status`, `owner`, `due`, `search` and
+`ordering` parameters (`projects/csv_export.py`). It writes the importer's columns
+(`name, description, status, due_on, owner`), so a file goes back in as it is: into
+another tenant, say, after the names in the first have been changed. Download CSV on
+the Projects page exports what the filters show.
+
+- Like the activity log export, it starts with a byte-order mark and puts an
+  apostrophe before a cell that a spreadsheet would read as a formula (`=`, `+`, `-`,
+  `@`...). The importer takes that apostrophe off again.
+- An owner who is no longer an active member of the tenant is left blank, so the
+  importer gives those projects to whoever imports instead of refusing the file.
+- The export has no row limit, but an import takes at most `PROJECT_IMPORT_MAX_ROWS`
+  lines: split a bigger file, or filter the export (by status, say) and send each.
+- Any member can export: it's the same rows the list already shows them.
 
 ### Comments on projects
 
@@ -1059,6 +1078,7 @@ All endpoints are under `/api/`. "Tenant" means the one resolved from the subdom
 | `GET`/`PATCH`/`PUT` | `/projects/{id}/` | member | Read or update; another tenant's id returns 404. Sends an `ETag`; honours `If-Match` (412 when stale) and `If-None-Match` (304) |
 | `DELETE` | `/projects/{id}/` | owner of project or tenant admin | Move to the trash; honours `If-Match` |
 | `POST` | `/projects/import/` | member | `{csv, dry_run?}`: make projects from CSV, all or none |
+| `GET` | `/projects/export/` | member | the filtered list as CSV, in the importer's columns |
 | `POST` | `/projects/bulk/` | member (trash, restore: owner of each project or admin) | `{ids, action: set_status\|trash\|restore, status?}` for up to 100, all or nothing |
 | `GET` · `POST` | `/projects/{id}/comments/` | member | Comments, oldest first (cursor) · `{body}` → 201 |
 | `PATCH` · `DELETE` | `/projects/{id}/comments/{cid}/` | author (delete: also admin) | `{body}` · 204; an admin's delete is logged |

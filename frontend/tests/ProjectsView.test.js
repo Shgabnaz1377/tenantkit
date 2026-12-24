@@ -9,6 +9,9 @@ function project(id, name, owner, status = 'active') {
   return { id, name, owner, status, description: '', created_at: '', updated_at: '', version: 3 }
 }
 
+const downloads = vi.hoisted(() => ({ downloadBlob: vi.fn(), today: () => '2026-12-24' }))
+vi.mock('../src/util/download.js', () => downloads)
+
 const route = { query: {} }
 const replace = vi.fn()
 vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ replace }) }))
@@ -73,6 +76,9 @@ async function mountAs(role, { pages = 1 } = {}) {
       }
       if (url.match(/^\/api\/projects\/\d+\/(restore|purge)\/$/)) {
         return jsonResponse(200, project(1, 'Mine', 'alice'))
+      }
+      if (url.startsWith('/api/projects/export/?')) {
+        return { ok: true, status: 200, blob: async () => new Blob(['name\n']) }
       }
       if (url.startsWith('/api/projects/trash/')) {
         return jsonResponse(200, {
@@ -174,6 +180,24 @@ describe('ProjectsView', () => {
     await wrapper.get('input[name=only-mine]').setValue(false)
     await flushPromises()
     expect(lists().at(-1)).not.toContain('owner=')
+  })
+
+  it('downloads every project the list shows, with its filters, as CSV', async () => {
+    const { wrapper, requests } = await mountAs('member')
+    await wrapper.get('select[name=status-filter]').setValue('done')
+    await flushPromises()
+    const button = wrapper.findAll('button').find((b) => b.text() === 'Download CSV')
+    await button.trigger('click')
+    await flushPromises()
+    const asked = requests.find((r) => r.startsWith('GET /api/projects/export/?'))
+    const params = new URLSearchParams(asked.split('?')[1])
+    expect(params.get('status')).toBe('done')
+    expect(params.get('ordering')).toBe('-created_at')
+    expect(params.has('page')).toBe(false)
+    expect(downloads.downloadBlob).toHaveBeenCalledWith(
+      expect.any(Blob),
+      'acme-projects-2026-12-24.csv',
+    )
   })
 
   it('says so when the linked project is gone', async () => {

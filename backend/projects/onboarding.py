@@ -1,4 +1,5 @@
 from .models import Project
+from .names import live_named
 
 WELCOME_PROJECT = "Welcome to tenantkit"
 WELCOME_DESCRIPTION = (
@@ -9,9 +10,8 @@ WELCOME_DESCRIPTION = (
 
 def seed_welcome_project(sender, tenant, **kwargs) -> None:
     """``tenant_onboarding`` receiver. Runs with ``tenant`` active."""
-    Project.objects.get_or_create(
-        name=WELCOME_PROJECT, deleted_at__isnull=True, defaults={"description": WELCOME_DESCRIPTION}
-    )
+    if not live_named(Project.objects, WELCOME_PROJECT).exists():
+        Project.objects.create(name=WELCOME_PROJECT, description=WELCOME_DESCRIPTION)
 
 
 # name, status, description, owner (a demo username or None), per tenant slug
@@ -35,10 +35,10 @@ def seed_demo_projects(sender, tenant, users, **kwargs) -> None:
     from audit.log import Action, record
 
     for name, status, description, owner in DEMO_PROJECTS.get(tenant.slug, []):
-        project, created = Project.objects.get_or_create(
-            name=name,
-            deleted_at__isnull=True,  # A trashed copy doesn't count as there.
-            defaults={"status": status, "description": description, "owner": users.get(owner)},
+        # In any case, as the unique constraint has it; a trashed copy doesn't count.
+        if live_named(Project.objects, name).exists():
+            continue
+        project = Project.objects.create(
+            name=name, status=status, description=description, owner=users.get(owner)
         )
-        if created:
-            record(tenant, Action.PROJECT_CREATED, actor=users.get(owner), target=project)
+        record(tenant, Action.PROJECT_CREATED, actor=users.get(owner), target=project)

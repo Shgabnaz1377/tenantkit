@@ -10,6 +10,7 @@ from rest_framework.response import Response
 
 from audit.log import Action, record
 from tenancy.mixins import TenantScopedViewMixin
+from tenancy.models import Membership
 
 from . import keys
 from .models import ApiKey
@@ -53,6 +54,9 @@ class ApiKeyViewSet(
         serializer = CreateApiKeySerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
+        # Lock the membership first: concurrent creates would each count the
+        # keys before any was added, and all pass the limit.
+        Membership.objects.select_for_update().filter(pk=request.membership.pk).first()
         mine = ApiKey.objects.filter(user=request.user)
         if mine.count() >= settings.API_KEYS_PER_USER:
             limit = settings.API_KEYS_PER_USER

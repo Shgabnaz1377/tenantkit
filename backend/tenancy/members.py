@@ -37,10 +37,13 @@ def _locked(actor: Membership, target: Membership) -> tuple[Membership, Membersh
     """Both memberships as they are now, locked (in id order, so two members acting
     on each other can't deadlock). Roles checked from the rows loaded earlier could
     be stale: demoted or removed while this request ran."""
+    # The tenant's owners too, in the same pk-ordered lock: _ensure_another_owner
+    # locks them next, and taking them after these two rows would let two owner
+    # changes at once wait on each other (a deadlock, then a 500).
     rows = {
         m.pk: m
         for m in Membership.objects.select_for_update()
-        .filter(pk__in={actor.pk, target.pk})
+        .filter(Q(pk__in={actor.pk, target.pk}) | Q(tenant_id=actor.tenant_id, role=Role.OWNER))
         .order_by("pk")
     }
     if actor.pk not in rows:

@@ -346,6 +346,8 @@ class CloseTenantView(generics.GenericAPIView):
         if request.membership.role != Membership.Role.OWNER:
             raise PermissionDenied("Only owners can close a tenant.")
         confirm_password(request.user, serializer.validated_data["password"])
+        # As for deleting the account: a stolen session plus the password is not enough.
+        two_factor.require_code_if_enabled(request.user, serializer.validated_data.get("code"))
         close_tenant(request.membership)
         return Response(status=status.HTTP_204_NO_CONTENT)
 

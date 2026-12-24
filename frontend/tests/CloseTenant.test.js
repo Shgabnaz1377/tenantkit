@@ -1,15 +1,21 @@
 import { describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 
-const s = vi.hoisted(() => ({ members: [] }))
+const s = vi.hoisted(() => ({ members: [], user: null }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 vi.mock('../src/auth/session.js', () => ({
   api: { get: vi.fn(async () => s.members) },
   closeTenant: vi.fn(),
-  session: { access: 'a' },
+  session: {
+    access: 'a',
+    get user() {
+      return s.user
+    },
+  },
 }))
 
 const { default: CloseTenant } = await import('../src/components/CloseTenant.vue')
+const { closeTenant } = await import('../src/auth/session.js')
 
 async function openFor(members) {
   s.members = members
@@ -31,5 +37,20 @@ describe('CloseTenant', () => {
     const wrapper = await openFor([{ is_you: true }])
     expect(wrapper.find('[data-testid=close-others]').exists()).toBe(false)
     expect(wrapper.find('input[name=confirm_slug]').exists()).toBe(true)
+  })
+
+  it('asks for a code when two-factor is on, and sends it', async () => {
+    s.user = { two_factor: true }
+    try {
+      const wrapper = await openFor([{ is_you: true }])
+      await wrapper.find('input[name=confirm_slug]').setValue('acme')
+      await wrapper.find('input[name=close_password]').setValue('pw')
+      await wrapper.find('input[name=close_code]').setValue(' 123456 ')
+      await wrapper.find('form').trigger('submit')
+      await flushPromises()
+      expect(closeTenant).toHaveBeenCalledWith('acme', 'pw', '123456')
+    } finally {
+      s.user = null
+    }
   })
 })

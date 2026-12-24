@@ -86,10 +86,23 @@ export function reloadOnStaleChunk(error, to) {
     /dynamically imported module|Importing a module script failed|error loading dynamically/i
   if (!stale.test(error?.message ?? '')) return false
   const key = `chunk-reload:${to.fullPath}`
-  if (sessionStorage.getItem(key)) return false
-  sessionStorage.setItem(key, '1')
+  try {
+    if (sessionStorage.getItem(key)) return false
+    sessionStorage.setItem(key, '1')
+  } catch {
+    return false // No storage: no way to tell a first try from a loop.
+  }
   window.location.assign(to.fullPath)
   return true
 }
 
 router.onError(reloadOnStaleChunk)
+// The page loaded: the next deploy may reload it again.
+router.afterEach((to, from, failure) => {
+  if (failure) return
+  try {
+    sessionStorage.removeItem(`chunk-reload:${to.fullPath}`)
+  } catch {
+    // No storage: nothing was kept.
+  }
+})

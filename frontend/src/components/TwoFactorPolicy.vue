@@ -1,5 +1,6 @@
 <script setup>
 import { onMounted, ref, watch } from 'vue'
+import { fieldErrors } from '../api/client.js'
 import { api, session } from '../auth/session.js'
 
 const props = defineProps({
@@ -35,7 +36,9 @@ async function toggle() {
     code.value = ''
     emit('changed')
   } catch (e) {
-    error.value = e.data?.code?.[0] ?? e.data?.require_two_factor?.[0] ?? e.message
+    // fieldErrors skips a string `code` (an error's name, not a field's message).
+    const fields = fieldErrors(e)
+    error.value = fields.code || fields.require_two_factor || e.message
   } finally {
     busy.value = false
   }

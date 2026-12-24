@@ -767,6 +767,17 @@ export async function joinWithLink(token) {
     tenant: false,
   })
   await loadTenants()
-  await switchTenant(membership.slug)
-  return membership.slug
+  // Joined either way; moving into it can still be refused.
+  if (state.hostTenant && membership.slug !== state.hostTenant) {
+    return { slug: membership.slug, entered: false, reason: 'pinned' }
+  }
+  try {
+    await switchTenant(membership.slug)
+  } catch (error) {
+    if (isTwoFactorRefusal(error)) {
+      return { slug: membership.slug, entered: false, reason: 'two_factor' }
+    }
+    throw error
+  }
+  return { slug: membership.slug, entered: true }
 }

@@ -1,14 +1,24 @@
 <script setup>
-import { computed, defineAsyncComponent, onMounted, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, h, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { api, canManageTenant, session, switchTenant } from '../auth/session.js'
+import { api, canManageTenant, loadTenants, session, switchTenant } from '../auth/session.js'
 import { fieldErrors } from '../api/client.js'
 import ProjectTrash from '../components/ProjectTrash.vue'
 import ProjectImport from '../components/ProjectImport.vue'
 // Opened one project at a time, so fetched the first time they are opened.
 // (Comments bring the mention box with them.)
-const ProjectComments = defineAsyncComponent(() => import('../components/ProjectComments.vue'))
-const ProjectHistory = defineAsyncComponent(() => import('../components/ProjectHistory.vue'))
+// A panel whose code didn't load (after a deploy, say) says so instead of staying blank.
+const PanelFailed = {
+  render: () =>
+    h(
+      'p',
+      { class: 'alert', role: 'alert' },
+      'This part did not load. Reload the page to try again.',
+    ),
+}
+const panel = (loader) => defineAsyncComponent({ loader, errorComponent: PanelFailed })
+const ProjectComments = panel(() => import('../components/ProjectComments.vue'))
+const ProjectHistory = panel(() => import('../components/ProjectHistory.vue'))
 import { dueWords } from '../util/dueDate.js'
 import { downloadBlob, today } from '../util/download.js'
 
@@ -410,7 +420,15 @@ async function openLinked() {
   const { tenant, comments, ...rest } = route.query
   if (!comments && !tenant) return false
   router.replace({ query: rest })
-  const known = session.tenants.some((t) => t.slug === tenant)
+  let known = session.tenants.some((t) => t.slug === tenant)
+  if (tenant && !known) {
+    // Joined in another tab, maybe: this tab's list can be older.
+    try {
+      known = (await loadTenants()).some((t) => t.slug === tenant)
+    } catch {
+      // Offline: refuse as below.
+    }
+  }
   if (tenant && !known) {
     // Left it, or signed in as someone else: don't pass this tenant's list off as it.
     linkError.value = 'That link is for a tenant you are not in.'

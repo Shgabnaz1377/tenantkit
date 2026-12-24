@@ -22,6 +22,18 @@ async function mountIt(isOwner = true) {
 }
 
 describe('TwoFactorPolicy', () => {
+  it('shows the message, not one letter of an error name', async () => {
+    mocks.get.mockResolvedValueOnce({ require_two_factor: false, members_without_two_factor: 0 })
+    mocks.patch.mockRejectedValueOnce(
+      new ApiError(404, { detail: 'Tenant is suspended.', code: 'unknown_tenant' }),
+    )
+    const wrapper = await mountIt()
+    await wrapper.get('input[name=policy_code]').setValue('123456')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.get('[role=alert]').text()).toBe('Tenant is suspended.')
+  })
+
   it('shows the setting and who lacks it', async () => {
     mocks.get.mockResolvedValueOnce({ require_two_factor: false, members_without_two_factor: 2 })
     const wrapper = await mountIt()

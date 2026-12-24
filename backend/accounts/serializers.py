@@ -13,7 +13,7 @@ from tenancy.services import create_tenant
 from tenancy.validators import validate_tenant_slug
 
 from . import emails, locks, two_factor
-from .emails import send_verification, verification_status
+from .emails import encodable, send_verification, verification_status
 from .models import SessionCutoff
 from .sessions import end_all_sessions, touch_session
 from .tokens import (
@@ -103,15 +103,6 @@ def _warn_if_new_device(user, kind: str = "password_on_new_device") -> None:
     agent = current_agent()
     if is_new_device(user, agent) and first_in_cooldown(kind, user.pk, 3600):
         notify(user, kind, user_agent=agent)
-
-
-def encodable(value: str) -> bool:
-    """Whether the database can take ``value`` (JSON may hold a lone surrogate)."""
-    try:
-        value.encode()
-    except UnicodeEncodeError:
-        return False
-    return True
 
 
 def stored_username(typed: str) -> str:

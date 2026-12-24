@@ -205,6 +205,18 @@ def verify(token: str):
 # --- Password reset -------------------------------------------------------------
 
 
+def encodable(value: str) -> bool:
+    """Whether the database can take ``value`` (JSON may hold a lone surrogate, and
+    PostgreSQL refuses NUL in text)."""
+    if "\x00" in value:
+        return False
+    try:
+        value.encode()
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def find_account(identifier: str):
     """The active account ``identifier`` names, or None.
 
@@ -212,6 +224,8 @@ def find_account(identifier: str):
     exactly one account; otherwise it is a username.
     """
     identifier = identifier.strip()
+    if not encodable(identifier):
+        return None  # No account could be called that.
     users = get_user_model().objects.filter(is_active=True)
     if "@" in identifier:
         matches = list(users.filter(email__iexact=identifier)[:2])
@@ -226,6 +240,8 @@ def by_username(users, name: str):
     in case: then only the exact name matches, never a guess between them. Folded
     as sign-up stored it first (NFKC).
     """
+    if not encodable(name):
+        return None  # No account could be called that.
     name = get_user_model().normalize_username(name)
     matches = list(users.filter(username__iexact=name)[:2])
     if len(matches) == 1:

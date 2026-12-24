@@ -197,3 +197,33 @@ def test_handing_on_never_guesses_between_look_alike_members(acme):
     max_ = get_user_model().objects.create_user(username="max", email="m2@example.com")
     Membership.objects.create(user=max_, tenant=acme, role=Membership.Role.MEMBER)
     assert new_owner(acme, "max") == max_
+
+
+def test_inviting_a_look_alike_name_reaches_the_exact_one(alice, acme):
+    from tenancy.members import invite
+    from tenancy.models import Invitation
+
+    _user("alice2")  # Unrelated.
+    older = get_user_model().objects.create_user(username="Alice", email="a2@example.com")
+    owner = Membership.objects.get(user=alice, tenant=acme)
+    from tenancy.context import tenant_context
+
+    with tenant_context(acme):
+        invite(owner, "Alice", "member")
+        invitation = Invitation.objects.get()
+    assert invitation.invitee_id == older.pk
+
+
+@pytest.mark.parametrize(
+    "path, body",
+    [
+        ("/api/invitations/", {"user": "\ud800", "role": "member"}),
+        ("/api/auth/password-reset/", {"user": "\ud800"}),
+    ],
+)
+def test_names_the_database_cannot_take_are_refused_not_a_crash(alice, client_for, path, body):
+    import json
+
+    session = client_for("alice", "acme")
+    response = session.post(path, json.dumps(body), content_type="application/json")
+    assert response.status_code < 500, response.content

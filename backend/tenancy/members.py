@@ -84,14 +84,16 @@ def resolve_invitee(identifier: str):
     stranger can't register someone else's address as a username.) An email that
     more than one account uses matches nobody rather than a guess.
     """
+    from accounts.emails import by_username, encodable
+
+    if not encodable(identifier):
+        return None  # No account could be called that.
     users = get_user_model().objects.filter(is_active=True)
     if "@" in identifier:
         matches = list(
             users.filter(email__iexact=identifier, verified_email__email__iexact=identifier)[:2]
         )
         return matches[0] if len(matches) == 1 else None
-    from accounts.emails import by_username
-
     return by_username(users, identifier)
 
 
@@ -106,10 +108,15 @@ def invite(actor: Membership, identifier: str, role: str) -> Invitation:
     _require_manager(actor)
     if role == Role.OWNER and not _is_owner(actor):
         raise PermissionDenied("Only owners can invite another owner.")
+    typed = identifier.strip()
     identifier = normalize_identifier(identifier)
-    if not identifier:
+    from accounts.emails import encodable
+
+    if not identifier or not encodable(identifier):
         raise ValidationError({"user": ["Enter a username or email address."]})
-    invitee = resolve_invitee(identifier)
+    # As typed, not lowercased: with older look-alike names only the exact one
+    # matches (see by_username).
+    invitee = resolve_invitee(typed)
     if (
         invitee is not None
         and Membership.objects.filter(user=invitee, tenant=actor.tenant).exists()

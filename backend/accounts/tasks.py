@@ -58,10 +58,21 @@ def send_password_reset_email(identifier: str) -> bool:
     """Look the account up here, in the worker, so the request's timing reveals nothing."""
     from django.conf import settings
 
-    from .emails import find_account, first_in_cooldown, password_reset_link, send_template_mail
+    from .emails import (
+        find_account,
+        first_in_cooldown,
+        is_verified,
+        password_reset_link,
+        send_template_mail,
+    )
 
     user = find_account(identifier)
-    if user is None or not user.email or not user.has_usable_password():
+    if user is None or not user.has_usable_password():
+        return False
+    # Only to a confirmed address, as for sign-in links: an address typed wrong
+    # at sign-up and never confirmed belongs to someone else, and the link
+    # would open the account to them.
+    if not is_verified(user):
         return False
     if not first_in_cooldown("reset", user.pk):
         return False

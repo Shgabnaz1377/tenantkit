@@ -570,7 +570,9 @@ them off.
   always answers 202. The link uses Django's token generator, which is tied to the
   password hash and last login, so it works once and expires after an hour
   (`PASSWORD_RESET_TIMEOUT`). Setting the new password signs the user out on every
-  device, and also confirms the address, since the link was read there.
+  device. Links go only to a confirmed address, as sign-in links do: a reset link
+  opens the account, and an address typed wrong at sign-up belongs to someone else.
+  (Someone who never confirmed theirs and forgot the password asks an operator.)
 - **Signing in with an emailed link.** On the sign-in page, "Email me a sign-in link
   instead" asks for a username or address; `POST /api/auth/login/link/` always answers
   202 and looks the account up in the worker. The link is signed over the user id and a
@@ -580,7 +582,8 @@ them off.
   button rather than signing in on page load, so a mail scanner that follows links
   spends nothing, and the token is taken out of the address bar. Two-factor still asks
   for a code: the link proves the inbox, not the phone. A link asked for on a tenant's
-  subdomain signs in to that tenant. Links go only to a confirmed address, since an
+  subdomain signs in to that tenant; a tenant in the link that the user isn't in
+  (anyone can ask for a link in someone's name) falls back to their default. Links go only to a confirmed address, since an
   address nobody confirmed (a typo at sign-up, or someone else's) must not open the
   account, and with two-factor on, a link opened on a new device warns the owner.
   Checking the link locks the user row until the sign-in is saved, so two requests with

@@ -21,7 +21,9 @@ const route = useRoute()
 watch(
   () => session.refresh,
   (refresh) => {
-    if (!refresh && !route.meta.public) router.push({ name: 'login' })
+    // Pages opened from an email link (meta.open) stay put: resetting a password
+    // ends the session, and the page still has to say it worked.
+    if (!refresh && !route.meta.public && !route.meta.open) router.push({ name: 'login' })
   },
 )
 // Moved out of a tenant (it now asks for two-factor, say) while on one of its pages.

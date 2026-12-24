@@ -9,9 +9,10 @@ from .models import Tenant
 
 
 class TenantResolutionError(Exception):
-    def __init__(self, message: str, status: int) -> None:
+    def __init__(self, message: str, status: int, code: str = "tenant_mismatch") -> None:
         super().__init__(message)
         self.status = status
+        self.code = code
 
 
 def slug_from_host(host: str, base_domain: str) -> str | None:
@@ -45,5 +46,5 @@ def resolve_tenant(request: HttpRequest) -> Tenant | None:
         return None
     tenant = Tenant.objects.filter(slug=slug, is_active=True).first()
     if tenant is None:
-        raise TenantResolutionError(f"Unknown tenant '{slug}'.", status=404)
+        raise TenantResolutionError(f"Unknown tenant '{slug}'.", status=404, code="unknown_tenant")
     return tenant

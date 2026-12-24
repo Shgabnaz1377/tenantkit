@@ -97,6 +97,7 @@ test.describe('API keys', () => {
     expect((await call('POST', { name: 'From a script' })).status).toBe(403)
 
     await page.getByRole('button', { name: 'Done' }).click()
+    page.once('dialog', (dialog) => dialog.accept())
     await page.getByTestId('keys').getByRole('button', { name: 'Revoke' }).click()
     await expect(page.getByTestId('no-keys')).toBeVisible()
     expect((await call('GET')).status).toBe(401)
@@ -138,6 +139,7 @@ test.describe('webhooks', () => {
       const [, t, v1] = ping.headers['tenantkit-signature'].match(/^t=(\d+),v1=([0-9a-f]+)$/)
       expect(createHmac('sha256', secret).update(`${t}.${ping.body}`).digest('hex')).toBe(v1)
 
+      page.once('dialog', (dialog) => dialog.accept())
       await page.getByRole('button', { name: 'Remove' }).click()
       await expect(page.getByTestId('no-webhooks')).toBeVisible()
     } finally {

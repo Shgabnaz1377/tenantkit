@@ -48,6 +48,7 @@ class TestMiddleware:
         response = api.get("/api/tenant/theme/", HTTP_HOST="acme.localhost", HTTP_X_TENANT="globex")
         assert response.status_code == 400
         assert "contradicts" in response.json()["detail"]
+        assert response.json()["code"] == "tenant_mismatch"
 
     def test_unknown_tenant_is_404(self, api, acme):
         response = api.get("/api/tenant/theme/", HTTP_X_TENANT="nope")
@@ -58,6 +59,8 @@ class TestMiddleware:
         acme.save()
         response = api.get("/api/tenant/theme/", HTTP_X_TENANT="acme")
         assert response.status_code == 404
+        # The app knows from the code that its tenant went away, and moves on.
+        assert response.json()["code"] == "unknown_tenant"
 
     def test_no_tenant_is_allowed_through(self, api, db):
         assert api.get("/api/health/").json() == {"status": "ok"}

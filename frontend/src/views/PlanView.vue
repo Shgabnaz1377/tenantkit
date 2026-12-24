@@ -1,6 +1,6 @@
 <script setup>
-import { onMounted, ref } from 'vue'
-import { currentMembership, getPlan } from '../auth/session.js'
+import { onMounted, ref, watch } from 'vue'
+import { currentMembership, getPlan, session } from '../auth/session.js'
 
 const plan = ref(null)
 const error = ref('')
@@ -11,13 +11,17 @@ const RESOURCES = [
   { key: 'webhooks', label: 'Webhooks', note: '' },
 ]
 
-onMounted(async () => {
+async function load() {
+  error.value = ''
   try {
     plan.value = await getPlan()
   } catch (e) {
     error.value = e.message
   }
-})
+}
+
+onMounted(load)
+watch(() => session.tenant, load)
 
 function summary({ used, limit }) {
   if (limit === null) return `${used} (no limit)`

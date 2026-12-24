@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import {
   api,
   canManageTenant,
@@ -69,6 +69,9 @@ async function save() {
     await api.patch('/tenant/theme/', { ...form })
     await loadTheme()
     resetForm()
+    // After the watcher has seen resetForm's changes (the server writes colours
+    // in capitals, say), or it would take "Saved." straight away again.
+    await nextTick()
     saved.value = true
   } catch (e) {
     error.value = e.message

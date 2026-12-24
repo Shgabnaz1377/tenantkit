@@ -52,3 +52,18 @@ describe('BrandingView contrast check', () => {
     session.isDarkNow.mockReturnValue(false)
   })
 })
+
+describe('BrandingView saving', () => {
+  it('says Saved even when the server writes the colour differently', async () => {
+    const wrapper = mount(BrandingView)
+    await flushPromises()
+    // The colour picker gives lower case; the server answers in capitals.
+    await wrapper.find('input[type=color]').setValue('#aa3355')
+    session.loadTheme.mockImplementationOnce(async () => {
+      session.session.theme = { ...session.session.theme, primary_color: '#AA3355' }
+    })
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Saved.')
+  })
+})

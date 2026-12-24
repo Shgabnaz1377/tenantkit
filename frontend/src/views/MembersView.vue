@@ -1,7 +1,13 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { afterLeavingTenant, api, currentMembership, session } from '../auth/session.js'
+import {
+  afterLeavingTenant,
+  api,
+  currentMembership,
+  loadTenants,
+  session,
+} from '../auth/session.js'
 import InviteLinks from '../components/InviteLinks.vue'
 import TwoFactorPolicy from '../components/TwoFactorPolicy.vue'
 import { downloadBlob, today } from '../util/download.js'
@@ -104,11 +110,14 @@ function revoke(invitation) {
   )
 }
 
-function setRole(member, role) {
-  return run(
-    () => api.patch(`/members/${member.id}/`, { role }),
-    `${member.username} is now ${role}.`,
-  )
+async function setRole(member, role, select) {
+  await run(async () => {
+    await api.patch(`/members/${member.id}/`, { role })
+    // Your own role: the menus, links and this page's controls follow it.
+    if (member.is_you) await loadTenants()
+  }, `${member.username} is now ${role}.`)
+  // Failed: the menu goes back to the role they still have.
+  if (select) select.value = members.value.find((m) => m.id === member.id)?.role ?? member.role
 }
 
 async function remove(member) {
@@ -185,7 +194,7 @@ watch(() => session.tenant, load)
             :aria-label="`Role of ${member.username}`"
             :disabled="isLastOwner(member)"
             :title="isLastOwner(member) ? LAST_OWNER_HINT : undefined"
-            @change="setRole(member, $event.target.value)"
+            @change="setRole(member, $event.target.value, $event.target)"
           >
             <option v-for="role in grantableRoles" :key="role" :value="role">{{ role }}</option>
           </select>

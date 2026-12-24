@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { reactive } from 'vue'
 
 const api = {
   listWebhooks: vi.fn(),
@@ -12,6 +13,7 @@ const api = {
   listWebhookDeliveries: vi.fn(),
   redeliverWebhook: vi.fn(),
   currentMembership: () => ({ name: 'Acme', slug: 'acme' }),
+  session: reactive({ tenant: 'acme' }),
 }
 vi.mock('../src/auth/session.js', () => api)
 
@@ -49,8 +51,12 @@ const page = (results, extra = {}) => ({
 })
 const button = (wrapper, text) => wrapper.findAll('button').find((b) => b.text() === text)
 
+enableAutoUnmount(afterEach)
+
 beforeEach(() => {
   vi.clearAllMocks()
+  api.session.tenant = 'acme'
+  vi.spyOn(window, 'confirm').mockReturnValue(true)
   api.listWebhookEvents.mockResolvedValue(events)
 })
 
@@ -169,5 +175,27 @@ describe('WebhooksView', () => {
     await button(wrapper, 'Send test').trigger('click')
     await flushPromises()
     expect(wrapper.find('[role=alert]').text()).toBe('Turn the webhook on first.')
+  })
+
+  it('asks before a new secret or removing', async () => {
+    api.listWebhooks.mockResolvedValue([hook])
+    window.confirm.mockReturnValue(false)
+    const wrapper = mount(WebhooksView)
+    await flushPromises()
+    await button(wrapper, 'New secret').trigger('click')
+    await button(wrapper, 'Remove').trigger('click')
+    await flushPromises()
+    expect(api.rotateWebhookSecret).not.toHaveBeenCalled()
+    expect(api.deleteWebhook).not.toHaveBeenCalled()
+  })
+
+  it("shows the other tenant's webhooks after a switch", async () => {
+    api.listWebhooks.mockResolvedValueOnce([hook]).mockResolvedValueOnce([])
+    const wrapper = mount(WebhooksView)
+    await flushPromises()
+    api.session.tenant = 'globex'
+    await flushPromises()
+    expect(api.listWebhooks).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).not.toContain(hook.url)
   })
 })

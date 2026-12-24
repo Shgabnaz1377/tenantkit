@@ -111,11 +111,18 @@ export const api = createApiClient({
   getAccessToken: () => state.access,
   getTenant: () => state.tenant,
   onUnauthorized: () => refreshAccess(),
-  onError: (error) =>
-    isTwoFactorRefusal(error) && error.data.tenant === state.tenant
-      ? leaveBlockedTenant()
-      : undefined,
+  onError: (error) => {
+    if (isTwoFactorRefusal(error) && error.data.tenant === state.tenant) return leaveBlockedTenant()
+    // The current tenant was closed (or suspended) meanwhile: every request names
+    // it and fails, so move to another one, or to none.
+    if (isGoneTenant(error)) return leaveBlockedTenant()
+    return undefined
+  },
 })
+
+function isGoneTenant(error) {
+  return error?.status === 404 && error.data?.code === 'unknown_tenant' && Boolean(state.tenant)
+}
 
 /** The tenant asks every member for two-factor sign-in, and this user hasn't turned it on. */
 function isTwoFactorRefusal(error) {
@@ -295,7 +302,11 @@ export async function refreshAccess(tenant = state.tenant) {
   try {
     const body = { refresh: state.refresh }
     if (tenant) body.tenant = tenant
-    applySession(await api.post('/auth/refresh/', body, { auth: false, retry: false }))
+    // The tenant goes in the body only: a header naming a tenant that was closed
+    // meanwhile would be refused before the refresh could move the session on.
+    applySession(
+      await api.post('/auth/refresh/', body, { auth: false, retry: false, tenant: false }),
+    )
     return true
   } catch (error) {
     // The refresh token itself is dead (expired or revoked): nothing to revoke.
@@ -314,7 +325,7 @@ export async function switchTenant(slug) {
   }
   const body = { refresh: state.refresh, tenant: slug }
   // Throws (403) if the user is not a member: the current session stays untouched.
-  applySession(await api.post('/auth/refresh/', body, { auth: false, retry: false }))
+  applySession(await api.post('/auth/refresh/', body, { auth: false, retry: false, tenant: false }))
   await loadTheme()
 }
 
@@ -335,7 +346,13 @@ export async function createTenant(slug, name) {
 export async function acceptInvitation(invitation) {
   await api.post(`/me/invitations/${invitation.id}/accept/`)
   await loadTenants()
-  return enterIfTenantless(invitation.tenant)
+  try {
+    return await enterIfTenantless(invitation.tenant)
+  } catch (error) {
+    // Joined, but the tenant asks for two-factor first: stay out of it for now.
+    if (isTwoFactorRefusal(error)) return false
+    throw error
+  }
 }
 
 /** Returns true when the session moved into `slug`. */
@@ -560,7 +577,8 @@ export function listNotifications(cursor = null, { unread = false } = {}) {
   const params = new URLSearchParams()
   if (cursor) params.set('cursor', cursor)
   if (unread) params.set('unread', 'true')
-  const query = params.size ? `?${params}` : ''
+  // Not params.size: Safari before 17 and Chrome before 113 don't have it.
+  const query = params.toString() ? `?${params}` : ''
   return api.get(`/me/notifications/${query}`, { tenant: false })
 }
 

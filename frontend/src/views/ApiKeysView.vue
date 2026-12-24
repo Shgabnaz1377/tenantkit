@@ -63,6 +63,7 @@ watch(
     created.value = null
     renaming.id = null
     state.error = ''
+    rows.value = [] // Not the old tenant's keys under the new heading, if this load fails.
     load()
   },
 )
@@ -70,12 +71,16 @@ watch(
 async function create() {
   Object.assign(state, { busy: true, errors: {}, error: '' })
   copied.value = false
+  const tenant = session.tenant
   try {
-    created.value = await createApiKey({
+    const made = await createApiKey({
       name: form.name.trim(),
       readOnly: form.readOnly,
       expiresInDays: Number(form.expiresInDays) || null,
     })
+    // Switched tenant meanwhile: this key belongs to the old one, not this page.
+    if (tenant !== session.tenant) return
+    created.value = made
     form.name = ''
     await load()
   } catch (e) {

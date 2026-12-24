@@ -165,4 +165,29 @@ describe('ApiKeysView', () => {
     await flushPromises()
     expect(wrapper.find('[data-testid=no-keys]').exists()).toBe(true)
   })
+
+  it('after a switch, a failed load shows no keys of the old tenant', async () => {
+    api.listApiKeys.mockResolvedValueOnce([row]).mockRejectedValueOnce(new Error('Offline.'))
+    const wrapper = mount(ApiKeysView)
+    await flushPromises()
+    api.session.tenant = 'globex'
+    await flushPromises()
+    expect(wrapper.text()).toContain('Offline.')
+    expect(wrapper.text()).not.toContain('abc123abc123')
+  })
+
+  it('a key made just before a switch is not shown on the new tenant’s page', async () => {
+    let made
+    api.listApiKeys.mockResolvedValue([])
+    api.createApiKey.mockReturnValueOnce(new Promise((resolve) => (made = resolve)))
+    const wrapper = mount(ApiKeysView)
+    await flushPromises()
+    await wrapper.find('input[name=key_name]').setValue('CI')
+    await wrapper.find('form').trigger('submit')
+    api.session.tenant = 'globex'
+    await flushPromises()
+    made({ ...row, key: 'tk_abc123abc123_secret' })
+    await flushPromises()
+    expect(wrapper.find('[data-testid=new-key]').exists()).toBe(false)
+  })
 })

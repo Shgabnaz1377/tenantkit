@@ -198,4 +198,29 @@ describe('WebhooksView', () => {
     expect(api.listWebhooks).toHaveBeenCalledTimes(2)
     expect(wrapper.text()).not.toContain(hook.url)
   })
+
+  it('after a switch, a failed load shows no webhooks of the old tenant', async () => {
+    api.listWebhooks.mockResolvedValueOnce([hook]).mockRejectedValueOnce(new Error('Offline.'))
+    const wrapper = mount(WebhooksView)
+    await flushPromises()
+    api.session.tenant = 'globex'
+    await flushPromises()
+    expect(wrapper.text()).toContain('Offline.')
+    expect(wrapper.text()).not.toContain(hook.url)
+  })
+
+  it('a secret made just before a switch is not shown on the new tenant’s page', async () => {
+    let made
+    api.listWebhooks.mockResolvedValue([])
+    api.createWebhook.mockReturnValueOnce(new Promise((resolve) => (made = resolve)))
+    const wrapper = mount(WebhooksView)
+    await flushPromises()
+    await wrapper.find('input[name=webhook_url]').setValue('https://example.com/in')
+    await wrapper.find('form').trigger('submit')
+    api.session.tenant = 'globex'
+    await flushPromises()
+    made({ ...hook, secret: 'whsec_abc' })
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('whsec_abc')
+  })
 })

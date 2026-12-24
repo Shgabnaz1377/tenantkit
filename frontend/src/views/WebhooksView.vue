@@ -51,6 +51,7 @@ watch(
     secret.value = null
     open.value = null
     state.error = ''
+    hooks.value = [] // Not the old tenant's webhooks, if this load fails.
     run(load)
   },
 )
@@ -66,12 +67,15 @@ async function run(action) {
 
 async function create() {
   Object.assign(state, { busy: true, errors: {}, error: '' })
+  const tenant = session.tenant
   try {
     const made = await createWebhook({
       url: form.url.trim(),
       description: form.description.trim(),
       events: form.all ? [] : form.events,
     })
+    // Switched tenant meanwhile: the secret belongs to the old one, not this page.
+    if (tenant !== session.tenant) return
     showSecret(made, made.secret)
     Object.assign(form, { url: '', description: '', all: true, events: [] })
     await load()
@@ -96,8 +100,9 @@ async function copy() {
 const rotate = (hook) =>
   window.confirm(`Make a new secret for ${hook.url}? The old one stops working at once.`) &&
   run(async () => {
+    const tenant = session.tenant
     const { secret: value } = await rotateWebhookSecret(hook.id)
-    showSecret(hook, value)
+    if (tenant === session.tenant) showSecret(hook, value)
   })
 
 const toggle = (hook) =>

@@ -118,10 +118,17 @@ def join(user, token: str) -> tuple[Membership, bool]:
                 "code": "domain_mismatch",
             }
         )
-    # Count members only, as accepting an invitation does: a pending invitation to
-    # this same person already holds the seat they are about to fill.
-    tenant_members = Membership.objects.filter(tenant=link.tenant)
-    plans.enforce(link.tenant, "members", used=tenant_members.count)
+
+    # Members, plus other people's pending invitations: those seats are promised.
+    # (One to this same person already holds the seat they are about to fill.)
+    def used() -> int:
+        theirs = Invitation.all_tenants.filter(tenant=link.tenant, invitee=user)
+        return (
+            plans.COUNTERS["members"](link.tenant)
+            - theirs.filter(expires_at__gt=timezone.now()).count()
+        )
+
+    plans.enforce(link.tenant, "members", used=used)
     membership = Membership.objects.create(user=user, tenant=link.tenant, role=link.role)
     # They're in, so their pending invitations here are spent and free their seats.
     Invitation.all_tenants.filter(tenant=link.tenant, invitee=user).delete()

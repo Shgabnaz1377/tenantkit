@@ -16,7 +16,8 @@ deletes anything: the tenant keeps what it has, over the limit, and can't add
 more until it is back under.
 
 Members count pending invitations too, so a tenant can't invite past its
-seats and have everyone accept.
+seats and have everyone accept. A declined one counts until it expires, as it
+shows as pending: the tenant isn't told who declined (or that they exist).
 """
 
 from __future__ import annotations
@@ -68,9 +69,7 @@ def limit(tenant: Tenant, resource: str) -> int | None:
 def _members(tenant: Tenant) -> int:
     from .models import Invitation, Membership
 
-    pending = Invitation.all_tenants.filter(
-        tenant=tenant, declined_at__isnull=True, expires_at__gt=timezone.now()
-    ).count()
+    pending = Invitation.all_tenants.filter(tenant=tenant, expires_at__gt=timezone.now()).count()
     return Membership.objects.filter(tenant=tenant).count() + pending
 
 

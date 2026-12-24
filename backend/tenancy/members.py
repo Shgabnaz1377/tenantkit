@@ -94,17 +94,16 @@ def invite(actor: Membership, identifier: str, role: str) -> Invitation:
     ):
         # Members are visible to admins anyway, so this reveals nothing new.
         raise ValidationError({"user": ["This person is already a member."]})
+    # Locked first: two invitations of the same identifier at once (a double click
+    # on "Send again") must not both find no earlier one and both insert.
+    Tenant.objects.select_for_update().filter(pk=actor.tenant_id).first()
     previous = Invitation.objects.filter(identifier=identifier).first()
-    if previous is not None and previous.role == Role.OWNER and not _is_owner(actor):
+    # Pending (declined counts: it shows as pending) holds a seat; expired doesn't,
+    # and is out of the list, so nobody could withdraw it.
+    still_pending = previous is not None and previous.expires_at > timezone.now()
+    if still_pending and previous.role == Role.OWNER and not _is_owner(actor):
         # Replacing it would be a way around revoke()'s rule.
         raise PermissionDenied("Only owners can replace an owner invitation.")
-    # Replacing a pending invitation takes no new seat; an expired or declined
-    # one held none.
-    still_pending = (
-        previous is not None
-        and previous.declined_at is None
-        and previous.expires_at > timezone.now()
-    )
     plans.enforce(actor.tenant, "members", adding=0 if still_pending else 1)
     if previous is not None:
         previous.delete()
@@ -169,6 +168,30 @@ def revoke(actor: Membership, invitation: Invitation) -> None:
     invitation.delete()
 
 
+def withdraw_unbacked_invitations(tenant, user, *, actor, **why) -> int:
+    """Withdraw (and log) the invitations ``user`` sent in ``tenant`` that they may
+    no longer send: nobody could accept them, yet they would hold seats and show
+    as pending. Returns how many."""
+    sent = Invitation.all_tenants.filter(tenant=tenant, invited_by=user)
+    role = Membership.objects.filter(tenant=tenant, user=user).values_list("role", flat=True)
+    role = role.first()
+    if role == Role.ADMIN:
+        sent = sent.filter(role=Role.OWNER)  # Admins may still send the others.
+    elif role == Role.OWNER:
+        return 0
+    count = 0
+    for invitation in sent:
+        record(
+            tenant,
+            Action.INVITATION_REVOKED,
+            actor=actor,
+            data={"identifier": invitation.identifier, "role": invitation.role, **why},
+        )
+        invitation.delete()
+        count += 1
+    return count
+
+
 def _inviter_still_entitled():
     """The inviter is still an owner or admin of the tenant, and an owner if the
     invitation is for the owner role. An invitation is only as good as the
@@ -231,6 +254,9 @@ def accept(user, invitation_id: int) -> Membership:
         target=user,
         data={"role": membership.role},
     )
+    # They're in, so every invitation of theirs here (by username and by email)
+    # is spent and frees its seat, as joining by link does.
+    Invitation.all_tenants.filter(tenant=invitation.tenant, invitee=user).delete()
     invitation.delete()
     return membership
 
@@ -261,6 +287,7 @@ def change_role(actor: Membership, target: Membership, role: str) -> Membership:
         target=target.user,
         data={"from": previous, "to": role},
     )
+    withdraw_unbacked_invitations(actor.tenant, target.user, actor=actor.user, role_changed=True)
     from notifications.services import notify
 
     notify(
@@ -285,3 +312,4 @@ def remove_member(actor: Membership, target: Membership) -> None:
     action = Action.MEMBER_LEFT if leaving_self else Action.MEMBER_REMOVED
     record(actor.tenant, action, actor=actor.user, target=target.user, data={"role": target.role})
     target.delete()
+    withdraw_unbacked_invitations(actor.tenant, target.user, actor=actor.user, member_left=True)

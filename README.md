@@ -349,11 +349,17 @@ more: that replaces it, with a new expiry date and a new notice if they have an 
   nobody can register someone else's address as a username to catch their invitations.
 - Declining hides the invitation from the invited person only. The tenant keeps seeing
   it as pending until it expires, just like an invitation for an unknown address, because
-  a disappearing invitation would reveal that a real account saw it.
+  a disappearing invitation would reveal that a real account saw it. For the same reason
+  it keeps its plan seat until it expires.
 - An invitation is only as good as its sender's authority when it is accepted. If the
   inviter has left the tenant or lost the admin role since (or, for an owner invitation,
-  is no longer an owner), the invitation stops being offered. An admin can't replace an
-  owner's pending owner invitation with one of their own.
+  is no longer an owner), the invitation stops being offered. Removing, demoting or the
+  leaving of the sender withdraws those invitations (logged), so they don't hold seats
+  nobody can fill. An admin can't replace an owner's pending owner invitation with one of
+  their own (an expired one they can).
+- Accepting an invitation spends the person's other invitations to that tenant (by
+  username and by email), as joining by link does. Joining by link leaves the seats of
+  other people's pending invitations alone.
 - Invitations to a tenant the person has already joined aren't offered, and deleting the
   invited account leaves the invitation pending on the tenant's side, like any other.
 - The "my invitations" view is deliberately not tenant-scoped: those invitations belong

@@ -447,6 +447,15 @@ watch([filter, due, owner, ordering], restart)
           </select>
         </label>
         <label class="inline">
+          <input
+            type="checkbox"
+            name="only-mine"
+            :checked="owner !== '' && owner === session.user?.username"
+            @change="owner = $event.target.checked ? (session.user?.username ?? '') : ''"
+          />
+          Only mine
+        </label>
+        <label class="inline">
           Sort
           <select v-model="ordering" name="ordering">
             <option v-for="[value, label] in ORDERINGS" :key="value" :value="value">
@@ -480,7 +489,11 @@ watch([filter, due, owner, ordering], restart)
     </form>
     <ProjectImport @imported="restart" />
 
-    <p v-if="owner" class="notice inline" data-testid="owner-filter">
+    <p
+      v-if="owner && owner !== session.user?.username"
+      class="notice inline"
+      data-testid="owner-filter"
+    >
       <span>Projects owned by {{ owner }}.</span>
       <button class="button button--ghost button--small" type="button" @click="owner = ''">
         Show everyone's

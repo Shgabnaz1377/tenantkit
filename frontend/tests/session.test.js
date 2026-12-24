@@ -786,7 +786,7 @@ describe('fixes from the second pass', () => {
     })
     await s.login('alice', 'pw')
     await s.api.post('/invitations/', { user: 'bob' })
-    expect(s.session.flash).toBe('Done in Acme, after you switched away.')
+    expect(s.session.flash).toBe('Done in Acme, after this page moved to another tenant.')
   })
 
   it('a change that finishes after another tab switched tenant is reported page-wide', async () => {
@@ -800,7 +800,6 @@ describe('fixes from the second pass', () => {
           tenant: 'globex',
           refresh: 'ref-g',
           user: ALICE,
-          switchMark: 'switched-in-tab-2',
         })
         localStorage.setItem('tenantkit.session', newer)
         window.dispatchEvent(
@@ -812,16 +811,18 @@ describe('fixes from the second pass', () => {
     await s.login('alice', 'pw')
     await expect(s.api.post('/invitations/', { user: 'bob' })).rejects.toThrow()
     expect(s.session.tenant).toBe('globex')
-    expect(s.session.flash).toBe('In Acme, after you switched away: Already invited.')
+    expect(s.session.flash).toBe(
+      'In Acme, after this page moved to another tenant: Already invited.',
+    )
   })
 
-  it('a move another tab made on its own is not reported as a switch', async () => {
+  it('a move another tab made is reported in words true whatever it did', async () => {
     let s
     s = await freshSession({
       'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
       'GET /api/tenant/theme/': jsonResponse(200, THEME),
       'POST /api/projects/': async () => {
-        // Tab 2 left acme, and moved to globex: no switch there.
+        // Tab 2 left acme and moved to globex (no switch there).
         const newer = JSON.stringify({
           ...SESSION,
           tenant: 'globex',
@@ -838,30 +839,41 @@ describe('fixes from the second pass', () => {
     await s.login('alice', 'pw')
     await s.api.post('/projects/', { name: 'x' })
     expect(s.session.tenant).toBe('globex')
-    expect(s.session.flash).toBe('')
+    // Not "you switched": the user did nothing here.
+    expect(s.session.flash).toBe('Done in Acme, after this page moved to another tenant.')
   })
 
-  it('a switch in another tab is noted, so a later take-up is not counted as one', async () => {
-    const s = await freshSession({
+  it('a request whose refresh lost to another tab’s new session is sent again with it', async () => {
+    let s
+    let saves = 0
+    s = await freshSession({
       'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
       'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'POST /api/auth/refresh/': () => {
+        // Tab 2 changed the password while this refresh was out.
+        const newer = JSON.stringify({
+          ...SESSION,
+          access: 'acc-2',
+          refresh: 'ref-2',
+          tenant: 'acme',
+          user: ALICE,
+        })
+        localStorage.setItem('tenantkit.session', newer)
+        window.dispatchEvent(
+          new StorageEvent('storage', { key: 'tenantkit.session', newValue: newer }),
+        )
+        return jsonResponse(401, { detail: 'Token is blacklisted' })
+      },
+      'PATCH /api/auth/preferences/': (body, init) => {
+        saves += 1
+        return init.headers.Authorization === 'Bearer acc-2'
+          ? jsonResponse(200, {})
+          : jsonResponse(401, { detail: 'Token expired.' })
+      },
     })
     await s.login('alice', 'pw')
-    const event = (value) => {
-      const text = JSON.stringify(value)
-      localStorage.setItem('tenantkit.session', text)
-      window.dispatchEvent(
-        new StorageEvent('storage', { key: 'tenantkit.session', newValue: text }),
-      )
-    }
-    // Tab 2 switched (same tokens): this tab stays, but notes the mark.
-    event({ ...SESSION, tenant: 'globex', user: ALICE, switchMark: 'tab-2' })
-    expect(s.session.tenant).toBe('acme')
-    const before = s.session.switches
-    // Tab 2 then changed the password: a new session, no new switch.
-    event({ ...SESSION, refresh: 'ref-2', tenant: 'globex', user: ALICE, switchMark: 'tab-2' })
-    expect(s.session.tenant).toBe('globex')
-    expect(s.session.switches).toBe(before)
+    await s.api.patch('/auth/preferences/', {}, { tenant: false })
+    expect(saves).toBe(2)
   })
 
   it('a late move out of a tenant does not undo a switch made meanwhile', async () => {
@@ -936,7 +948,9 @@ describe('fixes from the second pass', () => {
     await s.api.post('/invitations/', { user: 'bob' }).catch(() => {})
     release()
     await creating
-    expect(s.session.flash).toBe('In Acme, after you switched away: Already invited.')
+    expect(s.session.flash).toBe(
+      'In Acme, after this page moved to another tenant: Already invited.',
+    )
   })
 
   it('late secrets are all kept, and none outlives the session', async () => {

@@ -84,7 +84,8 @@ export function createApiClient({
       }
       if (switched() && method !== 'GET') {
         const error = new ApiError(401, {
-          detail: 'You switched tenant while this was being sent, so it was not done.',
+          detail:
+            'This page moved to another tenant while this was being sent, so it was not done.',
           code: 'tenant_changed',
         })
         // Told through onError too: the page that sent it shows another tenant

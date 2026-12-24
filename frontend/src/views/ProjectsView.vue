@@ -480,7 +480,10 @@ watch(
     trashVersion.value += 1
     trashed.value = null
     linked.value = null
-    // The old tenant's project, open for editing or with its comments or history.
+    // The old tenant's project, open for editing or with its comments or history,
+    // and its notices.
+    copied.value = ''
+    linkError.value = ''
     editing.value = null
     commentsFor.value = null
     historyFor.value = null

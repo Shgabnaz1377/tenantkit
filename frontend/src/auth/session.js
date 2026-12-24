@@ -61,11 +61,10 @@ const state = reactive({
   keepsakes: [],
   // Goes up when the session ends or another person's is taken up (see sessionId).
   sessionId: 0,
-  // How many times the user switched tenant (see the API client's getSwitches).
+  // Goes up when this tab moves to another tenant by the user's switch here, or by
+  // taking up another tab's session (see the API client's getSwitches). Moves this
+  // tab makes on its own (signed out, removed) don't count.
   switches: 0,
-  // Names the user's last switch, in any tab; saved with the session, so taking up
-  // another tab's session tells a switch there from a move it made on its own.
-  switchMark: saved.switchMark ?? null,
   // The Branding editor shows the theme exactly as saved (light), whatever the
   // appearance: it edits the colours that dark mode would replace.
   editingTheme: false,
@@ -114,11 +113,8 @@ if (typeof document !== 'undefined') repaint()
 function persist() {
   try {
     if (state.refresh) {
-      const { access, refresh, tenant, tenants, user, switchMark } = state
-      localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({ access, refresh, tenant, tenants, user, switchMark }),
-      )
+      const { access, refresh, tenant, tenants, user } = state
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ access, refresh, tenant, tenants, user }))
     } else {
       localStorage.removeItem(STORAGE_KEY)
     }
@@ -142,8 +138,9 @@ export const api = createApiClient({
   onSettledElsewhere: ({ tenant, error }) => {
     if (!state.refresh) return // Signed out meanwhile: nothing to tell.
     const name = state.tenants.find((t) => t.slug === tenant)?.name ?? tenant
-    if (error) sayFailed(`In ${name}, after you switched away: ${error.message}`)
-    else if (!state.flashFailed) state.flash = `Done in ${name}, after you switched away.`
+    if (error) sayFailed(`In ${name}, after this page moved to another tenant: ${error.message}`)
+    else if (!state.flashFailed)
+      state.flash = `Done in ${name}, after this page moved to another tenant.`
   },
   onError: (error, { tenant } = {}) => {
     if (error.data?.code === 'tenant_changed') {
@@ -228,14 +225,7 @@ export const session = readonly(state)
 /** Take the session another tab saved, when it is a newer one (another refresh token). */
 function adoptStored() {
   const stored = load()
-  if (!stored.refresh) return false
-  if (stored.refresh === state.refresh) {
-    // Same session, another tab's move (a switch: tokens don't change): this tab
-    // stays where it is, but keeps the mark in step, so a later take-up compares
-    // like with like.
-    state.switchMark = stored.switchMark ?? null
-    return false
-  }
+  if (!stored.refresh || stored.refresh === state.refresh) return false
   const before = state.tenant
   // Another person's session: what this one was shown is not theirs to see.
   if ((stored.user?.id ?? null) !== (state.user?.id ?? null)) clearNotices()
@@ -246,14 +236,13 @@ function adoptStored() {
     tenants: stored.tenants ?? [],
     user: stored.user ?? null,
   })
-  // The user switched in another tab: counts as a switch here too (changes on
-  // their way here are reported, see the API client). A move that tab made on
-  // its own (removed, left, closed) does not.
-  const mark = stored.switchMark ?? null
-  if (mark !== state.switchMark && state.tenant !== before) state.switches += 1
-  state.switchMark = mark
-  // Another tab moved to another tenant: brand the page for it.
-  if (state.tenant !== before) void loadTheme()
+  // Another tab's session is in another tenant: this tab moved without being
+  // asked here, so changes still on their way are reported (see the API client),
+  // in words true whatever that tab did. And the page is branded for it.
+  if (state.tenant !== before) {
+    state.switches += 1
+    void loadTheme()
+  }
   return true
 }
 
@@ -475,8 +464,9 @@ export async function refreshAccess(tenant = state.tenant, { pinned = true } = {
       // would run as someone else, or in another tenant.
       const before = state.user?.id
       // Another tab's session was taken up while this refresh was out (its storage
-      // event came first): the dead token was the old one, so don't sign out.
-      if (state.refresh !== sent) return false
+      // event came first): the dead token was the old one, so don't sign out, and
+      // send the request again if that session is the same person's, in this tenant.
+      if (state.refresh !== sent) return state.user?.id === userId && state.tenant === tenant
       if (adoptStored()) {
         const after = state.user?.id
         return before != null && after === before && state.tenant === tenant
@@ -502,10 +492,8 @@ export async function switchTenant(slug) {
   }
   const body = { refresh: state.refresh, tenant: slug }
   // Throws (403) if the user is not a member: the current session stays untouched.
-  const data = await api.post('/auth/refresh/', body, { auth: false, retry: false, tenant: false })
+  applySession(await api.post('/auth/refresh/', body, { auth: false, retry: false, tenant: false }))
   state.switches += 1
-  state.switchMark = `${Date.now()}-${Math.random().toString(36).slice(2)}`
-  applySession(data) // Saves the mark with the session.
   await loadTheme()
 }
 

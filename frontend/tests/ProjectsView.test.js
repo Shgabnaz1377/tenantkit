@@ -693,6 +693,21 @@ describe('ProjectsView', () => {
     }
   })
 
+  it('a switch drops the old tenant’s “copy made” notice', async () => {
+    route.query = {}
+    const { wrapper } = await mountAs('owner')
+    const session = await import('../src/auth/session.js')
+    await rowOf(wrapper, 'Mine')
+      .findAll('button')
+      .find((b) => b.text() === 'Duplicate')
+      .trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid=copied]').exists()).toBe(true)
+    await session.switchTenant('globex')
+    await flushPromises()
+    expect(wrapper.find('[data-testid=copied]').exists()).toBe(false)
+  })
+
   it('a switch closes the old tenant’s edit form', async () => {
     const { wrapper } = await mountAs('owner')
     const session = await import('../src/auth/session.js')
@@ -719,7 +734,7 @@ describe('ProjectsView', () => {
       await flushPromises()
       expect(session.session.tenant).toBe('globex')
       expect(wrapper.find('[data-testid=copied]').exists()).toBe(false)
-      expect(session.session.flash).toBe('Done in Acme, after you switched away.')
+      expect(session.session.flash).toBe('Done in Acme, after this page moved to another tenant.')
     } finally {
       whileDuplicating = async () => {}
     }

@@ -11,21 +11,51 @@ from tenancy.models import Membership
 
 # Django usernames are letters, digits and @.+-_. An @ inside a name (alice@acme)
 # would read as an email address, so a mention stops there; a trailing dot or dash
-# is punctuation ("thanks @dave.").
+# is punctuation ("thanks @dave."), unless someone is called that ("@dave." with a
+# member named "dave.").
 MENTION = re.compile(r"(?<![\w.+@-])@([\w.+-]+)")
 MAX_MENTIONS = 20
 
 
-def names_in(body: str) -> set[str]:
-    names = {match.group(1).rstrip(".-").lower() for match in MENTION.finditer(body)}
+def _candidates(body: str) -> set[str]:
+    """Every name ``body`` could mean: each @name as written, and without its
+    trailing dots and dashes."""
+    names = set()
+    for match in MENTION.finditer(body):
+        raw = match.group(1).lower()
+        names.update((raw, raw.rstrip(".-")))
     names.discard("")
     return names
+
+
+def names_in(body: str, known: set[str] | None = None) -> set[str]:
+    """The (lowercase) names ``body`` mentions. A trailing dot or dash is read as
+    punctuation, unless ``known`` (lowercase usernames) has the name with it."""
+    names = set()
+    for match in MENTION.finditer(body):
+        raw = match.group(1).lower()
+        names.add(raw if known is not None and raw in known else raw.rstrip(".-"))
+    names.discard("")
+    return names
+
+
+def member_names(tenant, body: str) -> set[str]:
+    """Lowercase usernames of ``tenant``'s members that ``body`` could mean."""
+    candidates = _candidates(body)
+    if not candidates:
+        return set()
+    return set(
+        Membership.objects.filter(tenant=tenant)
+        .annotate(name=Lower("user__username"))
+        .filter(name__in=candidates)
+        .values_list("name", flat=True)
+    )
 
 
 def mentioned_members(tenant, body: str, author) -> list:
     """Active members of ``tenant`` that ``body`` mentions, not counting the author.
     At most MAX_MENTIONS, so one comment can't mail the whole company."""
-    names = names_in(body)
+    names = names_in(body, member_names(tenant, body))
     if not names:
         return []
     user_ids = (

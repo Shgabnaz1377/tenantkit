@@ -4,6 +4,7 @@ import { onMounted, reactive, ref, watch } from 'vue'
 import {
   createWebhook,
   currentMembership,
+  showKeepsake,
   deleteWebhook,
   listWebhookDeliveries,
   listWebhookEvents,
@@ -51,31 +52,44 @@ watch(
     secret.value = null
     open.value = null
     state.error = ''
+    state.errors = {}
+    hooks.value = [] // Not the old tenant's webhooks, if this load fails.
     run(load)
   },
 )
 
 async function run(action) {
   state.error = ''
+  const tenant = session.tenant
   try {
     await action()
   } catch (e) {
-    state.error = e.message
+    if (tenant === session.tenant) state.error = e.message // Not the old tenant's.
   }
 }
 
 async function create() {
   Object.assign(state, { busy: true, errors: {}, error: '' })
+  const tenant = session.tenant
+  const tenantName = currentMembership()?.name ?? tenant
+  const sessionId = session.sessionId
   try {
     const made = await createWebhook({
       url: form.url.trim(),
       description: form.description.trim(),
       events: form.all ? [] : form.events,
     })
+    // Switched tenant meanwhile: the secret is shown only now, so show it, saying
+    // which tenant's webhook it is for.
+    if (tenant !== session.tenant) {
+      showKeepsake(`Signing secret for ${made.url}`, made.secret, tenantName, sessionId)
+      return
+    }
     showSecret(made, made.secret)
     Object.assign(form, { url: '', description: '', all: true, events: [] })
     await load()
   } catch (e) {
+    if (tenant !== session.tenant) return // The old tenant's form errors, not this one's.
     state.errors = fieldErrors(e)
     state.error = Object.keys(state.errors).length ? '' : e.message
   } finally {
@@ -96,8 +110,13 @@ async function copy() {
 const rotate = (hook) =>
   window.confirm(`Make a new secret for ${hook.url}? The old one stops working at once.`) &&
   run(async () => {
+    const tenant = session.tenant
+    const tenantName = currentMembership()?.name ?? tenant
+    const sessionId = session.sessionId
     const { secret: value } = await rotateWebhookSecret(hook.id)
-    showSecret(hook, value)
+    // The old secret has stopped working: show the new one even after a switch.
+    if (tenant === session.tenant) showSecret(hook, value)
+    else showKeepsake(`Signing secret for ${hook.url}`, value, tenantName, sessionId)
   })
 
 const toggle = (hook) =>
@@ -130,14 +149,19 @@ const toggleDeliveries = (hook) =>
 
 const ping = (hook) =>
   run(async () => {
+    const tenant = session.tenant
     await pingWebhook(hook.id)
+    if (tenant !== session.tenant) return // That webhook is the old tenant's.
     await Promise.all([showDeliveries(hook), load()])
   })
 
 const redeliver = (hook, delivery) =>
   run(async () => {
+    const cursor = open.value?.cursor ?? null
     await redeliverWebhook(hook.id, delivery.id)
-    await Promise.all([showDeliveries(hook, open.value.cursor), load()])
+    // Hidden meanwhile (or another tenant): just the list.
+    const shown = open.value?.id === hook.id
+    await Promise.all([shown ? showDeliveries(hook, cursor) : null, load()])
   })
 
 function result(delivery) {

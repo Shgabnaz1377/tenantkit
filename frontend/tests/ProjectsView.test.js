@@ -26,6 +26,9 @@ let handed = []
 let answerHand = () => jsonResponse(200, {})
 // Extra fields on "Mine" in the list (a due date, say).
 let mine = {}
+// Runs while a duplicate is on its way (a tenant switch, say).
+let whileDuplicating = async () => {}
+let whileCreating = async () => {}
 
 async function mountAs(role, { pages = 1 } = {}) {
   vi.resetModules()
@@ -64,10 +67,12 @@ async function mountAs(role, { pages = 1 } = {}) {
         return answerHand()
       }
       if (init.method === 'POST' && url === '/api/projects/1/duplicate/') {
+        await whileDuplicating()
         return jsonResponse(201, project(6, 'Mine (copy)', 'alice'))
       }
       if (init.method === 'POST' && url === '/api/projects/') {
         posts.push(JSON.parse(init.body))
+        await whileCreating()
         return jsonResponse(201, project(5, 'New', 'alice'))
       }
       if (init.method === 'PATCH') {
@@ -616,5 +621,122 @@ describe('ProjectsView', () => {
       expect(wrapper.find('[role=alert]').text()).toBe('Not allowed. (Theirs)')
       expect(wrapper.find('[data-testid=bulk-bar]').text()).toContain('2 selected')
     })
+  })
+
+  it('projects trashed just before a tenant switch get no Undo bar in the new tenant', async () => {
+    const { wrapper } = await mountAs('admin')
+    const session = await import('../src/auth/session.js')
+    const before = answerBulk
+    answerBulk = async () => {
+      await session.switchTenant('globex') // While the trash is on its way.
+      return jsonResponse(200, { results: [] })
+    }
+    try {
+      await wrapper.find('input[aria-label="Select every project on this page"]').setValue(true)
+      await wrapper
+        .findAll('button')
+        .find((b) => b.text() === 'Move to trash')
+        .trigger('click')
+      await flushPromises()
+      expect(session.session.tenant).toBe('globex')
+      expect(wrapper.text()).not.toContain('Undo')
+    } finally {
+      answerBulk = before
+    }
+  })
+
+  it('an Undo half refused after a switch sends nothing to the new tenant', async () => {
+    const { wrapper, requests } = await mountAs('admin')
+    const session = await import('../src/auth/session.js')
+    const before = answerBulk
+    bulkCalls = []
+    answerBulk = async (body) => {
+      if (body.action !== 'restore') return jsonResponse(200, { results: [] })
+      await session.switchTenant('globex') // While the restore is on its way.
+      return jsonResponse(409, { detail: 'Name taken.', code: 'name_taken', ids: [2] })
+    }
+    try {
+      await wrapper.find('input[aria-label="Select every project on this page"]').setValue(true)
+      await wrapper
+        .findAll('button')
+        .find((b) => b.text() === 'Move to trash')
+        .trigger('click')
+      await flushPromises()
+      await wrapper
+        .findAll('button')
+        .find((b) => b.text() === 'Undo')
+        .trigger('click')
+      await flushPromises()
+      expect(session.session.tenant).toBe('globex')
+      expect(bulkCalls.map((b) => b.action)).toEqual(['trash', 'restore'])
+      expect(requests).not.toContain('POST /api/projects/1/restore/')
+    } finally {
+      answerBulk = before
+    }
+  })
+
+  it('a create that finishes after a switch keeps what was typed for the new tenant', async () => {
+    const { wrapper } = await mountAs('owner')
+    const session = await import('../src/auth/session.js')
+    whileCreating = async () => {
+      await session.switchTenant('globex')
+      await wrapper.find('input[name=name]').setValue('For Globex') // Typed meanwhile.
+    }
+    try {
+      await wrapper.find('input[name=name]').setValue('For Acme')
+      await wrapper.find('input[name=name]').element.form.dispatchEvent(new Event('submit'))
+      await flushPromises()
+      expect(session.session.tenant).toBe('globex')
+      expect(wrapper.find('input[name=name]').element.value).toBe('For Globex')
+    } finally {
+      whileCreating = async () => {}
+    }
+  })
+
+  it('a switch drops the old tenant’s “copy made” notice', async () => {
+    route.query = {}
+    const { wrapper } = await mountAs('owner')
+    const session = await import('../src/auth/session.js')
+    await rowOf(wrapper, 'Mine')
+      .findAll('button')
+      .find((b) => b.text() === 'Duplicate')
+      .trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid=copied]').exists()).toBe(true)
+    await session.switchTenant('globex')
+    await flushPromises()
+    expect(wrapper.find('[data-testid=copied]').exists()).toBe(false)
+  })
+
+  it('a switch closes the old tenant’s edit form', async () => {
+    const { wrapper } = await mountAs('owner')
+    const session = await import('../src/auth/session.js')
+    await rowOf(wrapper, 'Mine')
+      .findAll('button')
+      .find((b) => b.text() === 'Edit')
+      .trigger('click')
+    expect(wrapper.find('input[aria-label="Project name"]').exists()).toBe(true)
+    await session.switchTenant('globex')
+    await flushPromises()
+    expect(wrapper.find('input[aria-label="Project name"]').exists()).toBe(false)
+  })
+
+  it('a copy that finishes after a tenant switch is not announced on the new list', async () => {
+    route.query = {}
+    const { wrapper } = await mountAs('owner')
+    const session = await import('../src/auth/session.js')
+    whileDuplicating = () => session.switchTenant('globex')
+    try {
+      await rowOf(wrapper, 'Mine')
+        .findAll('button')
+        .find((b) => b.text() === 'Duplicate')
+        .trigger('click')
+      await flushPromises()
+      expect(session.session.tenant).toBe('globex')
+      expect(wrapper.find('[data-testid=copied]').exists()).toBe(false)
+      expect(session.session.flash).toBe('Done in Acme, after this page moved to another tenant.')
+    } finally {
+      whileDuplicating = async () => {}
+    }
   })
 })

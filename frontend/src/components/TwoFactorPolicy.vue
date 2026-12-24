@@ -28,14 +28,19 @@ async function load() {
 async function toggle() {
   busy.value = true
   error.value = ''
+  const tenant = session.tenant
   try {
-    policy.value = await api.patch('/tenant/security/', {
+    const saved = await api.patch('/tenant/security/', {
       require_two_factor: !policy.value.require_two_factor,
       code: code.value.trim(),
     })
+    // Switched tenant meanwhile: this is the old tenant's policy, not this page's.
+    if (tenant !== session.tenant) return
+    policy.value = saved
     code.value = ''
     emit('changed')
   } catch (e) {
+    if (tenant !== session.tenant) return
     // fieldErrors skips a string `code` (an error's name, not a field's message).
     const fields = fieldErrors(e)
     error.value = fields.code || fields.require_two_factor || e.message
@@ -45,7 +50,16 @@ async function toggle() {
 }
 
 onMounted(load)
-watch(() => session.tenant, load)
+// Another tenant: hide the old one's policy (and its button) until this one's is in,
+// or a click would send the opposite of the old tenant's setting to the new one.
+watch(
+  () => session.tenant,
+  () => {
+    policy.value = null
+    code.value = ''
+    load()
+  },
+)
 </script>
 
 <template>
@@ -85,6 +99,7 @@ watch(() => session.tenant, load)
         </button>
       </form>
     </template>
-    <p v-if="error" class="alert" role="alert">{{ error }}</p>
   </section>
+  <!-- Outside the section: after a switch there is no policy to show, but the error is. -->
+  <p v-if="error" class="alert" role="alert">{{ error }}</p>
 </template>

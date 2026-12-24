@@ -24,7 +24,13 @@ async function load() {
 }
 
 onMounted(load)
-watch(() => session.tenant, load)
+watch(
+  () => session.tenant,
+  () => {
+    plan.value = null // Not the old tenant's usage under the new one's name.
+    load()
+  },
+)
 
 function summary({ used, limit }) {
   if (limit === null) return `${used} (no limit)`

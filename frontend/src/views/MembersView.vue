@@ -31,11 +31,12 @@ const downloading = ref(false)
 async function downloadCsv() {
   downloading.value = true
   error.value = ''
+  const tenant = session.tenant // The file is named for the tenant it came from.
   try {
     const file = await api.get('/members/export/', { blob: true })
-    downloadBlob(file, `${session.tenant}-members-${today()}.csv`)
+    downloadBlob(file, `${tenant}-members-${today()}.csv`)
   } catch (e) {
-    error.value = e.message
+    if (tenant === session.tenant) error.value = e.message
   } finally {
     downloading.value = false
   }
@@ -77,12 +78,15 @@ async function load() {
 async function run(action, success) {
   error.value = ''
   notice.value = ''
+  const tenant = session.tenant
   try {
     await action()
+    // Switched tenant meanwhile: "Invited bob" would read as this tenant's.
+    if (tenant !== session.tenant) return
     notice.value = success
     await load()
   } catch (e) {
-    error.value = e.message
+    if (tenant === session.tenant) error.value = e.message
   }
 }
 
@@ -135,9 +139,19 @@ async function remove(member) {
     return run(() => api.delete(`/members/${member.id}/`), `Removed ${member.username}.`)
 
   error.value = ''
+  const slug = session.tenant
+  const switches = session.switches
   try {
     await api.delete(`/members/${member.id}/`)
-    const slug = session.tenant
+    if (slug !== session.tenant) {
+      // Moved meanwhile: the session is elsewhere already; just drop the tenant left.
+      await loadTenants()
+      // Moved on its own (not a switch): this page is the left tenant's; go on.
+      if (session.switches === switches) {
+        router.push({ name: session.tenant ? 'projects' : 'tenants' })
+      }
+      return
+    }
     const next = await afterLeavingTenant()
     if (!session.access) {
       // Left from the tenant's own subdomain: signed out here, see the main site.
@@ -147,12 +161,22 @@ async function remove(member) {
     // The router sends a session with no tenant left to the Tenants page.
     router.push({ name: next ? 'projects' : 'tenants' })
   } catch (e) {
-    error.value = e.message
+    if (slug === session.tenant) error.value = e.message
   }
 }
 
 onMounted(load)
-watch(() => session.tenant, load)
+// Another tenant: not the old one's members under its name while this loads.
+watch(
+  () => session.tenant,
+  () => {
+    members.value = []
+    invitations.value = []
+    notice.value = ''
+    error.value = ''
+    load()
+  },
+)
 </script>
 
 <template>

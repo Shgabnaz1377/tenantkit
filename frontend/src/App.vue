@@ -6,6 +6,8 @@ import VerifyEmailBanner from './components/VerifyEmailBanner.vue'
 import TwoFactorRequiredBanner from './components/TwoFactorRequiredBanner.vue'
 import {
   canManageTenant,
+  dismissFlash,
+  dismissKeepsake,
   hasTenant,
   isAuthenticated,
   logout,
@@ -115,6 +117,28 @@ async function onLogout() {
   />
   <TwoFactorRequiredBanner v-if="isAuthenticated()" />
   <p v-if="error" class="alert" role="alert">{{ error }}</p>
+  <div
+    v-for="kept in session.keepsakes"
+    :key="kept.id"
+    class="notice"
+    role="status"
+    data-testid="keepsake"
+  >
+    <p>
+      <strong>{{ kept.what }} for {{ kept.tenantName }}.</strong>
+      It came back after this page moved to another tenant. Copy it now: it won't be shown again.
+    </p>
+    <p>
+      <code class="secret" data-testid="keepsake-value">{{ kept.value }}</code>
+    </p>
+    <button class="button button--ghost" type="button" @click="dismissKeepsake(kept.id)">
+      Done
+    </button>
+  </div>
+  <p v-if="session.flash" class="alert" role="alert" data-testid="flash">
+    {{ session.flash }}
+    <button class="button button--ghost" type="button" @click="dismissFlash">Dismiss</button>
+  </p>
   <main class="page">
     <RouterView />
   </main>

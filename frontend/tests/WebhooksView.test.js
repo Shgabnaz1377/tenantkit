@@ -12,8 +12,9 @@ const api = {
   pingWebhook: vi.fn(),
   listWebhookDeliveries: vi.fn(),
   redeliverWebhook: vi.fn(),
+  showKeepsake: vi.fn(),
   currentMembership: () => ({ name: 'Acme', slug: 'acme' }),
-  session: reactive({ tenant: 'acme' }),
+  session: reactive({ tenant: 'acme', sessionId: 0 }),
 }
 vi.mock('../src/auth/session.js', () => api)
 
@@ -197,5 +198,74 @@ describe('WebhooksView', () => {
     await flushPromises()
     expect(api.listWebhooks).toHaveBeenCalledTimes(2)
     expect(wrapper.text()).not.toContain(hook.url)
+  })
+
+  it('after a switch, a failed load shows no webhooks of the old tenant', async () => {
+    api.listWebhooks.mockResolvedValueOnce([hook]).mockRejectedValueOnce(new Error('Offline.'))
+    const wrapper = mount(WebhooksView)
+    await flushPromises()
+    api.session.tenant = 'globex'
+    await flushPromises()
+    expect(wrapper.text()).toContain('Offline.')
+    expect(wrapper.text()).not.toContain(hook.url)
+  })
+
+  it('a secret made just before a switch is still shown once, saying whose it is', async () => {
+    let made
+    api.listWebhooks.mockResolvedValue([])
+    api.createWebhook.mockReturnValueOnce(new Promise((resolve) => (made = resolve)))
+    const wrapper = mount(WebhooksView)
+    await flushPromises()
+    await wrapper.find('input[name=webhook_url]').setValue('https://example.com/in')
+    await wrapper.find('form').trigger('submit')
+    api.session.tenant = 'globex'
+    await flushPromises()
+    made({ ...hook, secret: 'whsec_abc' })
+    await flushPromises()
+    expect(api.showKeepsake).toHaveBeenCalledWith(
+      `Signing secret for ${hook.url}`,
+      'whsec_abc',
+      'Acme',
+      0,
+    )
+    expect(wrapper.find('[data-testid=webhook-secret]').exists()).toBe(false)
+  })
+
+  it('hiding the deliveries while a redelivery runs is not an error', async () => {
+    let done
+    api.listWebhooks.mockResolvedValue([hook])
+    api.listWebhookDeliveries.mockResolvedValue({
+      results: [{ id: 3, event_type: 'project.created', status: 'failed', attempts: 1 }],
+      next: null,
+    })
+    api.redeliverWebhook.mockReturnValueOnce(new Promise((resolve) => (done = resolve)))
+    const wrapper = mount(WebhooksView)
+    await flushPromises()
+    const button = (text) => wrapper.findAll('button').find((b) => b.text() === text)
+    await button('Deliveries').trigger('click')
+    await flushPromises()
+    await button('Send again').trigger('click')
+    await button('Hide deliveries').trigger('click')
+    done({})
+    await flushPromises()
+    expect(wrapper.find('[role=alert]').exists()).toBe(false)
+  })
+
+  it('a test sent just before a switch shows no error on the new tenant', async () => {
+    let pinged
+    api.listWebhooks.mockResolvedValue([hook])
+    api.pingWebhook.mockReturnValueOnce(new Promise((resolve) => (pinged = resolve)))
+    api.listWebhookDeliveries.mockRejectedValue(new Error('Not found.'))
+    const wrapper = mount(WebhooksView)
+    await flushPromises()
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text() === 'Send test')
+      .trigger('click')
+    api.session.tenant = 'globex'
+    await flushPromises()
+    pinged({})
+    await flushPromises()
+    expect(wrapper.find('[role=alert]').exists()).toBe(false)
   })
 })

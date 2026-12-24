@@ -7,9 +7,10 @@ const api = {
   createApiKey: vi.fn(),
   revokeApiKey: vi.fn(),
   renameApiKey: vi.fn(),
+  showKeepsake: vi.fn(),
   canManageTenant: () => false,
   currentMembership: () => ({ name: 'Acme', slug: 'acme' }),
-  session: reactive({ tenant: 'acme' }),
+  session: reactive({ tenant: 'acme', sessionId: 0 }),
 }
 vi.mock('../src/auth/session.js', () => api)
 
@@ -164,5 +165,47 @@ describe('ApiKeysView', () => {
     answerOld([row]) // acme's keys arrive after globex's.
     await flushPromises()
     expect(wrapper.find('[data-testid=no-keys]').exists()).toBe(true)
+  })
+
+  it('after a switch, a failed load shows no keys of the old tenant', async () => {
+    api.listApiKeys.mockResolvedValueOnce([row]).mockRejectedValueOnce(new Error('Offline.'))
+    const wrapper = mount(ApiKeysView)
+    await flushPromises()
+    api.session.tenant = 'globex'
+    await flushPromises()
+    expect(wrapper.text()).toContain('Offline.')
+    expect(wrapper.text()).not.toContain('abc123abc123')
+  })
+
+  it('a key made just before a switch is still shown once, saying whose it is', async () => {
+    let made
+    api.listApiKeys.mockResolvedValue([])
+    api.createApiKey.mockReturnValueOnce(new Promise((resolve) => (made = resolve)))
+    const wrapper = mount(ApiKeysView)
+    await flushPromises()
+    await wrapper.find('input[name=key_name]').setValue('CI')
+    await wrapper.find('form').trigger('submit')
+    api.session.tenant = 'globex'
+    await flushPromises()
+    made({ ...row, key: 'tk_abc123abc123_secret' })
+    await flushPromises()
+    // App-wide, since this page may be gone by then; not on this tenant's page.
+    expect(api.showKeepsake).toHaveBeenCalledWith('API key', 'tk_abc123abc123_secret', 'Acme', 0)
+    expect(wrapper.find('[data-testid=new-key]').exists()).toBe(false)
+  })
+
+  it('a create that fails after a switch shows nothing on the new tenant’s form', async () => {
+    let failed
+    api.listApiKeys.mockResolvedValue([])
+    api.createApiKey.mockReturnValueOnce(new Promise((_, reject) => (failed = reject)))
+    const wrapper = mount(ApiKeysView)
+    await flushPromises()
+    await wrapper.find('input[name=key_name]').setValue('CI')
+    await wrapper.find('form').trigger('submit')
+    api.session.tenant = 'globex'
+    await flushPromises()
+    failed(new Error('You have 10 keys here.'))
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('You have 10 keys here.')
   })
 })

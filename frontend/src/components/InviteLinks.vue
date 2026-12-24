@@ -1,6 +1,13 @@
 <script setup>
 import { onMounted, reactive, ref, watch } from 'vue'
-import { createInviteLink, listInviteLinks, revokeInviteLink, session } from '../auth/session.js'
+import {
+  createInviteLink,
+  currentMembership,
+  showKeepsake,
+  listInviteLinks,
+  revokeInviteLink,
+  session,
+} from '../auth/session.js'
 import { fieldErrors } from '../api/client.js'
 
 // Owners and admins: links anyone can use to join, within limits.
@@ -40,6 +47,9 @@ watch(
 async function create() {
   Object.assign(state, { busy: true, errors: {}, error: '' })
   copied.value = false
+  const tenant = session.tenant
+  const tenantName = currentMembership()?.name ?? tenant
+  const sessionId = session.sessionId
   try {
     const link = await createInviteLink({
       role: form.role,
@@ -47,10 +57,16 @@ async function create() {
       maxUses: Number(form.maxUses) || null,
       allowedDomain: form.allowedDomain.trim(),
     })
+    if (tenant !== session.tenant) {
+      // Switched meanwhile: the link is shown only now, so show it, saying whose it is.
+      showKeepsake('Invite link', link.url, tenantName, sessionId) // App-wide: this panel may be gone.
+      return
+    }
     created.value = { id: link.id, url: link.url }
     Object.assign(form, { maxUses: '', allowedDomain: '' })
     await load()
   } catch (e) {
+    if (tenant !== session.tenant) return
     state.errors = fieldErrors(e)
     state.error = Object.keys(state.errors).length ? '' : e.message
   } finally {
@@ -65,12 +81,13 @@ async function copy() {
 
 async function revoke(link) {
   state.error = ''
+  const tenant = session.tenant
   try {
     await revokeInviteLink(link.id)
     if (created.value?.id === link.id) created.value = null
     await load()
   } catch (e) {
-    state.error = e.message
+    if (tenant === session.tenant) state.error = e.message
   }
 }
 

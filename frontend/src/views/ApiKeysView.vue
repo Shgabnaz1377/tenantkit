@@ -4,6 +4,7 @@ import {
   canManageTenant,
   createApiKey,
   currentMembership,
+  showKeepsake,
   listApiKeys,
   renameApiKey,
   revokeApiKey,
@@ -35,12 +36,14 @@ function startRename(row) {
 
 async function saveRename(row) {
   renaming.error = ''
+  const tenant = session.tenant
   try {
     await renameApiKey(row.id, renaming.name.trim())
+    if (tenant !== session.tenant) return // A rename begun in the new tenant stays open.
     renaming.id = null
     await load()
   } catch (e) {
-    renaming.error = fieldErrors(e).name || e.message
+    if (tenant === session.tenant) renaming.error = fieldErrors(e).name || e.message
   }
 }
 
@@ -63,6 +66,8 @@ watch(
     created.value = null
     renaming.id = null
     state.error = ''
+    state.errors = {}
+    rows.value = [] // Not the old tenant's keys under the new heading, if this load fails.
     load()
   },
 )
@@ -70,15 +75,26 @@ watch(
 async function create() {
   Object.assign(state, { busy: true, errors: {}, error: '' })
   copied.value = false
+  const tenant = session.tenant
+  const tenantName = currentMembership()?.name ?? tenant
+  const sessionId = session.sessionId
   try {
-    created.value = await createApiKey({
+    const made = await createApiKey({
       name: form.name.trim(),
       readOnly: form.readOnly,
       expiresInDays: Number(form.expiresInDays) || null,
     })
+    // Switched tenant meanwhile: the key still exists and is shown only now, so
+    // show it, saying which tenant it is for.
+    if (tenant !== session.tenant) {
+      showKeepsake('API key', made.key, tenantName, sessionId) // App-wide: this page may be gone.
+      return
+    }
+    created.value = made
     form.name = ''
     await load()
   } catch (e) {
+    if (tenant !== session.tenant) return // The old tenant's form errors, not this one's.
     state.errors = fieldErrors(e)
     state.error = Object.keys(state.errors).length ? '' : e.message
   } finally {
@@ -94,12 +110,13 @@ async function copy() {
 async function revoke(row) {
   if (!window.confirm(`Revoke “${row.name}”? Anything using it stops working at once.`)) return
   state.error = ''
+  const tenant = session.tenant
   try {
     await revokeApiKey(row.id)
     if (created.value?.id === row.id) created.value = null
     await load()
   } catch (e) {
-    state.error = e.message
+    if (tenant === session.tenant) state.error = e.message
   }
 }
 </script>

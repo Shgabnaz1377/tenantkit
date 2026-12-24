@@ -25,8 +25,12 @@ async function open() {
 
 async function submit() {
   Object.assign(state, { busy: true, errors: {}, error: '' })
+  const tenant = session.tenant
+  const switches = session.switches
   try {
     await closeTenant(form.slug.trim(), form.password, form.code.trim())
+    // The user switched meanwhile and is busy elsewhere: leave them there.
+    if (session.switches !== switches) return
     if (session.access) {
       // The router sends a session with no tenant left to the Tenants page.
       router.push({ name: 'projects' })
@@ -35,6 +39,7 @@ async function submit() {
       router.push({ name: 'login', query: { closed: props.tenant.slug } })
     }
   } catch (e) {
+    if (tenant !== session.tenant) return // Not this tenant's form any more.
     state.errors = fieldErrors(e)
     state.error = Object.keys(state.errors).length ? '' : e.message
   } finally {

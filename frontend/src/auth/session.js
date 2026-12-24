@@ -49,6 +49,22 @@ const state = reactive({
   hostTenant: null,
   appearance: loadAppearance(),
   unread: 0,
+  // A message for the whole page, whatever it shows (App.vue): set when an action
+  // was not done because the tenant changed under it.
+  flash: '',
+  // Whether ``flash`` reports a failure: a later success must not replace it.
+  flashFailed: false,
+  // One-time secrets (key, signing secret, invite link) that came back after the
+  // user switched away from their tenant: shown app-wide (App.vue), since the page
+  // that asked may be gone. Each is shown only once, so none replaces another.
+  // [{ id, what, value, tenantName }]
+  keepsakes: [],
+  // Goes up when the session ends or another person's is taken up (see sessionId).
+  sessionId: 0,
+  // Goes up when this tab moves to another tenant by the user's switch here, or by
+  // taking up another tab's session (see the API client's getSwitches). Moves this
+  // tab makes on its own (signed out, removed) don't count.
+  switches: 0,
   // The Branding editor shows the theme exactly as saved (light), whatever the
   // appearance: it edits the colours that dark mode would replace.
   editingTheme: false,
@@ -107,15 +123,47 @@ function persist() {
   }
 }
 
+// For account-level calls: no tenant is named, so a tenant switch while one is
+// out neither refuses it nor reports it as "done in" a tenant.
+const ACCOUNT = { tenant: false }
+
 export const api = createApiClient({
   getAccessToken: () => state.access,
   getTenant: () => state.tenant,
-  onUnauthorized: () => refreshAccess(),
-  onError: (error) => {
-    if (isTwoFactorRefusal(error) && error.data.tenant === state.tenant) return leaveBlockedTenant()
+  getSwitches: () => state.switches,
+  getSessionId: () => state.sessionId,
+  onUnauthorized: ({ pinned } = {}) => refreshAccess(state.tenant, { pinned }),
+  // The page that sent it shows another tenant now (and drops its outcome), so the
+  // whole app says how it went.
+  onSettledElsewhere: ({ tenant, error }) => {
+    if (!state.refresh) return // Signed out meanwhile: nothing to tell.
+    const name = state.tenants.find((t) => t.slug === tenant)?.name ?? tenant
+    if (error) sayFailed(`In ${name}, after this page moved to another tenant: ${error.message}`)
+    else if (!state.flashFailed)
+      state.flash = `Done in ${name}, after this page moved to another tenant.`
+  },
+  onError: (error, { tenant, method } = {}) => {
+    if (error.data?.code === 'tenant_changed') {
+      if (state.refresh) sayFailed(error.message)
+      return undefined
+    }
+    // Moving out of the tenant: the page that sent this shows another one by the
+    // time it hears back, and drops the error, so say here that a change failed.
+    const leave = () => {
+      if (method && method !== 'GET' && state.refresh) {
+        const name = state.tenants.find((t) => t.slug === state.tenant)?.name ?? state.tenant
+        sayFailed(`Not done in ${name}: ${error.message}`)
+      }
+      return leaveBlockedTenant()
+    }
+    if (isTwoFactorRefusal(error) && error.data.tenant === state.tenant) return leave()
     // The current tenant was closed (or suspended) meanwhile: every request names
-    // it and fails, so move to another one, or to none.
-    if (isGoneTenant(error)) return leaveBlockedTenant()
+    // it and fails, so move to another one, or to none. Only if the request was for
+    // the tenant the session is in now: a late answer for one already left says
+    // nothing about this one.
+    if (isGoneTenant(error) && (tenant === undefined || tenant === state.tenant)) {
+      return leave()
+    }
     return undefined
   },
 })
@@ -146,12 +194,16 @@ async function leaveBlockedTenant() {
 /** New access token for whichever tenant the server picks (the first one open), or none. */
 async function refreshWithoutTenant() {
   if (!state.refresh) return false
+  const { tenant, sessionId } = state
   try {
     const data = await api.post(
       '/auth/refresh/',
       { refresh: state.refresh },
       { auth: false, tenant: false, retry: false },
     )
+    // Moved meanwhile (a switch, say), or another person's session taken up:
+    // applying this would undo that.
+    if (state.tenant !== tenant || state.sessionId !== sessionId) return false
     applySession(data)
     await loadTheme()
     return true
@@ -184,6 +236,8 @@ function adoptStored() {
   const stored = load()
   if (!stored.refresh || stored.refresh === state.refresh) return false
   const before = state.tenant
+  // Another person's session: what this one was shown is not theirs to see.
+  if ((stored.user?.id ?? null) !== (state.user?.id ?? null)) clearNotices()
   Object.assign(state, {
     access: stored.access ?? null,
     refresh: stored.refresh,
@@ -191,8 +245,13 @@ function adoptStored() {
     tenants: stored.tenants ?? [],
     user: stored.user ?? null,
   })
-  // Another tab signed in to another tenant: brand the page for it.
-  if (state.tenant !== before) void loadTheme()
+  // Another tab's session is in another tenant: this tab moved without being
+  // asked here, so changes still on their way are reported (see the API client),
+  // in words true whatever that tab did. And the page is branded for it.
+  if (state.tenant !== before) {
+    state.switches += 1
+    void loadTheme()
+  }
   return true
 }
 
@@ -278,6 +337,41 @@ async function paintTheme(ticket) {
   return state.theme
 }
 
+/** Add a failure to the page-wide message, keeping any failure already there. */
+function sayFailed(text) {
+  state.flash = state.flashFailed && state.flash ? `${state.flash} ${text}` : text
+  state.flashFailed = true
+}
+
+export function dismissFlash() {
+  state.flash = ''
+  state.flashFailed = false
+}
+
+let keepsakeIds = 0
+
+/** Show a one-time secret for a tenant the user has left (see ``keepsakes``). */
+export function showKeepsake(what, value, tenantName, sessionId) {
+  // Signed out meanwhile, or another person signed in: never leave a secret on the
+  // login page, or show it to them. ``sessionId`` is ``session.sessionId`` as it
+  // was when the request was sent.
+  if (!state.refresh || sessionId !== state.sessionId) return
+  keepsakeIds += 1
+  state.keepsakes.push({ id: keepsakeIds, what, value, tenantName })
+}
+
+export function dismissKeepsake(id) {
+  state.keepsakes = state.keepsakes.filter((k) => k.id !== id)
+}
+
+/** Drop what the page-wide notices show: they belong to the session that ends. */
+function clearNotices() {
+  state.sessionId += 1
+  state.flash = ''
+  state.flashFailed = false
+  state.keepsakes = []
+}
+
 /** Preview or adopt a theme locally (the Branding page uses this while editing). */
 export function setTheme(theme) {
   latestTheme += 1 // A load still on its way mustn't paint over the preview.
@@ -344,23 +438,44 @@ export async function loginWithLink(token) {
 }
 
 /** Exchange the refresh token for an access token (optionally for another tenant). */
-export async function refreshAccess(tenant = state.tenant) {
+export async function refreshAccess(tenant = state.tenant, { pinned = true } = {}) {
   if (!state.refresh) return false
+  const sent = state.refresh
+  const sessionId = state.sessionId
+  const userId = state.user?.id
   try {
-    const body = { refresh: state.refresh }
+    const body = { refresh: sent }
     if (tenant) body.tenant = tenant
     // The tenant goes in the body only: a header naming a tenant that was closed
     // meanwhile would be refused before the refresh could move the session on.
-    applySession(
-      await api.post('/auth/refresh/', body, { auth: false, retry: false, tenant: false }),
-    )
+    const data = await api.post('/auth/refresh/', body, {
+      auth: false,
+      retry: false,
+      tenant: false,
+    })
+    // Another person's session was taken up meanwhile: this answer is not theirs.
+    if (sessionId !== state.sessionId) return false
+    // Switched meanwhile, or another tab's session (same person) was taken up:
+    // applying this answer would quietly undo that. The switch brought fresh
+    // tokens, so a request that names no tenant can still go again.
+    if ((state.tenant ?? null) !== (tenant ?? null)) return !pinned
+    if (state.refresh !== sent) return state.user?.id === userId
+    applySession(data)
     return true
   } catch (error) {
+    if (sessionId !== state.sessionId) return false
+    // Switched meanwhile: this failure is about the tenant left; recovering from it
+    // (moving out, signing out) would undo the switch.
+    if ((state.tenant ?? null) !== (tenant ?? null)) return !pinned
     if (error.status === 401) {
       // Revoked, but another tab may have signed in since: use its session. Retry
       // only when it is the same person in the same tenant; else the request
       // would run as someone else, or in another tenant.
       const before = state.user?.id
+      // Another tab's session was taken up while this refresh was out (its storage
+      // event came first): the dead token was the old one, so don't sign out, and
+      // send the request again if that session is the same person's, in this tenant.
+      if (state.refresh !== sent) return state.user?.id === userId && state.tenant === tenant
       if (adoptStored()) {
         const after = state.user?.id
         return before != null && after === before && state.tenant === tenant
@@ -387,6 +502,7 @@ export async function switchTenant(slug) {
   const body = { refresh: state.refresh, tenant: slug }
   // Throws (403) if the user is not a member: the current session stays untouched.
   applySession(await api.post('/auth/refresh/', body, { auth: false, retry: false, tenant: false }))
+  state.switches += 1
   await loadTheme()
 }
 
@@ -405,7 +521,7 @@ export async function createTenant(slug, name) {
 
 /** Accept an invitation; a session with no tenant yet moves straight into it. */
 export async function acceptInvitation(invitation) {
-  await api.post(`/me/invitations/${invitation.id}/accept/`)
+  await api.post(`/me/invitations/${invitation.id}/accept/`, undefined, ACCOUNT)
   await loadTenants()
   try {
     return await enterIfTenantless(invitation.tenant)
@@ -439,6 +555,7 @@ export async function afterLeavingTenant() {
     await logout()
     return null
   }
+  const { tenant, sessionId } = state
   try {
     // No tenant in the body or header: the server picks the oldest membership.
     const data = await api.post(
@@ -446,10 +563,13 @@ export async function afterLeavingTenant() {
       { refresh: state.refresh },
       { auth: false, tenant: false, retry: false },
     )
+    // Moved meanwhile (a switch, say): stay there.
+    if (state.tenant !== tenant || state.sessionId !== sessionId) return state.tenant
     applySession(data)
     await loadTheme()
     return state.tenant
   } catch {
+    if (state.tenant !== tenant || state.sessionId !== sessionId) return state.tenant
     await logout()
     return null
   }
@@ -462,6 +582,7 @@ function clearSession() {
   state.tenants = []
   state.user = null
   state.unread = 0
+  clearNotices()
   persist()
   // Back to the default theme, still light or dark as chosen; on a tenant's
   // subdomain, back to that tenant's (its login page is still branded).
@@ -540,12 +661,33 @@ export async function resendVerification() {
 export async function changePassword(currentPassword, newPassword, code = '') {
   const body = { current_password: currentPassword, new_password: newPassword }
   if (code) body.code = code
-  applySession(await api.post('/auth/password/', body))
+  const tenant = state.tenant
+  const sessionId = state.sessionId
+  await applyFor(tenant, sessionId, await api.post('/auth/password/', body, ACCOUNT))
+}
+
+/**
+ * A new session from an action sent in ``tenant`` (it ends the others). Switched
+ * meanwhile: keep the tenant switched to, with the new refresh token, rather than
+ * quietly moving back.
+ */
+async function applyFor(tenant, sessionId, data) {
+  // Signed out meanwhile, or another person signed in: don't sign back in, or
+  // write this session over theirs.
+  if (!state.refresh || sessionId !== state.sessionId) return
+  if ((state.tenant ?? null) === (tenant ?? null)) return applySession(data)
+  // eslint-disable-next-line no-unused-vars
+  const { access, tenant: _left, ...rest } = data
+  applySession(rest)
+  // Moved to no tenant meanwhile (removed, or a tenant now asking for two-factor):
+  // renew the way that move was made, which keeps the server's rules for it.
+  if (state.tenant) await refreshAccess(state.tenant)
+  else await refreshWithoutTenant()
 }
 
 /** Ask to move the account to `email`; it changes once that address confirms. */
 export async function requestEmailChange(email, password, code) {
-  await api.post('/auth/email/', { email, password, ...(code ? { code } : {}) })
+  await api.post('/auth/email/', { email, password, ...(code ? { code } : {}) }, ACCOUNT)
 }
 
 /** Confirm the new address from its link; refreshes the session if signed in here. */
@@ -559,10 +701,18 @@ export async function confirmEmailChange(token) {
 /** Close the current tenant (owners). Moves the session to another tenant, if any. */
 /** `code`: from the authenticator app, needed when two-factor is on. */
 export async function closeTenant(slug, password, code = '') {
-  await api.post('/tenant/close/', { slug, password, ...(code ? { code } : {}) })
+  const body = { slug, password, ...(code ? { code } : {}) }
+  // On the tenant's own subdomain nothing can be sent once it is closed (the
+  // address stops resolving), so the close itself revokes this device's session.
+  if (state.hostTenant) body.refresh = state.refresh
+  await api.post('/tenant/close/', body)
+  if (!state.hostTenant && state.tenant !== slug) {
+    // Moved on meanwhile (a switch, say): stay there, just drop the closed tenant.
+    if (state.refresh) await loadTenants()
+    return state.tenant
+  }
   if (state.hostTenant) {
-    // This page's subdomain belongs to the closed tenant and no longer resolves,
-    // so no session can continue here. The user's other tenants are on the main site.
+    // No session can continue here. The user's other tenants are on the main site.
     clearSession()
     return null
   }
@@ -572,7 +722,7 @@ export async function closeTenant(slug, password, code = '') {
 /** Delete the account. Returns the slugs of tenants closed with it. */
 export async function deleteAccount(password, code) {
   const body = { password, ...(code ? { code } : {}) }
-  const { closed_tenants: closed } = await api.post('/auth/account/delete/', body)
+  const { closed_tenants: closed } = await api.post('/auth/account/delete/', body, ACCOUNT)
   clearSession()
   return closed
 }
@@ -592,19 +742,21 @@ export function exportAccount() {
 // --- Two-factor sign-in --------------------------------------------------------------
 
 export function twoFactorStatus() {
-  return api.get('/auth/2fa/')
+  return api.get('/auth/2fa/', ACCOUNT)
 }
 
 /** Returns {secret, otpauth_uri} to put into an authenticator app. */
 export function beginTwoFactor(password) {
-  return api.post('/auth/2fa/setup/', { password })
+  return api.post('/auth/2fa/setup/', { password }, ACCOUNT)
 }
 
 /** Turns two-factor on. Other devices are signed out; this one gets a new session.
  * Returns the recovery codes, which are shown only now. */
 export async function confirmTwoFactor(code) {
-  const { recovery_codes: codes, ...data } = await api.post('/auth/2fa/confirm/', { code })
-  applySession(data)
+  const tenant = state.tenant
+  const sessionId = state.sessionId
+  const { recovery_codes: codes, ...data } = await api.post('/auth/2fa/confirm/', { code }, ACCOUNT)
+  await applyFor(tenant, sessionId, data)
   if (!state.tenant && state.tenants.some((t) => t.requires_two_factor)) {
     // A tenant was waiting for this: go in now (the server picks the first one open).
     await refreshWithoutTenant()
@@ -613,7 +765,7 @@ export async function confirmTwoFactor(code) {
 }
 
 export async function disableTwoFactor(password, code) {
-  await api.post('/auth/2fa/disable/', { password, code })
+  await api.post('/auth/2fa/disable/', { password, code }, ACCOUNT)
   if (state.user) {
     state.user = { ...state.user, two_factor: false }
     persist()
@@ -621,7 +773,7 @@ export async function disableTwoFactor(password, code) {
 }
 
 export async function newRecoveryCodes(password, code) {
-  return (await api.post('/auth/2fa/recovery-codes/', { password, code })).recovery_codes
+  return (await api.post('/auth/2fa/recovery-codes/', { password, code }, ACCOUNT)).recovery_codes
 }
 
 // --- Sessions (devices) -------------------------------------------------------------
@@ -668,17 +820,17 @@ export function setMailPreferences(changes) {
 }
 
 export function listSessions() {
-  return api.get('/auth/sessions/')
+  return api.get('/auth/sessions/', ACCOUNT)
 }
 
 /** Signing a device out needs the password: a leaked access token alone can't. */
 export function endSession(id, password) {
-  return api.request('DELETE', `/auth/sessions/${id}/`, { password })
+  return api.request('DELETE', `/auth/sessions/${id}/`, { password }, ACCOUNT)
 }
 
 /** Signs out every other device; returns how many were ended. */
 export async function endOtherSessions(password) {
-  return (await api.post('/auth/sessions/end-others/', { password })).ended
+  return (await api.post('/auth/sessions/end-others/', { password }, ACCOUNT)).ended
 }
 
 // --- API keys (current tenant) ------------------------------------------------------

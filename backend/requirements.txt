@@ -1,10 +1,13 @@
-Django>=5.2,<6.0
-djangorestframework>=3.15,<4.0
-djangorestframework-simplejwt>=5.4,<6.0
-dj-database-url>=2.2,<4.0
-psycopg[binary]>=3.2,<4.0
-celery>=5.4,<6.0
-redis>=5.0,<7.0
-gunicorn>=23.0,<24.0
-whitenoise>=6.7,<7.0
-drf-spectacular>=0.28,<1.0
+Django>=6.1.4,<7.0
+djangorestframework>=3.18.3,<4.0
+djangorestframework-simplejwt>=5.5.1,<6.0
+dj-database-url>=3.2.0,<4.0
+psycopg[binary]>=3.3.10,<4.0
+celery>=5.7.0,<6.0
+redis>=8.2.1,<9.0
+gunicorn>=27.0.1,<28.0
+whitenoise>=6.12.0,<7.0
+drf-spectacular>=0.30.0,<1.0
+# kombu's Redis transport imports packaging without declaring it; gunicorn
+# used to bring it in, and since 27 doesn't.
+packaging>=24.0

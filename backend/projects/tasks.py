@@ -207,7 +207,11 @@ def remind_due_projects() -> int:
                             project=project,
                             data={"due_on": project.due_on.isoformat()},
                         )
-                    Project.all_tenants.filter(pk=project.pk).update(reminded_for=project.due_on)
+                    # Only if still this owner's and date: a hand-on meanwhile cleared
+                    # the mark for the new owner, who must still be reminded.
+                    Project.all_tenants.filter(
+                        pk=project.pk, owner_id=project.owner_id, due_on=project.due_on
+                    ).update(reminded_for=project.due_on)
             except Exception:
                 # One bad project mustn't hold up everyone else's reminders; it is
                 # not marked, so the next run tries it again.

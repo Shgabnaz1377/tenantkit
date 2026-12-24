@@ -30,6 +30,7 @@ from tenancy.models import Membership, Tenant
 
 from . import csv_export, history, importer, mentions, ownership, preconditions
 from .models import Comment, Project
+from .names import fold, live_named
 from .serializers import (
     BulkResultSerializer,
     BulkSerializer,
@@ -398,7 +399,7 @@ class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewS
         body = RestoreSerializer(data=request.data)
         body.is_valid(raise_exception=True)
         name = body.validated_data.get("name") or project.name
-        if Project.objects.filter(name__iexact=name, deleted_at__isnull=True).exists():
+        if live_named(Project.objects, name).exists():
             return Response(
                 {
                     "detail": f"There is already a project called “{name}”. "
@@ -627,13 +628,14 @@ class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewS
     @staticmethod
     def _restore_clashes(projects) -> list[int]:
         """Ids whose name (in any case) a live project has, or another of these has."""
-        names = Counter(p.name.lower() for p in projects)
+        folded = fold(p.name for p in projects)
+        names = Counter(folded[p.name] for p in projects)
         live = set(
             Project.objects.annotate(lower_name=Lower("name"))
-            .filter(deleted_at__isnull=True, lower_name__in=names)
+            .filter(deleted_at__isnull=True, lower_name__in=list(names))
             .values_list("lower_name", flat=True)
         )
-        return [p.pk for p in projects if p.name.lower() in live or names[p.name.lower()] > 1]
+        return [p.pk for p in projects if folded[p.name] in live or names[folded[p.name]] > 1]
 
     @extend_schema(request=None, responses={204: None})
     @action(detail=True, methods=["post"])
@@ -763,7 +765,7 @@ def _owners(tenant, rows) -> dict:
 
 
 def _taken(name: str) -> bool:
-    return Project.objects.filter(name__iexact=name, deleted_at__isnull=True).exists()
+    return live_named(Project.objects, name).exists()
 
 
 def _copy_name(name: str) -> str:

@@ -2,6 +2,7 @@ from django import forms
 from django.contrib import admin
 
 from .models import Project
+from .names import live_named
 
 
 class ProjectAdminForm(forms.ModelForm):
@@ -24,8 +25,8 @@ class ProjectAdminForm(forms.ModelForm):
         name = data.get("name", self.instance.name)
         deleted_at = data.get("deleted_at", self.instance.deleted_at)
         if name and deleted_at is None:
-            clash = Project.all_tenants.filter(
-                tenant_id=self.instance.tenant_id, name__iexact=name, deleted_at__isnull=True
+            clash = live_named(
+                Project.all_tenants.filter(tenant_id=self.instance.tenant_id), name
             ).exclude(pk=self.instance.pk)
             if clash.exists():
                 self.add_error("name", "Another live project in this tenant has this name.")

@@ -21,6 +21,7 @@ from django.db.models.functions import Lower
 
 from .csv_export import unsafe
 from .models import Project
+from .names import fold
 
 COLUMNS = ("name", "description", "status", "due_on", "owner")
 NAME_MAX = Project._meta.get_field("name").max_length
@@ -116,7 +117,8 @@ def check(rows: list[Row], owners: dict | None = None) -> bool:
 
     ``owners`` maps lower-cased user names of the tenant's active members to
     users; a row's ``owner`` must be one of them."""
-    names = Counter(row.name.lower() for row in rows if row.name)
+    folded = fold(row.name for row in rows if row.name)
+    names = Counter(folded[row.name] for row in rows if row.name)
     taken = set(
         Project.objects.annotate(lower_name=Lower("name"))
         .filter(deleted_at__isnull=True, lower_name__in=list(names))
@@ -127,9 +129,9 @@ def check(rows: list[Row], owners: dict | None = None) -> bool:
             row.errors.append("A name is needed.")
         elif len(row.name) > NAME_MAX:
             row.errors.append(f"Names can be at most {NAME_MAX} characters.")
-        elif row.name.lower() in taken:
+        elif folded[row.name] in taken:
             row.errors.append("A project with this name already exists.")
-        elif names[row.name.lower()] > 1:
+        elif names[folded[row.name]] > 1:
             row.errors.append("Another line in this file has the same name.")
         if row.status not in Project.Status.values:
             row.errors.append(f"Status must be one of: {', '.join(Project.Status.values)}.")

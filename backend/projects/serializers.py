@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
 from .models import Comment, Project
+from .names import live_named
 
 
 class ProjectSerializer(serializers.ModelSerializer):
@@ -42,7 +43,7 @@ class ProjectSerializer(serializers.ModelSerializer):
         if not value:
             raise serializers.ValidationError("Name cannot be blank.")
         # Project.objects is already scoped to the active tenant.
-        clash = Project.objects.filter(name__iexact=value, deleted_at__isnull=True)
+        clash = live_named(Project.objects, value)
         if self.instance is not None:
             clash = clash.exclude(pk=self.instance.pk)
         if clash.exists():

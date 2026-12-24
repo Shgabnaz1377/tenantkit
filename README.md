@@ -1063,7 +1063,7 @@ All endpoints are under `/api/`. "Tenant" means the one resolved from the subdom
 | `GET` | `/tenant/security/` | admin | `{require_two_factor, members_without_two_factor}` |
 | `PATCH` | `/tenant/security/` | owner | `{require_two_factor, code}`; needs two-factor on for the owner |
 | `GET` | `/members/` | member | Members of the tenant, with roles |
-| `GET` | `/members/export/` | owner, admin | the member list as CSV, logged as `member.exported` |
+| `GET` | `/members/export/` | owner/admin | the member list as CSV, logged as `member.exported` |
 | `GET` | `/invitations/` | owner/admin | Pending invitations to this tenant |
 | `POST` | `/invitations/` | owner/admin | `{user, role?}` invites a username or email address |
 | `DELETE` | `/invitations/{id}/` | owner/admin | Withdraws an invitation |

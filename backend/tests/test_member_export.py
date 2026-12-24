@@ -55,3 +55,17 @@ class TestMemberExport:
 
     def test_only_this_tenant(self, alice, bob, acme, client_for):
         assert [r["username"] for r in rows(client_for("alice", "acme").get(EXPORT))] == ["alice"]
+
+
+@pytest.mark.django_db
+def test_downloads_share_the_export_rate(alice, acme, client_for, monkeypatch):
+    from rest_framework.throttling import SimpleRateThrottle
+
+    monkeypatch.setattr(
+        SimpleRateThrottle,
+        "THROTTLE_RATES",
+        {**SimpleRateThrottle.THROTTLE_RATES, "export": "2/hour"},
+    )
+    session = client_for("alice", "acme")
+    assert [session.get(EXPORT).status_code for _ in range(3)] == [200, 200, 429]
+    assert session.get("/api/members/").status_code == 200  # The list isn't throttled.

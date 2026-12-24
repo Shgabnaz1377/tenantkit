@@ -17,6 +17,7 @@ from rest_framework.throttling import ScopedRateThrottle
 from accounts import two_factor
 from accounts.models import TwoFactor
 from accounts.throttles import JoinIPThrottle, confirm_password
+from apikeys.throttles import API_KEY_THROTTLES
 from audit.csv_export import safe
 from audit.log import Action, record
 
@@ -130,6 +131,15 @@ class TenantThemeView(generics.RetrieveUpdateAPIView):
             record(theme.tenant, Action.THEME_UPDATED, actor=self.request.user, data=changed)
 
 
+class _ExportOnlyThrottle(ScopedRateThrottle):
+    """The scoped rate, for the ``export_csv`` action alone."""
+
+    def allow_request(self, request, view):
+        if view.action != "export_csv":
+            return True
+        return super().allow_request(request, view)
+
+
 MEMBER_COLUMNS = [
     "username",
     "email",
@@ -160,6 +170,10 @@ class MemberViewSet(
     serializer_class = MemberSerializer
     pagination_class = None
     lookup_value_converter = "int"
+    # The download shares the "export" rate (default 10 an hour) with the other
+    # personal-data downloads: tenant data, account data, the activity log.
+    throttle_classes = [*API_KEY_THROTTLES, _ExportOnlyThrottle]
+    throttle_scope = "export"
 
     def get_queryset(self):
         # Membership is not a TenantScopedModel (it *defines* tenancy), so the

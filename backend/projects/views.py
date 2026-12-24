@@ -337,11 +337,18 @@ class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewS
                 },
                 status=status.HTTP_409_CONFLICT,
             )
+        old_name = project.name
         project.name = name
         project.deleted_at = None
         project.deleted_by = None
         project.save(update_fields=["name", "deleted_at", "deleted_by", "updated_at"])
-        record(request.tenant, Action.PROJECT_RESTORED, actor=request.user, target=project)
+        record(
+            request.tenant,
+            Action.PROJECT_RESTORED,
+            actor=request.user,
+            target=project,
+            data={"renamed_from": old_name} if old_name != name else None,
+        )
         return Response(ProjectSerializer(project).data)
 
     @extend_schema(

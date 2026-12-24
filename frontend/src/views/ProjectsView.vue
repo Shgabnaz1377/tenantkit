@@ -680,6 +680,7 @@ watch([filter, due, owner, ordering], restart)
             v-if="historyFor === project.id"
             :project-id="project.id"
             :project-name="project.name"
+            :version="project.version"
           />
         </template>
       </li>

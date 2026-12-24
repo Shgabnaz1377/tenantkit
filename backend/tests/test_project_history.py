@@ -94,3 +94,40 @@ class TestProjectHistory:
             owner.patch(f"{PROJECTS}{project['id']}/", {"name": f"Name {i}"}, format="json")
         first = owner.get(f"{PROJECTS}{project['id']}/history/?page_size=2").json()
         assert "next" in first and "results" in first
+
+
+@pytest.mark.django_db
+class TestFromReview:
+    def test_a_change_past_the_cut_is_still_logged(self, owner):
+        project = make(owner, description="x" * 300)
+        owner.patch(
+            f"{PROJECTS}{project['id']}/", {"description": "x" * 250 + "y" * 50}, format="json"
+        )
+        assert history(owner, project)[0]["action"] == "project.updated"
+
+    def test_the_nightly_archive_is_in_the_history(self, owner, acme):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from projects.models import Project
+        from projects.tasks import archive_stale_projects
+
+        project = make(owner, status="done")
+        Project.all_tenants.filter(pk=project["id"]).update(
+            updated_at=timezone.now() - timedelta(days=60)
+        )
+        assert archive_stale_projects(days=30) == {"acme": 1}
+        event = history(owner, project)[0]
+        assert event["actor"] in ("", None)
+        assert event["data"] == {"changes": {"status": ["done", "archived"]}, "automatic": True}
+        assert Project.all_tenants.get(pk=project["id"]).status == "archived"
+
+    def test_restoring_under_a_new_name_says_what_it_was(self, owner):
+        project = make(owner)
+        owner.delete(f"{PROJECTS}{project['id']}/")
+        make(owner)  # Takes the name.
+        owner.post(f"{PROJECTS}{project['id']}/restore/", {"name": "Apollo 2"}, format="json")
+        event = history(owner, project)[0]
+        assert event["action"] == "project.restored"
+        assert event["data"] == {"renamed_from": "Apollo"}

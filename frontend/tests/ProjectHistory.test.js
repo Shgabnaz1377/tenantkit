@@ -33,6 +33,17 @@ describe('ProjectHistory', () => {
     expect(wrapper.find('button').exists()).toBe(false)
   })
 
+  it('reads it again when the project changes', async () => {
+    api.get.mockReset()
+    api.get.mockResolvedValue({ results: [], next: null })
+    const wrapper = mount(ProjectHistory, { props: { projectId: 7, version: 3 } })
+    await flushPromises()
+    await wrapper.setProps({ version: 4 })
+    await flushPromises()
+    expect(api.get).toHaveBeenCalledTimes(2)
+    api.get.mockReset()
+  })
+
   it('says when there is nothing, or what went wrong', async () => {
     api.get.mockResolvedValueOnce({ results: [], next: null })
     let wrapper = mount(ProjectHistory, { props: { projectId: 7 } })

@@ -871,8 +871,9 @@ Every project has a thread of comments: the **Comments** button on its row opens
 
 Every change to a project goes in the activity log as `project.updated`, naming each
 field that changed (`name`, `description`, `status`, `due_on`) with its value before
-and after (descriptions cut at 200 characters in the log), bulk status changes
-included; a save that changes nothing logs nothing. **History** under a project lists
+and after (descriptions cut at 200 characters in the log), bulk status changes and
+the nightly auto-archive (by no one, `automatic: true`) included; a save that changes
+nothing logs nothing. A restore under a new name says what it was called. **History** under a project lists
 what happened to it, newest first, worded like the activity log: made, changed, handed
 on, trashed, restored. Any member can read it (`GET /api/projects/{id}/history/`, by
 cursor), unlike the whole log, which is for owners and admins. It reaches back as far

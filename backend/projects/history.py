@@ -12,21 +12,24 @@ MAX_TEXT = 200
 
 def _value(project, field):
     value = getattr(project, field)
-    if hasattr(value, "isoformat"):
-        return value.isoformat()
+    return value.isoformat() if hasattr(value, "isoformat") else value
+
+
+def _cut(value):
     if isinstance(value, str) and len(value) > MAX_TEXT:
         return value[:MAX_TEXT] + "…"
     return value
 
 
 def snapshot(project) -> dict:
+    """The tracked fields, whole: compared in full, cut only when logged."""
     return {field: _value(project, field) for field in TRACKED}
 
 
 def log_changes(project, before: dict, *, actor, bulk: bool = False) -> None:
     """One ``project.updated`` event naming what changed; nothing if nothing did."""
     after = snapshot(project)
-    changes = {f: [before[f], after[f]] for f in TRACKED if before[f] != after[f]}
+    changes = {f: [_cut(before[f]), _cut(after[f])] for f in TRACKED if before[f] != after[f]}
     if not changes:
         return
     data = {"changes": changes}

@@ -1,6 +1,6 @@
 <script setup>
 // What happened to one project, newest first, worded like the activity log.
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { api } from '../auth/session.js'
 import { describeEvent } from '../audit/describe.js'
 import { cursorOf } from '../util/cursor.js'
@@ -8,6 +8,8 @@ import { cursorOf } from '../util/cursor.js'
 const props = defineProps({
   projectId: { type: Number, required: true },
   projectName: { type: String, default: '' },
+  // The project's version: when it moves (an edit in the row), read the history again.
+  version: { type: Number, default: 0 },
 })
 
 const events = ref([])
@@ -35,6 +37,10 @@ async function load(more = false) {
 const when = (iso) => new Date(iso).toLocaleString()
 
 onMounted(() => load())
+watch(
+  () => props.version,
+  () => load(),
+)
 </script>
 
 <template>

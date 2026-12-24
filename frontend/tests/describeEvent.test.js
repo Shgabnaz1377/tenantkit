@@ -61,6 +61,11 @@ describe('describeEvent', () => {
     ['project.trashed', { name: 'Roadmap' }, 'alice moved project “Roadmap” to the trash'],
     ['project.restored', {}, 'alice restored project “dave” from the trash'],
     [
+      'project.restored',
+      { renamed_from: 'Old' },
+      'alice restored project “Old” from the trash as “dave”',
+    ],
+    [
       'project.updated',
       { changes: { name: ['Old', 'dave'] } },
       'alice changed project “dave”: renamed it from “Old” to “dave”',

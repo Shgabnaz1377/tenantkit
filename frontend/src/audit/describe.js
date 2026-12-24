@@ -32,7 +32,9 @@ export function describeEvent(event) {
     case 'project.trashed':
       return `${who} moved project “${event.data.name ?? what}” to the trash`
     case 'project.restored':
-      return `${who} restored project “${what}” from the trash`
+      return event.data.renamed_from
+        ? `${who} restored project “${event.data.renamed_from}” from the trash as “${what}”`
+        : `${who} restored project “${what}” from the trash`
     case 'project.updated':
       return `${who} changed project “${what}”: ${describeChanges(event.data.changes ?? {})}`
     case 'project.owner_changed':

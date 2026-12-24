@@ -198,7 +198,11 @@ function adoptStored() {
 // rather than failing with its own, now revoked, ones.
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', (event) => {
-    if (event.key === STORAGE_KEY && event.newValue) adoptStored()
+    if (event.key !== STORAGE_KEY) return
+    if (event.newValue) adoptStored()
+    // Signed out in another tab: sign out here too, so this tab can't write the
+    // tokens back (any persist() would) and sign the other tab in again.
+    else if (state.refresh) clearSession()
   })
 }
 
@@ -333,8 +337,14 @@ export async function refreshAccess(tenant = state.tenant) {
     return true
   } catch (error) {
     if (error.status === 401) {
-      // Revoked, but another tab may have signed in since: use its session.
-      if (adoptStored()) return true
+      // Revoked, but another tab may have signed in since: use its session. Retry
+      // only when it is the same person in the same tenant; else the request
+      // would run as someone else, or in another tenant.
+      const before = state.user?.id
+      if (adoptStored()) {
+        const after = state.user?.id
+        return before != null && after === before && state.tenant === tenant
+      }
       // The refresh token itself is dead (expired or revoked): nothing to revoke.
       clearSession()
     }
@@ -344,8 +354,7 @@ export async function refreshAccess(tenant = state.tenant) {
       await refreshWithoutTenant()
     }
     // The tenant now asks for two-factor: onError already moved the session out of
-    // it, so the request can be retried with the new token.
-    if (isTwoFactorRefusal(error)) return state.tenant !== tenant && Boolean(state.access)
+    // it. Not retried either: the request was meant for the tenant just left.
     return false
   }
 }
@@ -402,6 +411,12 @@ async function enterIfTenantless(slug) {
  * could not be renewed, in which case it ends).
  */
 export async function afterLeavingTenant() {
+  if (state.hostTenant) {
+    // This page's subdomain belongs to the tenant just left, and no session can
+    // continue here: the user's other tenants are on the main site.
+    await logout()
+    return null
+  }
   try {
     // No tenant in the body or header: the server picks the oldest membership.
     const data = await api.post(

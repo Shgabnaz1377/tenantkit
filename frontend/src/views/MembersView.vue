@@ -137,7 +137,13 @@ async function remove(member) {
   error.value = ''
   try {
     await api.delete(`/members/${member.id}/`)
+    const slug = session.tenant
     const next = await afterLeavingTenant()
+    if (!session.access) {
+      // Left from the tenant's own subdomain: signed out here, see the main site.
+      router.push({ name: 'login', query: { left: slug } })
+      return
+    }
     // The router sends a session with no tenant left to the Tenants page.
     router.push({ name: next ? 'projects' : 'tenants' })
   } catch (e) {

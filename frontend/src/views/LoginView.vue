@@ -116,6 +116,10 @@ function submitCode() {
       {{ route.query.closed }} is closed, and this address no longer works. Your other tenants are
       on the main site.
     </p>
+    <p v-else-if="route.query.left" class="notice" role="status" data-testid="tenant-left">
+      You left {{ route.query.left }}, so this address no longer signs you in. Your other tenants
+      are on the main site.
+    </p>
     <div v-if="recoveryLeft !== null" class="notice" role="status" data-testid="recovery-left">
       <p>
         You signed in with a recovery code. You have {{ recoveryLeft }} left. If you lost your

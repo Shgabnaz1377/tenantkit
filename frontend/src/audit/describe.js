@@ -47,6 +47,8 @@ export function describeEvent(event) {
         : `${who} deleted project “${event.data.name ?? what}” for good`
     case 'api_key.created':
       return `${who} created API key “${event.data.name}”${event.data.read_only ? ' (read only)' : ''}`
+    case 'api_key.renamed':
+      return `${who} renamed API key “${event.data.from}” to “${event.data.to}”`
     case 'api_key.revoked':
       return `${who} revoked ${event.data.owner}'s API key “${event.data.name}”`
     case 'webhook.created':

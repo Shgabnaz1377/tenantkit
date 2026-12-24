@@ -34,6 +34,10 @@ class CreateApiKeySerializer(serializers.Serializer):
     )
 
 
+class RenameApiKeySerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=100)
+
+
 class CreatedApiKeySerializer(ApiKeySerializer):
     key = serializers.CharField(help_text="Shown only now. Store it somewhere safe.")
 

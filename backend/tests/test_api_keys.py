@@ -189,3 +189,52 @@ def test_exports_list_keys_without_secrets(alice, client_for):
     ]
     stored = ApiKey.all_tenants.get().key_hash
     assert stored not in str(tenant_doc) and stored not in str(account_doc)
+
+
+@pytest.mark.django_db
+class TestRenaming:
+    def test_renames_your_key_and_logs_it(self, alice, client_for):
+        session = client_for("alice", "acme")
+        body = make_key(session, name="CI")
+        response = session.patch(f"{KEYS}{body['id']}/", {"name": "  Nightly  "}, format="json")
+        assert response.status_code == 200, response.content
+        assert response.json()["name"] == "Nightly"
+        assert response.json()["prefix"] == body["prefix"]
+        event = AuditEvent.all_tenants.get(action="api_key.renamed")
+        assert event.data == {"from": "CI", "to": "Nightly"}
+        # The key itself still works.
+        assert with_key(body["key"]).get(PROJECTS).status_code == 200
+
+    def test_the_same_name_logs_nothing(self, alice, client_for):
+        session = client_for("alice", "acme")
+        body = make_key(session, name="CI")
+        response = session.patch(f"{KEYS}{body['id']}/", {"name": "CI"}, format="json")
+        assert response.status_code == 200
+        assert not AuditEvent.all_tenants.filter(action="api_key.renamed").exists()
+
+    def test_a_name_is_required(self, alice, client_for):
+        session = client_for("alice", "acme")
+        body = make_key(session)
+        for bad in ({"name": "   "}, {}, {"name": "x" * 101}):
+            response = session.patch(f"{KEYS}{body['id']}/", bad, format="json")
+            assert response.status_code == 400, bad
+            assert "name" in response.json()
+
+    def test_only_your_own_even_for_an_owner(self, alice, bob, client_for, acme):
+        Membership.objects.create(user=bob, tenant=acme, role="member")
+        bobs = make_key(client_for("bob", "acme"), name="Bob's")
+        response = client_for("alice", "acme").patch(
+            f"{KEYS}{bobs['id']}/", {"name": "Mine now"}, format="json"
+        )
+        assert response.status_code == 403
+        assert ApiKey.all_tenants.get(pk=bobs["id"]).name == "Bob's"
+
+    def test_not_with_a_key_and_not_put(self, alice, client_for):
+        session = client_for("alice", "acme")
+        body = make_key(session, read_only=False)
+        url = f"{KEYS}{body['id']}/"
+        assert with_key(body["key"]).patch(url, {"name": "x"}, format="json").status_code in (
+            401,
+            403,
+        )
+        assert session.put(url, {"name": "x"}, format="json").status_code == 405

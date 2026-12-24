@@ -34,6 +34,7 @@ class AuditEvent(TenantScopedModel):
         AUDIT_EXPORTED = "audit.exported", "Activity log downloaded"
         API_KEY_CREATED = "api_key.created", "API key created"
         API_KEY_REVOKED = "api_key.revoked", "API key revoked"
+        API_KEY_RENAMED = "api_key.renamed", "API key renamed"
         WEBHOOK_CREATED = "webhook.created", "Webhook added"
         WEBHOOK_UPDATED = "webhook.updated", "Webhook changed"
         WEBHOOK_DELETED = "webhook.deleted", "Webhook removed"

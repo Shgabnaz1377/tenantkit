@@ -610,6 +610,11 @@ export function createApiKey({ name, readOnly, expiresInDays }) {
   })
 }
 
+/** Only the name changes; the key itself keeps working. Your own keys only. */
+export function renameApiKey(id, name) {
+  return api.patch(`/api-keys/${id}/`, { name })
+}
+
 export function revokeApiKey(id) {
   return api.delete(`/api-keys/${id}/`)
 }

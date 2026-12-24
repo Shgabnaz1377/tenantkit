@@ -1090,6 +1090,7 @@ All endpoints are under `/api/`. "Tenant" means the one resolved from the subdom
 | `GET` | `/audit/actions/` | owner/admin | Every action the log records, `[{value, label}]` |
 | `GET` | `/api-keys/` | member | Your keys here (owners and admins: everyone's) |
 | `POST` | `/api-keys/` | member | `{name, read_only?, expires_in_days?}` → the key, shown once |
+| `PATCH` | `/api-keys/{id}/` | member (own keys) | `{name}`: renames it; the key itself keeps working |
 | `DELETE` | `/api-keys/{id}/` | member | Revoke your key (owners and admins: any key) |
 | `GET` | `/webhooks/` · `/webhooks/events/` | owner/admin | The tenant's webhook endpoints · the event types they can ask for |
 | `POST` | `/webhooks/` | owner/admin | `{url, description?, events?}` → the endpoint with its `secret`, shown once |

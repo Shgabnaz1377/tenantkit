@@ -1,5 +1,3 @@
-from django.db import transaction
-
 from .models import Membership, Tenant
 from .tasks import onboard_tenant
 
@@ -12,5 +10,10 @@ def create_tenant(owner, *, slug: str, name: str) -> Membership:
     """
     tenant = Tenant.objects.create(slug=slug, name=name)
     membership = Membership.objects.create(user=owner, tenant=tenant, role=Membership.Role.OWNER)
-    transaction.on_commit(lambda: onboard_tenant.delay(tenant.pk))
+    from accounts.emails import queue
+
+    # Through queue(): a broker that is down is logged, not a 500 for a tenant
+    # that was made (and it would drop the other commit hooks, the verification
+    # mail among them).
+    queue(onboard_tenant, tenant.pk)
     return membership

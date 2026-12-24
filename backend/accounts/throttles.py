@@ -84,6 +84,8 @@ class FailedLoginLimit:
         self.num_requests, self.duration = SimpleRateThrottle.parse_rate(None, rate)
         self.key = None
         self.window_end = 0.0
+        if isinstance(username, int | float) and not isinstance(username, bool):
+            username = str(username)  # JSON 12345: the serializer reads it as "12345".
         if isinstance(username, str) and username.strip():
             now = time.time()
             window = int(now // self.duration) if self.duration else 0

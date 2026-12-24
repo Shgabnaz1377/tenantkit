@@ -125,12 +125,14 @@ def attempt(delivery_id: int, queued_until: str | None = None) -> Delivery | Non
 
 
 def _sendable():
-    """Pending deliveries that may be attempted: attempts left, endpoint and tenant on."""
+    """Pending deliveries that may be attempted: attempts left, endpoint and tenant on.
+    The tenant's own ``tenant.closed`` goes out although the tenant is off by then:
+    it is recorded in the transaction that closes it."""
     return Delivery.all_tenants.filter(
+        Q(endpoint__tenant__is_active=True) | Q(event_type="tenant.closed"),
         status=Delivery.Status.PENDING,
         attempts__lt=MAX_ATTEMPTS,
         endpoint__is_active=True,
-        endpoint__tenant__is_active=True,
     )
 
 

@@ -415,6 +415,8 @@ class ChangePasswordView(AccountView):
         serializer.is_valid(raise_exception=True)
         user = request.user
         self.check_password(user, serializer.validated_data["current_password"], "current_password")
+        # A stolen session plus the password must not lock the owner out of both.
+        two_factor.require_code_if_enabled(user, serializer.validated_data.get("code"))
         new_password = serializer.validated_data["new_password"]
         try:
             password_validation.validate_password(new_password, user)

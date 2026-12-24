@@ -81,7 +81,8 @@ def current_step(now: float | None = None) -> int:
 def matching_step(secret: str, code: str, after: int, now: float | None = None) -> int | None:
     """The step ``code`` is valid for, if it is close to now and newer than ``after``."""
     code = "".join(code.split())
-    if len(code) != DIGITS or not code.isdigit():
+    # ASCII only: isdigit() also takes "١٢٣٤٥٦", which compare_digest can't compare.
+    if len(code) != DIGITS or not (code.isascii() and code.isdigit()):
         return None
     step = current_step(now)
     for candidate in range(step - DRIFT_STEPS, step + DRIFT_STEPS + 1):

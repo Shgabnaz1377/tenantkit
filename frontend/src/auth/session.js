@@ -499,13 +499,11 @@ export async function resendVerification() {
 // --- My account ------------------------------------------------------------------
 
 /** Change the password. Other devices are signed out; this one gets new tokens. */
-export async function changePassword(currentPassword, newPassword) {
-  applySession(
-    await api.post('/auth/password/', {
-      current_password: currentPassword,
-      new_password: newPassword,
-    }),
-  )
+/** `code`: from the authenticator app, needed when two-factor is on. */
+export async function changePassword(currentPassword, newPassword, code = '') {
+  const body = { current_password: currentPassword, new_password: newPassword }
+  if (code) body.code = code
+  applySession(await api.post('/auth/password/', body))
 }
 
 /** Ask to move the account to `email`; it changes once that address confirms. */

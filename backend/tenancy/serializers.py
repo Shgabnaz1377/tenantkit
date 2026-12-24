@@ -185,6 +185,9 @@ class TenantSecurityUpdateSerializer(serializers.Serializer):
 class CloseTenantSerializer(serializers.Serializer):
     slug = serializers.CharField(help_text="The tenant's slug, typed again to confirm.")
     password = serializers.CharField(write_only=True, trim_whitespace=False)
+    code = serializers.CharField(
+        max_length=32, required=False, allow_blank=True, help_text="Needed when two-factor is on."
+    )
 
 
 class ResourceUsageSerializer(serializers.Serializer):

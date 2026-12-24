@@ -240,6 +240,9 @@ class SignupSerializer(serializers.Serializer):
 
     def validate_username(self, value: str) -> str:
         user_model = get_user_model()
+        # As create_user() will store it (NFKC): fullwidth "\uff22\uff2f\uff22" is "BOB", so
+        # the check below must see "BOB" to find "bob".
+        value = user_model.normalize_username(value)
         user_model.username_validator(value)
         if "@" in value:
             # Invitations treat "@" as "this is an email address"; a username that

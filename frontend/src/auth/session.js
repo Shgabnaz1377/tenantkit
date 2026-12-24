@@ -535,8 +535,9 @@ export async function confirmEmailChange(token) {
 // --- Closing tenants and deleting the account --------------------------------------
 
 /** Close the current tenant (owners). Moves the session to another tenant, if any. */
-export async function closeTenant(slug, password) {
-  await api.post('/tenant/close/', { slug, password })
+/** `code`: from the authenticator app, needed when two-factor is on. */
+export async function closeTenant(slug, password, code = '') {
+  await api.post('/tenant/close/', { slug, password, ...(code ? { code } : {}) })
   if (state.hostTenant) {
     // This page's subdomain belongs to the closed tenant and no longer resolves,
     // so no session can continue here. The user's other tenants are on the main site.

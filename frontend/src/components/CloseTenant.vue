@@ -9,7 +9,7 @@ const props = defineProps({
 })
 
 const router = useRouter()
-const form = reactive({ slug: '', password: '' })
+const form = reactive({ slug: '', password: '', code: '' })
 const state = reactive({ open: false, busy: false, errors: {}, error: '', others: null })
 
 /** Open the form, saying first how many other people lose access. */
@@ -26,7 +26,7 @@ async function open() {
 async function submit() {
   Object.assign(state, { busy: true, errors: {}, error: '' })
   try {
-    await closeTenant(form.slug.trim(), form.password)
+    await closeTenant(form.slug.trim(), form.password, form.code.trim())
     if (session.access) {
       // The router sends a session with no tenant left to the Tenants page.
       router.push({ name: 'projects' })
@@ -74,6 +74,13 @@ async function submit() {
         />
       </label>
       <p v-if="state.errors.password" class="field-error">{{ state.errors.password }}</p>
+      <template v-if="session.user?.two_factor">
+        <label>
+          Code from your authenticator app
+          <input v-model="form.code" name="close_code" autocomplete="one-time-code" required />
+        </label>
+        <p v-if="state.errors.code" class="field-error">{{ state.errors.code }}</p>
+      </template>
       <p v-if="state.error" class="alert" role="alert">{{ state.error }}</p>
       <div class="form__actions">
         <button

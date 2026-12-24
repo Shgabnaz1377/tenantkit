@@ -1,6 +1,7 @@
 """Outgoing webhooks: endpoints, deliveries, retries, signatures and address checks."""
 
 import json
+import socket
 import threading
 import time
 from datetime import timedelta
@@ -462,6 +463,37 @@ class TestNetEdges:
         result = net.post(f"http://{receiver}/drip", b"{}", {})
         assert time.monotonic() - started < 5
         assert result.status is None and "longer than 3" in result.error
+
+    def test_a_dripping_tls_handshake_is_bounded(self, settings):
+        # A "server" that answers the TLS hello one byte at a time, forever.
+        settings.WEBHOOK_ALLOW_PRIVATE = True
+        settings.WEBHOOK_TIMEOUT = 1
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        stop = threading.Event()
+
+        def drip():
+            conn, _ = listener.accept()
+            with conn:
+                while not stop.is_set():
+                    try:
+                        conn.sendall(b"\x16")
+                    except OSError:
+                        return
+                    time.sleep(0.3)
+
+        threading.Thread(target=drip, daemon=True).start()
+        started = time.monotonic()
+        try:
+            result = net.post(f"https://127.0.0.1:{listener.getsockname()[1]}/", b"{}", {})
+        finally:
+            stop.set()
+            listener.close()
+        # CPython bounds the whole handshake by the socket timeout (a deadline, not
+        # per read), so it ends after WEBHOOK_TIMEOUT, well inside the overall cap.
+        assert time.monotonic() - started < 3
+        assert result.status is None and "timed out" in result.error
 
     def test_unexpected_errors_become_failed_attempts(self, receiver, monkeypatch):
         def boom(*args, **kwargs):

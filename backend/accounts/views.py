@@ -18,7 +18,7 @@ from rest_framework.exceptions import (
     Throttled,
     ValidationError,
 )
-from rest_framework.parsers import FormParser, JSONParser
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
@@ -312,7 +312,8 @@ class UnsubscribeView(PublicAuthView):
     """
 
     throttle_classes = [UnsubscribeIPThrottle]
-    parser_classes = [JSONParser, FormParser]
+    # RFC 8058 lets the one-click POST be multipart too (its own example is).
+    parser_classes = [JSONParser, FormParser, MultiPartParser]
 
     @extend_schema(
         tags=["auth"],

@@ -237,6 +237,15 @@ class TestUnsubscribe:
         assert response.status_code == 200
         assert client_for("dave", "acme").get(PREFS).json()["mentions"] is False
 
+    def test_a_multipart_one_click_post(self, mail, api, dave, client_for):
+        # RFC 8058 allows multipart/form-data, and its own example uses it.
+        url = urlsplit(mail.extra_headers["List-Unsubscribe"][1:-1])
+        response = api.post(
+            f"{url.path}?{url.query}", {"List-Unsubscribe": "One-Click"}, format="multipart"
+        )
+        assert response.status_code == 200
+        assert client_for("dave", "acme").get(PREFS).json()["mentions"] is False
+
     def test_then_no_more_mentions(self, mail, api, owner, project, commit, mailoutbox):
         url = urlsplit(mail.extra_headers["List-Unsubscribe"][1:-1])
         api.post(f"{url.path}?{url.query}", {}, format="json")

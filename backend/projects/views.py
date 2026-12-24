@@ -19,13 +19,15 @@ from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 
 from audit.log import Action, record
-from config.pagination import OldestFirstCursorPagination
+from audit.models import AuditEvent
+from audit.serializers import AuditEventSerializer
+from config.pagination import NewestFirstCursorPagination, OldestFirstCursorPagination
 from idempotency.mixins import IdempotentMixin
 from tenancy import plans
 from tenancy.mixins import TenantScopedViewMixin
 from tenancy.models import Tenant
 
-from . import importer, mentions, ownership, preconditions
+from . import history, importer, mentions, ownership, preconditions
 from .models import Comment, Project
 from .serializers import (
     BulkResultSerializer,
@@ -225,6 +227,26 @@ class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewS
         plans.enforce(request.tenant, "projects")
         return super().create(request, *args, **kwargs)
 
+    def perform_update(self, serializer):
+        before = history.snapshot(serializer.instance)
+        project = serializer.save()
+        history.log_changes(project, before, actor=self.request.user)
+
+    @extend_schema(responses={200: AuditEventSerializer(many=True)})
+    @action(
+        detail=True,
+        methods=["get"],
+        pagination_class=NewestFirstCursorPagination,
+        serializer_class=AuditEventSerializer,
+    )
+    def history(self, request, pk=None):
+        """What happened to this project, newest first: made, changed, handed on,
+        trashed, restored. Any member. As long as the activity log keeps events."""
+        project = self.get_object()
+        events = AuditEvent.objects.filter(target_type="project", target_id=str(project.pk))
+        page = self.paginate_queryset(events.order_by("-id"))
+        return self.get_paginated_response(AuditEventSerializer(page, many=True).data)
+
     def perform_create(self, serializer):
         # The tenant comes from the active context, never from the request body.
         project = serializer.save(owner=self.request.user)
@@ -389,8 +411,10 @@ class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewS
                     project, user, tenant=request.tenant, actor=request.user, bulk=True
                 )
             elif act == "set_status":
+                before = history.snapshot(project)
                 project.status = body.validated_data["status"]
                 project.save(update_fields=["status", "updated_at"])
+                history.log_changes(project, before, actor=request.user, bulk=True)
             elif act == "trash":
                 project.deleted_at, project.deleted_by = now, request.user
                 project.save(update_fields=["deleted_at", "deleted_by", "updated_at"])

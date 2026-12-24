@@ -740,3 +740,12 @@ select:focus,
   color: var(--tk-color-danger-text, var(--tk-color-danger));
   border-color: currentcolor;
 }
+
+.history__list {
+  margin: 0.5rem 0;
+  padding-left: 1.25rem;
+}
+
+.history__list li + li {
+  margin-top: 0.25rem;
+}

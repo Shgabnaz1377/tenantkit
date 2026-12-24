@@ -867,6 +867,17 @@ Every project has a thread of comments: the **Comments** button on its row opens
   nothing, so link scanners can't unsubscribe anyone. The links are signed, don't
   expire, and can only turn a kind of mail off.
 
+### Project history
+
+Every change to a project goes in the activity log as `project.updated`, naming each
+field that changed (`name`, `description`, `status`, `due_on`) with its value before
+and after (descriptions cut at 200 characters in the log), bulk status changes
+included; a save that changes nothing logs nothing. **History** under a project lists
+what happened to it, newest first, worded like the activity log: made, changed, handed
+on, trashed, restored. Any member can read it (`GET /api/projects/{id}/history/`, by
+cursor), unlike the whole log, which is for owners and admins. It reaches back as far
+as the log keeps events (`AUDIT_RETENTION_DAYS`).
+
 ### Handing a project on
 
 A project's owner, or a tenant owner or admin, can give it to another member: **Hand
@@ -1056,6 +1067,7 @@ All endpoints are under `/api/`. "Tenant" means the one resolved from the subdom
 | `GET` | `/projects/trash/?page=` | member | Projects in the trash, with `deleted_by` and `purge_at` |
 | `POST` | `/projects/{id}/restore/` · `purge/` | owner of project or tenant admin | `{name?}` takes it out of the trash (409 if the name is taken) · delete it for good |
 | `POST` | `/projects/{id}/owner/` | owner of project or tenant admin | `{user}`: give it to another active member |
+| `GET` | `/projects/{id}/history/` | member | What happened to the project, newest first (by cursor) |
 
 Example:
 

@@ -320,14 +320,6 @@ class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewS
         request=RestoreSerializer,
         parameters=[IDEMPOTENCY_KEY],
         responses={
-            200: ProjectSerializer,
-            409: OpenApiResponse(description="A live project already has this name."),
-        },
-    )
-    @extend_schema(
-        request=RestoreSerializer,
-        parameters=[IDEMPOTENCY_KEY],
-        responses={
             201: ProjectSerializer,
             409: OpenApiResponse(description="The name asked for is taken (code name_taken)."),
         },
@@ -368,6 +360,14 @@ class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewS
         )
         return Response(ProjectSerializer(project).data, status=status.HTTP_201_CREATED)
 
+    @extend_schema(
+        request=RestoreSerializer,
+        parameters=[IDEMPOTENCY_KEY],
+        responses={
+            200: ProjectSerializer,
+            409: OpenApiResponse(description="A live project already has this name."),
+        },
+    )
     @action(detail=True, methods=["post"])
     @transaction.atomic
     def restore(self, request, pk=None):

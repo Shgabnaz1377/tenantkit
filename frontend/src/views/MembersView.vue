@@ -152,7 +152,15 @@ async function remove(member) {
 }
 
 onMounted(load)
-watch(() => session.tenant, load)
+// Another tenant: not the old one's members under its name while this loads.
+watch(
+  () => session.tenant,
+  () => {
+    members.value = []
+    invitations.value = []
+    load()
+  },
+)
 </script>
 
 <template>

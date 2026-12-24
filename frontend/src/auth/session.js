@@ -559,12 +559,14 @@ export async function confirmEmailChange(token) {
 /** Close the current tenant (owners). Moves the session to another tenant, if any. */
 /** `code`: from the authenticator app, needed when two-factor is on. */
 export async function closeTenant(slug, password, code = '') {
-  await api.post('/tenant/close/', { slug, password, ...(code ? { code } : {}) })
+  const body = { slug, password, ...(code ? { code } : {}) }
+  // On the tenant's own subdomain nothing can be sent once it is closed (the
+  // address stops resolving), so the close itself revokes this device's session.
+  if (state.hostTenant) body.refresh = state.refresh
+  await api.post('/tenant/close/', body)
   if (state.hostTenant) {
-    // This page's subdomain belongs to the closed tenant and no longer resolves,
-    // so no session can continue here. The user's other tenants are on the main site.
-    // Signed out on the server too, not just here: the refresh token would still work.
-    await logout()
+    // No session can continue here. The user's other tenants are on the main site.
+    clearSession()
     return null
   }
   return afterLeavingTenant()

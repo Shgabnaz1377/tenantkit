@@ -45,7 +45,16 @@ async function toggle() {
 }
 
 onMounted(load)
-watch(() => session.tenant, load)
+// Another tenant: hide the old one's policy (and its button) until this one's is in,
+// or a click would send the opposite of the old tenant's setting to the new one.
+watch(
+  () => session.tenant,
+  () => {
+    policy.value = null
+    code.value = ''
+    load()
+  },
+)
 </script>
 
 <template>

@@ -688,14 +688,14 @@ describe('fixes from the second pass', () => {
       'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
       'GET /api/tenant/theme/': jsonResponse(200, THEME),
       'POST /api/tenant/close/': jsonResponse(204, null),
-      'POST /api/auth/logout/': jsonResponse(204, null),
     })
     await s.detectHostTenant()
     await s.login('alice', 'pw')
     expect(await s.closeTenant('acme', 'pw')).toBeNull()
     expect(s.isAuthenticated()).toBe(false)
-    const logout = s.fetchMock.mock.calls.find(([url]) => url === '/api/auth/logout/')
-    expect(JSON.parse(logout[1].body).refresh).toBe('ref-1')
+    // In the close itself: afterwards this address no longer answers.
+    const close = s.fetchMock.mock.calls.find(([url]) => url === '/api/tenant/close/')
+    expect(JSON.parse(close[1].body).refresh).toBe('ref-1')
   })
 
   it('a superseded theme load hands back the newest theme, not the old one', async () => {

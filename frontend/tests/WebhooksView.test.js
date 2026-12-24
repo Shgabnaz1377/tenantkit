@@ -209,7 +209,7 @@ describe('WebhooksView', () => {
     expect(wrapper.text()).not.toContain(hook.url)
   })
 
-  it('a secret made just before a switch is not shown on the new tenant’s page', async () => {
+  it('a secret made just before a switch is still shown once, saying whose it is', async () => {
     let made
     api.listWebhooks.mockResolvedValue([])
     api.createWebhook.mockReturnValueOnce(new Promise((resolve) => (made = resolve)))
@@ -221,6 +221,27 @@ describe('WebhooksView', () => {
     await flushPromises()
     made({ ...hook, secret: 'whsec_abc' })
     await flushPromises()
-    expect(wrapper.text()).not.toContain('whsec_abc')
+    expect(wrapper.get('[data-testid=webhook-secret-value]').text()).toBe('whsec_abc')
+    expect(wrapper.get('[data-testid=webhook-secret-elsewhere]').text()).toContain('Acme')
+  })
+
+  it('hiding the deliveries while a redelivery runs is not an error', async () => {
+    let done
+    api.listWebhooks.mockResolvedValue([hook])
+    api.listWebhookDeliveries.mockResolvedValue({
+      results: [{ id: 3, event_type: 'project.created', status: 'failed', attempts: 1 }],
+      next: null,
+    })
+    api.redeliverWebhook.mockReturnValueOnce(new Promise((resolve) => (done = resolve)))
+    const wrapper = mount(WebhooksView)
+    await flushPromises()
+    const button = (text) => wrapper.findAll('button').find((b) => b.text() === text)
+    await button('Deliveries').trigger('click')
+    await flushPromises()
+    await button('Send again').trigger('click')
+    await button('Hide deliveries').trigger('click')
+    done({})
+    await flushPromises()
+    expect(wrapper.find('[role=alert]').exists()).toBe(false)
   })
 })

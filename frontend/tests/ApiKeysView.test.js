@@ -176,7 +176,7 @@ describe('ApiKeysView', () => {
     expect(wrapper.text()).not.toContain('abc123abc123')
   })
 
-  it('a key made just before a switch is not shown on the new tenant’s page', async () => {
+  it('a key made just before a switch is still shown once, saying whose it is', async () => {
     let made
     api.listApiKeys.mockResolvedValue([])
     api.createApiKey.mockReturnValueOnce(new Promise((resolve) => (made = resolve)))
@@ -188,6 +188,7 @@ describe('ApiKeysView', () => {
     await flushPromises()
     made({ ...row, key: 'tk_abc123abc123_secret' })
     await flushPromises()
-    expect(wrapper.find('[data-testid=new-key]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid=new-key-value]').text()).toBe('tk_abc123abc123_secret')
+    expect(wrapper.get('[data-testid=new-key-elsewhere]').text()).toContain('It is for Acme')
   })
 })

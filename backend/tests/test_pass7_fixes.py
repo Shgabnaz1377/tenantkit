@@ -86,3 +86,23 @@ def test_closing_a_tenant_stops_its_waiting_webhooks(alice, acme, client_for):
     assert response.status_code == 204
     waiting.refresh_from_db()
     assert waiting.status == Delivery.Status.FAILED
+
+
+def test_closing_can_revoke_this_devices_session(alice, client_for, login, api):
+    owner = client_for("alice", "acme")
+    other = login("alice", "globex")["refresh"]  # Another device: not touched.
+    body = {"slug": "acme", "password": PASSWORD, "refresh": owner._refresh}
+    assert owner.post("/api/tenant/close/", body, format="json").status_code == 204
+    assert (
+        api.post("/api/auth/refresh/", {"refresh": owner._refresh}, format="json").status_code
+        == 401
+    )
+    assert api.post("/api/auth/refresh/", {"refresh": other}, format="json").status_code == 200
+
+
+def test_closing_ignores_someone_elses_token(alice, bob, client_for, login, api):
+    bobs = login("bob", "globex")["refresh"]
+    owner = client_for("alice", "acme")
+    body = {"slug": "acme", "password": PASSWORD, "refresh": bobs}
+    assert owner.post("/api/tenant/close/", body, format="json").status_code == 204
+    assert api.post("/api/auth/refresh/", {"refresh": bobs}, format="json").status_code == 200

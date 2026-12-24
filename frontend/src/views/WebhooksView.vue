@@ -68,14 +68,19 @@ async function run(action) {
 async function create() {
   Object.assign(state, { busy: true, errors: {}, error: '' })
   const tenant = session.tenant
+  const tenantName = currentMembership()?.name ?? tenant
   try {
     const made = await createWebhook({
       url: form.url.trim(),
       description: form.description.trim(),
       events: form.all ? [] : form.events,
     })
-    // Switched tenant meanwhile: the secret belongs to the old one, not this page.
-    if (tenant !== session.tenant) return
+    // Switched tenant meanwhile: the secret is shown only now, so show it, saying
+    // which tenant's webhook it is for.
+    if (tenant !== session.tenant) {
+      showSecret(made, made.secret, tenantName)
+      return
+    }
     showSecret(made, made.secret)
     Object.assign(form, { url: '', description: '', all: true, events: [] })
     await load()
@@ -87,8 +92,8 @@ async function create() {
   }
 }
 
-function showSecret(hook, value) {
-  secret.value = { id: hook.id, url: hook.url, secret: value }
+function showSecret(hook, value, elsewhere = null) {
+  secret.value = { id: hook.id, url: hook.url, secret: value, elsewhere }
   copied.value = false
 }
 
@@ -101,8 +106,10 @@ const rotate = (hook) =>
   window.confirm(`Make a new secret for ${hook.url}? The old one stops working at once.`) &&
   run(async () => {
     const tenant = session.tenant
+    const tenantName = currentMembership()?.name ?? tenant
     const { secret: value } = await rotateWebhookSecret(hook.id)
-    if (tenant === session.tenant) showSecret(hook, value)
+    // The old secret has stopped working: show the new one even after a switch.
+    showSecret(hook, value, tenant === session.tenant ? null : tenantName)
   })
 
 const toggle = (hook) =>
@@ -141,8 +148,11 @@ const ping = (hook) =>
 
 const redeliver = (hook, delivery) =>
   run(async () => {
+    const cursor = open.value?.cursor ?? null
     await redeliverWebhook(hook.id, delivery.id)
-    await Promise.all([showDeliveries(hook, open.value.cursor), load()])
+    // Hidden meanwhile (or another tenant): just the list.
+    const shown = open.value?.id === hook.id
+    await Promise.all([shown ? showDeliveries(hook, cursor) : null, load()])
   })
 
 function result(delivery) {
@@ -166,6 +176,9 @@ function result(delivery) {
       <p>
         <strong>Copy this signing secret now.</strong> It won't be shown again. Use it to check the
         <code>Tenantkit-Signature</code> header of requests to {{ secret.url }}.
+      </p>
+      <p v-if="secret.elsewhere" data-testid="webhook-secret-elsewhere">
+        It is for {{ secret.elsewhere }}'s webhook, not the tenant you are in now.
       </p>
       <p>
         <code class="secret" data-testid="webhook-secret-value">{{ secret.secret }}</code>

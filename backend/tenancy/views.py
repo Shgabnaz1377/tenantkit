@@ -350,7 +350,24 @@ class CloseTenantView(generics.GenericAPIView):
         with transaction.atomic():
             two_factor.require_code_if_enabled(request.user, serializer.validated_data.get("code"))
             close_tenant(request.membership)
+        _revoke_own(request.user, serializer.validated_data.get("refresh"))
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+def _revoke_own(user, token: str | None) -> None:
+    """Blacklist ``token`` if it is a valid refresh token of ``user``; else nothing."""
+    if not token:
+        return
+    from rest_framework_simplejwt.exceptions import TokenError
+    from rest_framework_simplejwt.settings import api_settings
+    from rest_framework_simplejwt.tokens import RefreshToken
+
+    try:
+        refresh = RefreshToken(token)
+    except TokenError:
+        return
+    if str(refresh.get(api_settings.USER_ID_CLAIM)) == str(user.pk):
+        refresh.blacklist()
 
 
 class ExportTenantView(generics.GenericAPIView):

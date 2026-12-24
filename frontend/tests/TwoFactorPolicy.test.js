@@ -86,4 +86,16 @@ describe('TwoFactorPolicy', () => {
     expect(wrapper.find('form').exists()).toBe(false)
     expect(wrapper.find('[data-testid=policy-count]').exists()).toBe(false)
   })
+
+  it('hides the old tenant’s setting until the new tenant’s is in', async () => {
+    mocks.get
+      .mockResolvedValueOnce({ require_two_factor: true, members_without_two_factor: 0 })
+      .mockReturnValueOnce(new Promise(() => {})) // The new tenant's: still on its way.
+    const wrapper = await mountIt()
+    expect(wrapper.find('[data-testid=two-factor-policy]').exists()).toBe(true)
+    session.tenant = 'globex'
+    await flushPromises()
+    expect(wrapper.find('[data-testid=two-factor-policy]').exists()).toBe(false)
+    session.tenant = 'acme'
+  })
 })

@@ -72,14 +72,19 @@ async function create() {
   Object.assign(state, { busy: true, errors: {}, error: '' })
   copied.value = false
   const tenant = session.tenant
+  const tenantName = currentMembership()?.name ?? tenant
   try {
     const made = await createApiKey({
       name: form.name.trim(),
       readOnly: form.readOnly,
       expiresInDays: Number(form.expiresInDays) || null,
     })
-    // Switched tenant meanwhile: this key belongs to the old one, not this page.
-    if (tenant !== session.tenant) return
+    // Switched tenant meanwhile: the key still exists and is shown only now, so
+    // show it, saying which tenant it is for.
+    if (tenant !== session.tenant) {
+      created.value = { ...made, elsewhere: tenantName }
+      return
+    }
     created.value = made
     form.name = ''
     await load()
@@ -121,6 +126,9 @@ async function revoke(row) {
 
     <div v-if="created" class="notice" data-testid="new-key">
       <p><strong>Copy this key now.</strong> It won't be shown again.</p>
+      <p v-if="created.elsewhere" data-testid="new-key-elsewhere">
+        It is for {{ created.elsewhere }}, not the tenant you are in now.
+      </p>
       <p>
         <code class="secret" data-testid="new-key-value">{{ created.key }}</code>
       </p>

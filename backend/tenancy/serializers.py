@@ -188,6 +188,12 @@ class CloseTenantSerializer(serializers.Serializer):
     code = serializers.CharField(
         max_length=32, required=False, allow_blank=True, help_text="Needed when two-factor is on."
     )
+    refresh = serializers.CharField(
+        required=False,
+        write_only=True,
+        help_text="This device's refresh token, revoked with the tenant: closing from the "
+        "tenant's own address can't sign out afterwards, since the address stops working.",
+    )
 
 
 class ResourceUsageSerializer(serializers.Serializer):

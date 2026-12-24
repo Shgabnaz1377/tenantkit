@@ -152,4 +152,17 @@ describe('ApiKeysView', () => {
     expect(wrapper.text()).toContain('Server error')
     expect(wrapper.find('[data-testid=no-keys]').exists()).toBe(false)
   })
+
+  it('drops a slow answer for the tenant it has left', async () => {
+    let answerOld
+    api.listApiKeys
+      .mockImplementationOnce(() => new Promise((resolve) => (answerOld = resolve)))
+      .mockResolvedValueOnce([])
+    const wrapper = mount(ApiKeysView)
+    api.session.tenant = 'globex'
+    await flushPromises()
+    answerOld([row]) // acme's keys arrive after globex's.
+    await flushPromises()
+    expect(wrapper.find('[data-testid=no-keys]').exists()).toBe(true)
+  })
 })

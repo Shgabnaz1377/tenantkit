@@ -30,7 +30,10 @@ const when = (value) => (value ? new Date(value).toLocaleString() : '—')
 const labelOf = (value) => eventTypes.value.find((e) => e.value === value)?.label ?? value
 
 async function load() {
-  hooks.value = await listWebhooks()
+  const tenant = session.tenant
+  const found = await listWebhooks()
+  // An answer for a tenant the session has since left: drop it (a newer load runs).
+  if (tenant === session.tenant) hooks.value = found
 }
 
 onMounted(async () => {
@@ -113,7 +116,9 @@ const remove = (hook) =>
   })
 
 async function showDeliveries(hook, cursor = null) {
+  const tenant = session.tenant
   const data = await listWebhookDeliveries(hook.id, cursor)
+  if (tenant !== session.tenant) return // Another tenant's webhook by now.
   open.value = { id: hook.id, cursor, data }
 }
 

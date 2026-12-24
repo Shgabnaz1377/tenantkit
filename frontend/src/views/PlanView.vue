@@ -13,10 +13,13 @@ const RESOURCES = [
 
 async function load() {
   error.value = ''
+  const tenant = session.tenant
   try {
-    plan.value = await getPlan()
+    const found = await getPlan()
+    // An answer for a tenant the session has since left: drop it (a newer load runs).
+    if (tenant === session.tenant) plan.value = found
   } catch (e) {
-    error.value = e.message
+    if (tenant === session.tenant) error.value = e.message
   }
 }
 

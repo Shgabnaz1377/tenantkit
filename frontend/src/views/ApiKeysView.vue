@@ -45,10 +45,13 @@ async function saveRename(row) {
 }
 
 async function load() {
+  const tenant = session.tenant
   try {
-    rows.value = await listApiKeys()
+    const found = await listApiKeys()
+    // An answer for a tenant the session has since left: drop it (a newer load runs).
+    if (tenant === session.tenant) rows.value = found
   } catch (e) {
-    state.error = e.message
+    if (tenant === session.tenant) state.error = e.message
   }
 }
 

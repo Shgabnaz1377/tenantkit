@@ -2,6 +2,7 @@
 import { computed, defineAsyncComponent, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, canManageTenant, session, switchTenant } from '../auth/session.js'
+import { fieldErrors } from '../api/client.js'
 import ProjectTrash from '../components/ProjectTrash.vue'
 import ProjectImport from '../components/ProjectImport.vue'
 // Opened one project at a time, so fetched the first time they are opened.
@@ -246,7 +247,7 @@ async function handOn(project) {
     problem =
       e.status === 412
         ? `${e.message} The list now shows it as it is.`
-        : (e.data?.user?.[0] ?? e.message)
+        : fieldErrors(e).user || e.message // `user` may be a list or a plain string.
   }
   await load()
   error.value = problem

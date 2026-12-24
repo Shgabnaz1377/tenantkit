@@ -321,6 +321,7 @@ user across tenant subdomains.
 | | owner | admin | member |
 |---|---|---|---|
 | See members | yes | yes | yes |
+| See other members' email addresses | yes | yes | no (only their own) |
 | Download the member list as CSV (it has everyone's email) | yes | yes | no |
 | Invite a member or admin, withdraw the invitation | yes | yes | no |
 | Invite an owner, or change or remove an owner | yes | no | no |

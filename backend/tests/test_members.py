@@ -52,6 +52,17 @@ class TestList:
         data = client.get(URL).json()
         assert {m["username"]: m["is_active"] for m in data} == {"alice": True, "carol": False}
 
+    def test_emails_are_for_managers_and_your_own_row(self, alice, bob, client_for):
+        # In globex alice is a plain member and bob the owner.
+        seen_by_alice = {
+            m["username"]: m["email"] for m in client_for("alice", "globex").get(URL).json()
+        }
+        assert seen_by_alice == {"alice": "alice@example.com", "bob": None}
+        seen_by_bob = {
+            m["username"]: m["email"] for m in client_for("bob", "globex").get(URL).json()
+        }
+        assert seen_by_bob == {"alice": "alice@example.com", "bob": "bob@example.com"}
+
     def test_anonymous_is_401(self, api, acme):
         assert api.get(URL, HTTP_X_TENANT="acme").status_code == 401
 

@@ -179,6 +179,29 @@ function applySession(data) {
 
 export const session = readonly(state)
 
+/** Take the session another tab saved, when it is a newer one (another refresh token). */
+function adoptStored() {
+  const stored = load()
+  if (!stored.refresh || stored.refresh === state.refresh) return false
+  Object.assign(state, {
+    access: stored.access ?? null,
+    refresh: stored.refresh,
+    tenant: stored.tenant ?? null,
+    tenants: stored.tenants ?? [],
+    user: stored.user ?? null,
+  })
+  return true
+}
+
+// Tabs share one saved session. When another tab signs in again (a password
+// change ends every other session, say), this one carries on with its tokens
+// rather than failing with its own, now revoked, ones.
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (event) => {
+    if (event.key === STORAGE_KEY && event.newValue) adoptStored()
+  })
+}
+
 export function isAuthenticated() {
   return Boolean(state.refresh && state.access)
 }
@@ -309,8 +332,17 @@ export async function refreshAccess(tenant = state.tenant) {
     )
     return true
   } catch (error) {
-    // The refresh token itself is dead (expired or revoked): nothing to revoke.
-    if (error.status === 401) clearSession()
+    if (error.status === 401) {
+      // Revoked, but another tab may have signed in since: use its session.
+      if (adoptStored()) return true
+      // The refresh token itself is dead (expired or revoked): nothing to revoke.
+      clearSession()
+    }
+    // No longer a member of this tenant (removed from it meanwhile): carry on in
+    // another one, or none. The request isn't retried: it was meant for that tenant.
+    if (error.status === 403 && tenant && !isTwoFactorRefusal(error)) {
+      await refreshWithoutTenant()
+    }
     // The tenant now asks for two-factor: onError already moved the session out of
     // it, so the request can be retried with the new token.
     if (isTwoFactorRefusal(error)) return state.tenant !== tenant && Boolean(state.access)

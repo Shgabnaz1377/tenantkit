@@ -678,3 +678,70 @@ describe('fixes from a bug hunt', () => {
     expect(urls).toEqual(['ok'])
   })
 })
+
+describe('fixes from the second pass', () => {
+  const GLOBEX = { ...SESSION, tenant: { slug: 'globex', name: 'Globex', role: 'member' } }
+
+  it('someone removed from their tenant moves out of it', async () => {
+    const s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, SESSION),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'GET /api/projects/': jsonResponse(401, {
+        detail: 'You are no longer a member of this tenant.',
+        code: 'membership_revoked',
+      }),
+      'POST /api/auth/refresh/': (body) =>
+        body.tenant === 'acme'
+          ? jsonResponse(403, { detail: "You are not a member of tenant 'acme'." })
+          : jsonResponse(200, GLOBEX),
+    })
+    await s.login('alice', 'pw')
+    await expect(s.api.get('/projects/')).rejects.toThrow('no longer a member')
+    expect(s.session.tenant).toBe('globex')
+    // Not retried in the other tenant: it was meant for acme.
+    expect(s.fetchMock.mock.calls.filter(([url]) => url === '/api/projects/')).toHaveLength(1)
+  })
+
+  it('a revoked refresh token takes the newer session another tab saved', async () => {
+    let projects = 0
+    const s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, SESSION),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'GET /api/projects/': (body, init) => {
+        projects += 1
+        return init.headers.Authorization === 'Bearer acc-new'
+          ? jsonResponse(200, [])
+          : jsonResponse(401, { detail: 'Token expired.' })
+      },
+      'POST /api/auth/refresh/': jsonResponse(401, { detail: 'Token is blacklisted' }),
+    })
+    await s.login('alice', 'pw')
+    // Another tab changed the password and saved its new session.
+    localStorage.setItem(
+      'tenantkit.session',
+      JSON.stringify({
+        ...JSON.parse(localStorage.getItem('tenantkit.session')),
+        access: 'acc-new',
+        refresh: 'ref-new',
+      }),
+    )
+    expect(await s.api.get('/projects/')).toEqual([])
+    expect(projects).toBe(2)
+    expect(s.isAuthenticated()).toBe(true)
+    expect(localStorage.getItem('tenantkit.session')).toContain('ref-new')
+  })
+
+  it('takes up a session another tab saves', async () => {
+    const s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, SESSION),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+    })
+    await s.login('alice', 'pw')
+    const newer = JSON.stringify({ access: 'a2', refresh: 'r2', tenant: 'globex', tenants: [] })
+    // Another tab writes it; this tab hears of it from the storage event.
+    localStorage.setItem('tenantkit.session', newer)
+    window.dispatchEvent(new StorageEvent('storage', { key: 'tenantkit.session', newValue: newer }))
+    expect(s.session.tenant).toBe('globex')
+    expect(s.session.refresh).toBe('r2')
+  })
+})

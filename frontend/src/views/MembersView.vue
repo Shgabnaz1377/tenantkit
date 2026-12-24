@@ -59,13 +59,18 @@ function canEdit(member) {
 async function load() {
   loading.value = true
   error.value = ''
+  const tenant = session.tenant
   try {
-    members.value = await api.get('/members/')
-    invitations.value = canManage.value ? await api.get('/invitations/') : []
+    const found = await api.get('/members/')
+    const pending = canManage.value ? await api.get('/invitations/') : []
+    // An answer for a tenant the session has since left: drop it (a newer load runs).
+    if (tenant !== session.tenant) return
+    members.value = found
+    invitations.value = pending
   } catch (e) {
-    error.value = e.message
+    if (tenant === session.tenant) error.value = e.message
   } finally {
-    loading.value = false
+    if (tenant === session.tenant) loading.value = false
   }
 }
 

@@ -15,10 +15,13 @@ const copied = ref(false)
 const day = (value) => new Date(value).toLocaleDateString()
 
 async function load() {
+  const tenant = session.tenant
   try {
-    links.value = await listInviteLinks()
+    const found = await listInviteLinks()
+    // An answer for a tenant the session has since left: drop it (a newer load runs).
+    if (tenant === session.tenant) links.value = found
   } catch (e) {
-    state.error = e.message
+    if (tenant === session.tenant) state.error = e.message
   }
 }
 

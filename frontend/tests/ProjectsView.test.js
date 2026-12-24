@@ -306,6 +306,21 @@ describe('ProjectsView', () => {
       expect(wrapper.get('[role=alert]').text()).toBe('Choose an active member of this tenant.')
       answerHand = () => jsonResponse(200, {})
     })
+
+    it('says why, when the reason comes as a plain string', async () => {
+      // The view raises it outside a serializer, so DRF sends a string, not a list.
+      answerHand = () => jsonResponse(400, { user: 'Choose an active member of this tenant.' })
+      const { wrapper } = await mountAs('admin')
+      await rowOf(wrapper, 'Theirs')
+        .findAll('button')
+        .find((b) => b.text() === 'Hand on')
+        .trigger('click')
+      await flushPromises()
+      await wrapper.get('[data-testid=hand-on]').trigger('submit')
+      await flushPromises()
+      expect(wrapper.get('[role=alert]').text()).toBe('Choose an active member of this tenant.')
+      answerHand = () => jsonResponse(200, {})
+    })
   })
 
   describe('due dates', () => {

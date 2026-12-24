@@ -147,7 +147,8 @@ onMounted(() => Promise.all([loadTenants(), loadOffers()]).catch((e) => (error.v
         label="Download tenant data"
         data-testid="export-tenant"
       />
-      <CloseTenant :tenant="currentMembership()" />
+      <!-- Keyed: another tenant starts a fresh form, with its own count of members. -->
+      <CloseTenant :key="currentMembership().slug" :tenant="currentMembership()" />
     </template>
   </section>
 </template>

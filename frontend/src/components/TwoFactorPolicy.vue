@@ -14,10 +14,13 @@ const error = ref('')
 
 async function load() {
   error.value = ''
+  const tenant = session.tenant
   try {
-    policy.value = await api.get('/tenant/security/')
+    const found = await api.get('/tenant/security/')
+    // An answer for a tenant the session has since left: drop it (a newer load runs).
+    if (tenant === session.tenant) policy.value = found
   } catch (e) {
-    error.value = e.message
+    if (tenant === session.tenant) error.value = e.message
   }
 }
 

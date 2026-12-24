@@ -321,6 +321,7 @@ user across tenant subdomains.
 | | owner | admin | member |
 |---|---|---|---|
 | See members | yes | yes | yes |
+| Download the member list as CSV (it has everyone's email) | yes | yes | no |
 | Invite a member or admin, withdraw the invitation | yes | yes | no |
 | Invite an owner, or change or remove an owner | yes | no | no |
 | Change roles of members and admins, remove them | yes | yes | no |
@@ -1062,6 +1063,7 @@ All endpoints are under `/api/`. "Tenant" means the one resolved from the subdom
 | `GET` | `/tenant/security/` | admin | `{require_two_factor, members_without_two_factor}` |
 | `PATCH` | `/tenant/security/` | owner | `{require_two_factor, code}`; needs two-factor on for the owner |
 | `GET` | `/members/` | member | Members of the tenant, with roles |
+| `GET` | `/members/export/` | owner, admin | the member list as CSV, logged as `member.exported` |
 | `GET` | `/invitations/` | owner/admin | Pending invitations to this tenant |
 | `POST` | `/invitations/` | owner/admin | `{user, role?}` invites a username or email address |
 | `DELETE` | `/invitations/{id}/` | owner/admin | Withdraws an invitation |

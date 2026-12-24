@@ -8,3 +8,6 @@ redis>=8.2.1,<9.0
 gunicorn>=27.0.1,<28.0
 whitenoise>=6.12.0,<7.0
 drf-spectacular>=0.30.0,<1.0
+# kombu's Redis transport imports packaging without declaring it; gunicorn
+# used to bring it in, and since 27 doesn't.
+packaging>=24.0

@@ -593,7 +593,8 @@ them off.
   the shared cache).
   Texts are plain-text templates in `accounts/templates/accounts/email/`.
 - SMTP settings come from `EMAIL_HOST` and friends. With no `EMAIL_HOST`, mail is printed
-  to the console.
+  to the console, which `manage.py check --deploy` refuses (Django's `mail.E001`): set
+  `EMAIL_HOST` in production.
 - Upgrading: accounts that existed before this start unverified, so invitations by email
   stop reaching them until they confirm (invitations by username still work). The
   banner asks them to.

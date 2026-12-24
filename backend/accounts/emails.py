@@ -268,7 +268,7 @@ def _sign_in_stamp(user) -> str:
     nobody confirmed (a typo at sign-up, someone else's) must not open the account.
     """
     value = f"{user.password}|{user.last_login}|{(user.email or '').lower()}"
-    return salted_hmac(LINK_SALT, value).hexdigest()[:20]
+    return salted_hmac(LINK_SALT, value, algorithm="sha256").hexdigest()[:20]
 
 
 def request_sign_in_link(identifier: str, tenant: str | None = None) -> None:
@@ -312,7 +312,7 @@ CHANGE_MAX_AGE = 24 * 3600
 
 def _password_stamp(user) -> str:
     """Changes whenever the password does: a pending address change dies with it."""
-    return salted_hmac(CHANGE_SALT, user.password).hexdigest()[:20]
+    return salted_hmac(CHANGE_SALT, user.password, algorithm="sha256").hexdigest()[:20]
 
 
 def _address_taken(user, email: str) -> bool:

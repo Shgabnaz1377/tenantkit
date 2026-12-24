@@ -285,18 +285,31 @@ API_URL = os.environ.get("API_URL", "") or APP_URL
 # SMTP when EMAIL_HOST is set (docker compose uses Mailpit); otherwise mail is
 # printed to the console, which is enough for development and tests.
 # EMAIL_BACKEND overrides both (the end-to-end tests write mail to files).
-EMAIL_HOST = os.environ.get("EMAIL_HOST", "")
-EMAIL_BACKEND = os.environ.get("EMAIL_BACKEND") or (
+# The environment variables keep their names; Django 6 takes them as MAILERS.
+_MAIL_HOST = os.environ.get("EMAIL_HOST", "")
+_MAIL_BACKEND = os.environ.get("EMAIL_BACKEND") or (
     "django.core.mail.backends.smtp.EmailBackend"
-    if EMAIL_HOST
+    if _MAIL_HOST
     else "django.core.mail.backends.console.EmailBackend"
 )
-EMAIL_FILE_PATH = os.environ.get("EMAIL_FILE_PATH", str(BASE_DIR / "sent-mail"))
-EMAIL_PORT = env_int("EMAIL_PORT", 587)
-EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
-EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
-EMAIL_USE_TLS = env_bool("EMAIL_USE_TLS", default=EMAIL_PORT == 587)
-EMAIL_TIMEOUT = 10
+_MAIL_PORT = env_int("EMAIL_PORT", 587)
+# Each backend takes only its own options (an unknown one is an error).
+_MAIL_OPTIONS = {
+    "django.core.mail.backends.smtp.EmailBackend": {
+        "host": _MAIL_HOST,
+        "port": _MAIL_PORT,
+        "username": os.environ.get("EMAIL_HOST_USER", ""),
+        "password": os.environ.get("EMAIL_HOST_PASSWORD", ""),
+        "use_tls": env_bool("EMAIL_USE_TLS", default=_MAIL_PORT == 587),
+        "timeout": 10,
+    },
+    "django.core.mail.backends.filebased.EmailBackend": {
+        "file_path": os.environ.get("EMAIL_FILE_PATH", str(BASE_DIR / "sent-mail")),
+    },
+}
+MAILERS = {
+    "default": {"BACKEND": _MAIL_BACKEND, "OPTIONS": _MAIL_OPTIONS.get(_MAIL_BACKEND, {})},
+}
 DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "tenantkit <no-reply@localhost>")
 # Password-reset links work for an hour; verification links for a week.
 PASSWORD_RESET_TIMEOUT = env_int("PASSWORD_RESET_TIMEOUT", 3600)

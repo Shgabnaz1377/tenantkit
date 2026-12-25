@@ -224,8 +224,18 @@ async function refreshWithoutTenant(tries = 3) {
     // theme request's own refusal would wait on that leave, and so on itself.
     void loadTheme()
     return true
-  } catch {
-    return renewed() ? refreshWithoutTenant(tries - 1) : false
+  } catch (error) {
+    if (renewed()) return refreshWithoutTenant(tries - 1)
+    // This session's refresh token is dead (revoked by a password change, say),
+    // though its access token may still work a while: as refreshAccess does, take
+    // up another tab's newer session, or sign out, rather than stay stuck in the
+    // tenant it couldn't leave.
+    if (error?.status === 401 && state.refresh === refresh && state.sessionId === sessionId) {
+      if (!adoptStored()) clearSession()
+      else if (tries > 1 && state.refresh !== refresh && state.sessionId === sessionId)
+        return refreshWithoutTenant(tries - 1) // The same person signed in again.
+    }
+    return false
   }
 }
 
@@ -828,7 +838,7 @@ export function exportTenant() {
 
 /** Everything the app holds about the signed-in user. */
 export function exportAccount() {
-  return api.get('/auth/account/export/')
+  return api.get('/auth/account/export/', ACCOUNT)
 }
 
 // --- Two-factor sign-in --------------------------------------------------------------

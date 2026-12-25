@@ -582,6 +582,41 @@ describe('tenants that ask for two-factor, edge cases', () => {
   })
 })
 
+describe('the account export', () => {
+  it('goes out without a tenant: it is the account’s, whichever tenant is open', async () => {
+    const s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, SESSION),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'GET /api/auth/account/export/': (_, init) => {
+        expect(init.headers['X-Tenant']).toBeUndefined()
+        return jsonResponse(200, { format: 'tenantkit.account-export' })
+      },
+    })
+    await s.login('alice', 'pw')
+    expect(await s.exportAccount()).toEqual({ format: 'tenantkit.account-export' })
+  })
+})
+
+describe('leaving a tenant that started asking for two-factor', () => {
+  it('signs out when the refresh token is dead, rather than stay stuck in it', async () => {
+    const s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, SESSION),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'GET /api/projects/': jsonResponse(403, {
+        detail: 'Acme asks every member to use two-factor sign-in.',
+        code: 'two_factor_required',
+        tenant: 'acme',
+      }),
+      // Revoked by a password change on another device.
+      'POST /api/auth/refresh/': jsonResponse(401, { detail: 'Token is blacklisted' }),
+    })
+    await s.login('alice', 'pw')
+    await expect(s.api.get('/projects/')).rejects.toMatchObject({ status: 403 })
+    await vi.waitFor(() => expect(s.isAuthenticated()).toBe(false))
+    expect(localStorage.getItem('tenantkit.session')).toBeNull()
+  })
+})
+
 describe('notifications', () => {
   it('keeps the unread count, and marks read', async () => {
     const s = await freshSession({

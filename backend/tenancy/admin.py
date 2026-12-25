@@ -23,6 +23,20 @@ class TenantForm(forms.ModelForm):
         self.fields["plan"].initial = current or settings.DEFAULT_PLAN
 
 
+def _withdraw(request, membership, **why):
+    """Withdraw the invitations ``membership``'s user may no longer send, now that an
+    operator changed or removed it here. The API's role changes and removals do the
+    same, or those would hold seats and show as pending though nobody could accept
+    them."""
+    from .context import no_tenant
+    from .members import withdraw_unbacked_invitations
+
+    with no_tenant():
+        withdraw_unbacked_invitations(
+            membership.tenant, membership.user, actor=request.user, by_operator=True, **why
+        )
+
+
 class MembershipInline(admin.TabularInline):
     model = Membership
     extra = 0
@@ -52,9 +66,32 @@ class TenantAdmin(admin.ModelAdmin):
         else:
             super().save_model(request, obj, form, change)
 
+    def save_formset(self, request, form, formset, change):
+        super().save_formset(request, form, formset, change)
+        if formset.model is Membership:
+            for membership, _ in formset.changed_objects:
+                _withdraw(request, membership, role_changed=True)
+            for membership in formset.deleted_objects:
+                _withdraw(request, membership, member_left=True)
+
 
 @admin.register(Membership)
 class MembershipAdmin(admin.ModelAdmin):
     list_display = ["user", "tenant", "role", "created_at"]
     list_filter = ["role", "tenant"]
     search_fields = ["user__username", "tenant__slug"]
+
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        if change:
+            _withdraw(request, obj, role_changed=True)
+
+    def delete_model(self, request, obj):
+        super().delete_model(request, obj)
+        _withdraw(request, obj, member_left=True)
+
+    def delete_queryset(self, request, queryset):
+        removed = list(queryset.select_related("tenant", "user"))
+        super().delete_queryset(request, queryset)
+        for membership in removed:
+            _withdraw(request, membership, member_left=True)

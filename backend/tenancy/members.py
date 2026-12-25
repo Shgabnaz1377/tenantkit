@@ -243,26 +243,25 @@ def _inviter_still_entitled():
     )
 
 
-def withdraw_sent_by_deactivated(user) -> int:
-    """``user``'s account was deactivated (in Django admin, say): withdraw (and log)
-    every invitation they sent. Nobody could accept them any more, yet they would
-    hold seats and show as pending; and withdrawn, they can't come back to life
-    over the plan's limit if the account is turned on again. Returns how many."""
-    sent = Invitation.all_tenants.filter(invited_by=user).select_related("tenant")
+def withdraw_sent_by(user, **why) -> int:
+    """Withdraw (and log) every invitation ``user`` sent: their account was
+    deactivated or is being deleted (in Django admin, say). Nobody could accept
+    them any more, yet they would hold seats and show as pending; and withdrawn,
+    they can't come back to life over the plan's limit if the account is turned on
+    again. Returns how many."""
+    from .context import no_tenant
+
     count = 0
-    for invitation in sent:
-        record(
-            invitation.tenant,
-            Action.INVITATION_REVOKED,
-            actor=None,
-            data={
-                "identifier": invitation.identifier,
-                "role": invitation.role,
-                "inviter_deactivated": True,
-            },
-        )
-        invitation.delete()
-        count += 1
+    with no_tenant():  # Every tenant's, whichever one this runs in.
+        for invitation in Invitation.all_tenants.filter(invited_by=user).select_related("tenant"):
+            record(
+                invitation.tenant,
+                Action.INVITATION_REVOKED,
+                actor=None,
+                data={"identifier": invitation.identifier, "role": invitation.role, **why},
+            )
+            invitation.delete()
+            count += 1
     return count
 
 

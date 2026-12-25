@@ -87,8 +87,14 @@ async function refresh() {
 }
 
 onMounted(refresh)
-// Switching tenants (or the membership arriving) can make the log visible.
-watch([() => session.tenant, allowed], refresh)
+// Switching tenants (or the membership arriving) can make the log visible. The old
+// tenant's events and its "Show older" cursor go first: they aren't this one's.
+watch([() => session.tenant, allowed], () => {
+  events.value = []
+  nextCursor.value = null
+  error.value = ''
+  refresh()
+})
 watch([() => filters.action, () => filters.from, () => filters.to], () => load())
 </script>
 

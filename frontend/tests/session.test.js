@@ -1770,3 +1770,27 @@ describe('fixes from the second pass', () => {
     expect(s.session.refresh).toBe('r2')
   })
 })
+
+describe('answers for a session signed out meanwhile', () => {
+  it('leave the tenant list and the unread badge alone', async () => {
+    let tenants, unread
+    const s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, SESSION),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'GET /api/tenants/': () => new Promise((resolve) => (tenants = resolve)),
+      'GET /api/me/notifications/unread/': () => new Promise((resolve) => (unread = resolve)),
+      'POST /api/auth/logout/': jsonResponse(204, null),
+    })
+    await s.login('alice', 'pw')
+    const listing = s.loadTenants()
+    const counting = s.refreshUnread()
+    await vi.waitFor(() => expect(tenants && unread).toBeTruthy())
+    await s.logout()
+    tenants(jsonResponse(200, [{ slug: 'secret', name: 'Secret', role: 'owner' }]))
+    unread(jsonResponse(200, { unread: 9 }))
+    await Promise.all([listing, counting])
+    expect(s.session.tenants).toEqual([])
+    expect(s.session.unread).toBe(0)
+    expect(localStorage.getItem('tenantkit.session') ?? '').not.toContain('secret')
+  })
+})

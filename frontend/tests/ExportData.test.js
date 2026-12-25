@@ -46,4 +46,20 @@ describe('ExportData', () => {
     expect(wrapper.find('[role=alert]').text()).toBe('Request was throttled.')
     wrapper.unmount()
   })
+
+  it('names the file for the tenant it was asked in, even after a switch', async () => {
+    URL.createObjectURL = vi.fn(() => 'blob:x')
+    URL.revokeObjectURL = vi.fn()
+    let saved = null
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function () {
+      saved = this.download
+    })
+    let answer
+    const wrapper = mountWith(() => new Promise((resolve) => (answer = resolve)))
+    await wrapper.find('button').trigger('click')
+    await wrapper.setProps({ filename: 'globex-export' })
+    answer({ format: 'tenantkit.tenant-export' })
+    await flushPromises()
+    expect(saved).toMatch(/^acme-export-/)
+  })
 })

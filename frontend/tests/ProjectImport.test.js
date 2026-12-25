@@ -49,6 +49,21 @@ describe('ProjectImport', () => {
     live.tenant = 'acme'
   })
 
+  it('an older file’s check that answers last doesn’t replace the newer preview', async () => {
+    let first
+    api.post
+      .mockImplementationOnce(() => new Promise((resolve) => (first = resolve)))
+      .mockResolvedValueOnce({ dry_run: true, created: 0, rows: [ROWS[1]] })
+    const wrapper = await opened()
+    await pick(wrapper, 'name\nApollo\n', 'one.csv')
+    await pick(wrapper, 'name\nZeus\n', 'two.csv')
+    first({ dry_run: true, created: 0, rows: [ROWS[0]] })
+    await flushPromises()
+    const preview = wrapper.find('[data-testid=import-preview]').text()
+    expect(preview).toContain('Zeus')
+    expect(preview).not.toContain('Apollo')
+  })
+
   it('previews with a dry run, then imports and says so', async () => {
     api.post
       .mockResolvedValueOnce({ dry_run: true, created: 0, rows: ROWS })

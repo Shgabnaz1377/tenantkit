@@ -13,8 +13,10 @@ const state = reactive({ busy: false, error: '', done: false })
 
 async function run() {
   Object.assign(state, { busy: true, error: '', done: false })
+  // Named as it was when asked for: a tenant switch meanwhile renames the prop.
+  const filename = props.filename
   try {
-    downloadJson(await props.load(), `${props.filename}-${today()}.json`)
+    downloadJson(await props.load(), `${filename}-${today()}.json`)
     state.done = true
   } catch (e) {
     state.error = e.message

@@ -128,7 +128,7 @@ def invite(actor: Membership, identifier: str, role: str, *, resend: bool = Fals
     invitee = resolve_invitee(typed)
     # Locked first: two invitations of the same identifier at once (a double click
     # on "Send again") must not both find no earlier one and both insert.
-    Tenant.objects.select_for_update().filter(pk=actor.tenant_id).first()
+    Tenant.objects.select_for_update(no_key=True).filter(pk=actor.tenant_id).first()
     previous = Invitation.objects.filter(identifier=identifier).select_related("invitee").first()
     if (
         resend
@@ -210,7 +210,7 @@ def revoke(actor: Membership, invitation: Invitation) -> None:
     _require_manager(actor)
     # Locked (the tenant first, as everywhere) and read afresh: accepted or
     # replaced meanwhile, it isn't there to withdraw, and isn't logged as withdrawn.
-    Tenant.objects.select_for_update().filter(pk=actor.tenant_id).first()
+    Tenant.objects.select_for_update(no_key=True).filter(pk=actor.tenant_id).first()
     invitation = Invitation.objects.select_for_update().filter(pk=invitation.pk).first()
     if invitation is None:
         raise NotFound("This invitation was accepted or withdrawn meanwhile.")
@@ -319,7 +319,7 @@ def _own_invitation(user, invitation_id: int) -> Invitation:
     # Locked, the tenant first as invite() and revoke() take them (or the two
     # could deadlock): one withdrawn or replaced meanwhile is gone once the lock
     # is ours, never accepted after the fact (as joining by link locks its link).
-    Tenant.objects.select_for_update().filter(pk=tenant_id["tenant_id"]).first()
+    Tenant.objects.select_for_update(no_key=True).filter(pk=tenant_id["tenant_id"]).first()
     invitation = (
         invitations_for(user).filter(pk=invitation_id).select_for_update(of=("self",)).first()
     )

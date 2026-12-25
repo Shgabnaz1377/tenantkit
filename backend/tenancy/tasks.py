@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 def onboard_tenant(self, tenant_id: int) -> dict:
     """Seed a new tenant's defaults. Idempotent: a second run is a no-op."""
     with transaction.atomic():
-        tenant = Tenant.objects.select_for_update().get(pk=tenant_id)
+        tenant = Tenant.objects.select_for_update(no_key=True).get(pk=tenant_id)
         if tenant.onboarded_at is not None:
             return {"tenant": tenant.slug, "status": "already-onboarded"}
 

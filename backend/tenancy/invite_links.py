@@ -116,7 +116,7 @@ def join(user, token: str) -> tuple[Membership, bool]:
     # The tenant locked first, whatever its plan, as accepting an invitation and
     # inviting lock it: joining both ways at once then takes turns, instead of
     # each waiting on the other's rows (a deadlock, then a 500).
-    Tenant.objects.select_for_update().filter(pk=find(token).tenant_id).first()
+    Tenant.objects.select_for_update(no_key=True).filter(pk=find(token).tenant_id).first()
     link = find(token, lock=True)
     existing = Membership.objects.filter(user=user, tenant=link.tenant).first()
     if existing is not None:

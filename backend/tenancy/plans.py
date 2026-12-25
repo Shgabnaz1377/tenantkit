@@ -112,7 +112,7 @@ def enforce(
     cap = limit(tenant, resource)
     if cap is None:
         return
-    Tenant.objects.select_for_update().filter(pk=tenant.pk).first()
+    Tenant.objects.select_for_update(no_key=True).filter(pk=tenant.pk).first()
     current = COUNTERS[resource](tenant) if used is None else used()
     if current + adding > cap:
         raise LimitReached(resource, cap, label(tenant))
@@ -127,7 +127,11 @@ def change_plan(tenant: Tenant, plan: str, *, actor=None) -> bool:
 
     if plan not in settings.PLANS:
         raise ValueError(f"Unknown plan {plan!r}. Plans: {', '.join(settings.PLANS)}.")
-    old = Tenant.objects.select_for_update().values_list("plan", flat=True).get(pk=tenant.pk)
+    old = (
+        Tenant.objects.select_for_update(no_key=True)
+        .values_list("plan", flat=True)
+        .get(pk=tenant.pk)
+    )
     if old == plan:
         return False
     tenant.plan = plan

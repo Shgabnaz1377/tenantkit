@@ -40,10 +40,11 @@ def close_tenant(actor: Membership) -> Tenant:
         raise PermissionDenied("Only owners can close a tenant.")
     tenant = actor.tenant
     with transaction.atomic():
-        still_owner(actor, "Only owners can close a tenant.")
         # Locked and read afresh: closed twice at once (a double click, two
         # owners), the second finds it closed and logs (and sends) nothing more.
-        current = Tenant.objects.select_for_update().filter(pk=tenant.pk).first()
+        # The tenant before the membership, as the admin saves them.
+        current = Tenant.objects.select_for_update(no_key=True).filter(pk=tenant.pk).first()
+        still_owner(actor, "Only owners can close a tenant.")
         if current is None or not current.is_active:
             return current or tenant
         record(tenant, Action.TENANT_CLOSED, actor=actor.user)
@@ -53,8 +54,9 @@ def close_tenant(actor: Membership) -> Tenant:
 
 def still_owner(actor: Membership, refusal: str) -> None:
     """Refuse unless ``actor`` is an owner now, not just when the request began:
-    demoted or removed meanwhile, their authority went with it. Locked (the
-    membership before the tenant), so the change can't land until this commits."""
+    demoted or removed meanwhile, their authority went with it. Locked (after
+    the tenant, as the admin takes them), so the change can't land until this
+    commits."""
     if not Membership.objects.select_for_update().filter(pk=actor.pk, role=Role.OWNER).exists():
         raise PermissionDenied(refusal)
 

@@ -56,7 +56,8 @@ class ApiKeyViewSet(
         data = serializer.validated_data
         # Lock the membership first: concurrent creates would each count the
         # keys before any was added, and all pass the limit.
-        Membership.objects.select_for_update().filter(pk=request.membership.pk).first()
+        if not Membership.objects.select_for_update().filter(pk=request.membership.pk).exists():
+            raise PermissionDenied("You are no longer a member of this tenant.")  # Meanwhile.
         mine = ApiKey.objects.filter(user=request.user)
         if mine.count() >= settings.API_KEYS_PER_USER:
             limit = settings.API_KEYS_PER_USER

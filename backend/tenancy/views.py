@@ -447,8 +447,8 @@ class TenantSecurityView(generics.GenericAPIView):
             )
         wanted = payload.validated_data["require_two_factor"]
         with transaction.atomic():
+            tenant = Tenant.objects.select_for_update(no_key=True).get(pk=request.tenant.pk)
             still_owner(request.membership, "Only owners can change this.")
-            tenant = Tenant.objects.select_for_update().get(pk=request.tenant.pk)
             if tenant.require_two_factor != wanted:
                 # Only for a real change, and inside it: a recovery code is used up
                 # by checking it, so a request that changes nothing (or fails to

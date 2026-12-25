@@ -54,8 +54,13 @@ from .serializers import (
 def lock_tenant(tenant: Tenant) -> None:
     """Hold the tenant row until the transaction ends. Every path that checks
     project names and then writes one takes it first, so two of them can't
-    both pass the check with the same name (and fail on the constraint)."""
-    Tenant.objects.select_for_update().filter(pk=tenant.pk).first()
+    both pass the check with the same name (and fail on the constraint).
+
+    No key update, as every tenant lock here: it still makes those paths take
+    turns, but doesn't block rows that merely point at the tenant (an audit
+    event, a comment). A plain FOR UPDATE would, so a write that locked a
+    project and then logged could deadlock with a rename holding the tenant."""
+    Tenant.objects.select_for_update(no_key=True).filter(pk=tenant.pk).first()
 
 
 # These see only projects in the trash; every other action sees only live ones.
@@ -736,11 +741,10 @@ class CommentViewSet(
     def get_queryset(self):
         return Comment.objects.filter(project=self.project())
 
-    @transaction.atomic  # The comment and the notifications of whom it mentions, or neither.
-    def perform_create(self, serializer):
-        user = self.request.user
-        # Locked and read afresh (as trashing locks it): trashed or purged meanwhile,
-        # it's a 404, not a comment on a project in the trash, or a failed insert.
+    def _live_project(self) -> Project:
+        """The project, locked and read afresh (as trashing locks it): trashed or
+        purged meanwhile, it's a 404, not a comment written in the trash (whose
+        mentions would notify) or a failed insert."""
         project = (
             Project.objects.select_for_update(no_key=True)
             .filter(pk=self.project().pk, deleted_at__isnull=True)
@@ -748,7 +752,14 @@ class CommentViewSet(
         )
         if project is None:
             raise NotFound("No such project.")
-        comment = serializer.save(project=project, author=user, author_username=user.get_username())
+        return project
+
+    @transaction.atomic  # The comment and the notifications of whom it mentions, or neither.
+    def perform_create(self, serializer):
+        user = self.request.user
+        comment = serializer.save(
+            project=self._live_project(), author=user, author_username=user.get_username()
+        )
         self._tell(comment, mentions.mentioned_members(self.request.tenant, comment.body, user))
 
     @transaction.atomic
@@ -756,6 +767,7 @@ class CommentViewSet(
         if serializer.instance.author_id != self.request.user.pk:
             raise PermissionDenied("Only its author can edit a comment.")
         tenant, user = self.request.tenant, self.request.user
+        self._live_project()  # Before the comment: the order trashing takes them.
         # Locked, and read afresh: two saves at once (a double click) must not both
         # start from the old body, and so both tell the same people.
         locked = Comment.objects.select_for_update().filter(pk=serializer.instance.pk).first()

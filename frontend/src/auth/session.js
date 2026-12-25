@@ -562,7 +562,11 @@ export async function switchTenant(slug, tries = 3) {
 }
 
 export async function loadTenants() {
-  state.tenants = await api.get('/tenants/')
+  const { sessionId } = state
+  const tenants = await api.get('/tenants/')
+  // Signed out (or another person's session taken up) meanwhile: not theirs.
+  if (state.sessionId !== sessionId) return state.tenants
+  state.tenants = tenants
   persist()
   return state.tenants
 }
@@ -898,9 +902,10 @@ export async function newRecoveryCodes(password, code) {
 /** How many unread notifications there are (kept in `session.unread`). */
 export async function refreshUnread() {
   if (!state.refresh) return 0
+  const { sessionId } = state
   try {
     const { unread } = await api.get('/me/notifications/unread/', { tenant: false })
-    state.unread = unread
+    if (state.sessionId === sessionId) state.unread = unread
   } catch {
     // A badge that can't update keeps its last value.
   }
@@ -920,8 +925,9 @@ export function listNotifications(cursor = null, { unread = false } = {}) {
 /** Mark these notifications read (all of them without ids). */
 export async function markNotificationsRead(ids) {
   const body = ids ? { ids } : {}
+  const { sessionId } = state
   const { unread } = await api.post('/me/notifications/read/', body, { tenant: false })
-  state.unread = unread
+  if (state.sessionId === sessionId) state.unread = unread
   return unread
 }
 

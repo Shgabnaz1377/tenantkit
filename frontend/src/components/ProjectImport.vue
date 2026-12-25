@@ -17,6 +17,11 @@ const done = ref('')
 const ready = computed(() => rows.value.length > 0 && rows.value.every((r) => !r.errors.length))
 const wrong = computed(() => rows.value.filter((r) => r.errors.length).length)
 
+// Only the newest file and the newest answer count: an older file read or checked
+// after a newer one was picked must not replace its preview.
+let picked = 0
+let latest = 0
+
 function reset() {
   text.value = ''
   fileName.value = ''
@@ -28,7 +33,9 @@ async function send(dryRun) {
   // Answers for a tenant since left, or another session, are not this panel's.
   const tenant = session.tenant
   const sessionId = session.sessionId
-  const stale = () => tenant !== session.tenant || sessionId !== session.sessionId
+  const mine = ++latest
+  const stale = () =>
+    mine !== latest || tenant !== session.tenant || sessionId !== session.sessionId
   busy.value = true
   error.value = ''
   try {
@@ -42,7 +49,7 @@ async function send(dryRun) {
     error.value = e.message
     return null
   } finally {
-    busy.value = false
+    if (mine === latest) busy.value = false
   }
 }
 
@@ -60,10 +67,15 @@ async function onFile(event) {
   const [file] = event.target.files ?? []
   event.target.value = '' // Picking the same file again still fires change.
   if (!file) return
+  const pick = ++picked
+  latest++ // An older file's check still out is not this file's.
+  busy.value = false
   reset()
   done.value = ''
   fileName.value = file.name
-  text.value = await readText(file)
+  const content = await readText(file)
+  if (pick !== picked) return
+  text.value = content
   await send(true)
 }
 

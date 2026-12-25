@@ -164,4 +164,15 @@ describe('ActivityView', () => {
     expect(wrapper.text()).toContain('Only tenant owners and admins')
     expect(api.get).not.toHaveBeenCalled()
   })
+
+  it('a tenant switch clears the old tenant’s events and its “Show older” cursor', async () => {
+    respond({ next: 'https://x/api/audit/?cursor=acme-cursor' })
+    const wrapper = mount(ActivityView)
+    await flushPromises()
+    api.get.mockImplementation(() => new Promise(() => {})) // The new tenant's log is slow.
+    session.tenant = 'globex'
+    await flushPromises()
+    expect(wrapper.find('[data-testid=activity]').text()).not.toContain('Apollo')
+    expect(wrapper.findAll('button').some((b) => /Show older|Loading/.test(b.text()))).toBe(false)
+  })
 })

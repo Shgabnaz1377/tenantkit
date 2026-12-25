@@ -279,6 +279,17 @@ Then point `DATABASE_URL` at `tenantkit_app`.
   refresh endpoint refuses any refresh token whose `iat` is older. That covers tokens
   minted before the blacklist was installed, too.
 
+**Usernames** are unique in any case: sign-up refuses "alice" next to "Alice", and holds
+a PostgreSQL advisory lock on the folded name (and the address) while it checks, so two
+sign-ups at once can't both take it (`accounts/locks.py`). Sign-in, password resets,
+invitations and handing a project on all find a name the same way
+(`accounts.emails.by_username`): folded as sign-up stores it (NFKC), then one match in
+any case. Accounts made before that rule (or by Django admin) may differ only in case;
+then only the exact name matches, never a guess between them. One known limit of those
+older pairs: they share one invitation per tenant, because invitations are keyed on the
+text typed, never on the account it names. Keying them on the account would show
+inviters which names are real.
+
 The trade-off: access tokens are stateless and stay valid until they expire, even after
 logout. Short access-token lifetimes plus the per-request membership check cover the
 important case, which is removing a user from a tenant.
@@ -288,7 +299,7 @@ important case, which is removing a user from a tenant.
 | Limit | Applies to | Counts | Default |
 |---|---|---|---|
 | `THROTTLE_AUTH_IP` | login, sign-up | every attempt, per client IP | 30/min |
-| `THROTTLE_AUTH_USER_FAILURES` | login | failed attempts only, per username | 10/min |
+| `THROTTLE_AUTH_USER_FAILURES` | login | failed attempts only, per account (however its name is spelt) | 10/min |
 | `THROTTLE_AUTH_REFRESH` | refresh, logout | every call, per client IP | 300/min |
 | `THROTTLE_JOIN_IP` | invite-link preview and join | every call, per client IP | 120/min |
 | `THROTTLE_UNSUBSCRIBE_IP` | unsubscribe links (mail apps send these from shared servers) | every call, per client IP | 600/min |
@@ -312,6 +323,18 @@ process serves the API. The client IP comes from `REMOTE_ADDR` unless
 `DJANGO_NUM_PROXIES` says how many proxies to trust in `X-Forwarded-For`. Only raise it
 when clients can't reach Django except through those proxies. In Docker Compose the
 backend port is bound to `127.0.0.1` for that reason.
+
+**In the web app, a tenant switch can land while a change is still on its way.** Each
+page drops answers for a tenant it no longer shows. So the API client tells the whole
+app instead: "Done in Acme, after this page moved away from it", or the error. A
+request is never retried in a tenant it wasn't sent for. It fails with
+`code: "tenant_changed"`. A one-time secret (an API key, a signing secret, an invite
+link) that comes back after a switch is shown app-wide until dismissed, because it
+can't be shown again. Tabs share one saved session. Another tab's move counts as a move
+here too. A late answer for a session that has since signed out, or that another person
+has taken over, is dropped, and every page starts afresh for the new person (pages
+opened from an email link excepted). `frontend/src/auth/session.js` and
+`frontend/src/api/client.js` hold the rules, and their unit tests cover each case.
 
 The SPA keeps tokens in `localStorage` to stay simple. For a production app, consider
 an httpOnly refresh cookie on the parent domain, which also lets the session follow the

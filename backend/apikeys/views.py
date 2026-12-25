@@ -119,6 +119,13 @@ class ApiKeyViewSet(
 
     @transaction.atomic
     def perform_destroy(self, instance):
+        # Locked and read afresh: revoked twice at once, the second is a 404 and
+        # isn't logged again.
+        instance = (
+            ApiKey.objects.select_for_update().filter(pk=instance.pk).select_related("user").first()
+        )
+        if instance is None:
+            raise NotFound("This key was revoked.")
         if instance.user_id != self.request.user.pk and not self.request.membership.can_manage:
             raise PermissionDenied("You can only revoke your own keys.")
         record(

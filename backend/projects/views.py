@@ -799,6 +799,11 @@ class CommentViewSet(
         if not mine and not self.request.membership.can_manage:
             raise PermissionDenied("Only its author or a tenant admin can delete a comment.")
         with transaction.atomic():
+            # Locked and read afresh: deleted twice at once, the second is a 404
+            # and isn't logged again.
+            instance = Comment.objects.select_for_update().filter(pk=instance.pk).first()
+            if instance is None:
+                raise NotFound("This comment was deleted.")
             if not mine:
                 record(
                     self.request.tenant,

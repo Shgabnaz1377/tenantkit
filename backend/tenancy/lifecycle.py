@@ -98,7 +98,7 @@ def blocking_tenants(user) -> list[Tenant]:
         .order_by("tenant_id")
     ):
         owners = list(
-            Membership.objects.select_for_update()
+            Membership.objects.select_for_update(of=("self",))  # Not the users' rows.
             .filter(tenant=membership.tenant, role=Role.OWNER)
             .select_related("user")
             .order_by("pk")

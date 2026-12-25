@@ -72,7 +72,7 @@ def _ensure_another_owner(tenant: Tenant, leaving: Membership) -> None:
     # Lock every owner row (in a fixed order), as lifecycle.blocking_tenants does, so
     # two owners stepping down at once can't each count on the other staying.
     owners = list(
-        Membership.objects.select_for_update()
+        Membership.objects.select_for_update(of=("self",))  # Not the users' rows.
         .filter(tenant=tenant, role=Role.OWNER)
         .select_related("user")
         .order_by("pk")

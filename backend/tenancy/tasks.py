@@ -18,7 +18,9 @@ logger = logging.getLogger(__name__)
 def onboard_tenant(self, tenant_id: int) -> dict:
     """Seed a new tenant's defaults. Idempotent: a second run is a no-op."""
     with transaction.atomic():
-        tenant = Tenant.objects.select_for_update(no_key=True).get(pk=tenant_id)
+        tenant = Tenant.objects.select_for_update(no_key=True).filter(pk=tenant_id).first()
+        if tenant is None:  # Purged meanwhile: nothing to do, nothing to retry.
+            return {"tenant": None, "status": "gone"}
         if tenant.onboarded_at is not None:
             return {"tenant": tenant.slug, "status": "already-onboarded"}
 
@@ -41,11 +43,18 @@ def onboard_stragglers(minutes: int = 5) -> int:
     Returns how many were queued."""
     from accounts.emails import queue
 
-    cutoff = timezone.now() - timedelta(minutes=minutes)
+    now = timezone.now()
     waiting = list(
-        Tenant.objects.filter(onboarded_at__isnull=True, created_at__lt=cutoff).values_list(
-            "pk", flat=True
-        )
+        Tenant.objects.filter(
+            onboarded_at__isnull=True,
+            # Live ones only: no welcome project in a tenant closed or suspended
+            # meanwhile. And for a day: one whose onboarding always fails isn't
+            # retried for good (its errors are in the log by then).
+            is_active=True,
+            closed_at__isnull=True,
+            created_at__lt=now - timedelta(minutes=minutes),
+            created_at__gt=now - timedelta(days=1),
+        ).values_list("pk", flat=True)
     )
     for tenant_id in waiting:
         queue(onboard_tenant, tenant_id)

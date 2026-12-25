@@ -125,11 +125,14 @@ export function createApiClient({
 export function fieldErrors(error) {
   const data = error?.data
   if (!data || typeof data !== 'object' || Array.isArray(data)) return {}
+  // A string `code` names the error (e.g. "plan_limit"); a list is a field called
+  // code. Next to a named error, only lists are field messages: its other keys (a
+  // plan limit's `resource` and `limit`, say) are facts about it.
+  const named = typeof data.code === 'string'
   const result = {}
   for (const [field, messages] of Object.entries(data)) {
     if (field === 'detail') continue
-    // A string `code` names the error (e.g. "sole_owner"); a list is a field called code.
-    if (field === 'code' && !Array.isArray(messages)) continue
+    if (named && !Array.isArray(messages)) continue
     result[field] = [].concat(messages).join(' ')
   }
   return result

@@ -263,7 +263,7 @@ class SignupSerializer(serializers.Serializer):
     rules (email domain, seats) are checked against the new account."""
 
     username = serializers.CharField(max_length=150)
-    email = serializers.EmailField()
+    email = serializers.EmailField(max_length=254)  # The column's length.
     password = serializers.CharField(write_only=True, trim_whitespace=False)
     tenant_slug = serializers.CharField(
         max_length=50, validators=[validate_tenant_slug], required=False
@@ -276,6 +276,9 @@ class SignupSerializer(serializers.Serializer):
         # As create_user() will store it (NFKC): fullwidth "\uff22\uff2f\uff22" is "BOB", so
         # the check below must see "BOB" to find "bob".
         value = user_model.normalize_username(value)
+        longest = user_model._meta.get_field(user_model.USERNAME_FIELD).max_length
+        if len(value) > longest:  # NFKC can lengthen it ("\ufb03" is "ffi").
+            raise serializers.ValidationError(f"Usernames can be at most {longest} characters.")
         user_model.username_validator(value)
         if "@" in value:
             # Invitations treat "@" as "this is an email address"; a username that

@@ -43,7 +43,11 @@ async function saveRename(row) {
     if (renaming.id === row.id) renaming.id = null // Not another key's, opened meanwhile.
     await load()
   } catch (e) {
-    if (tenant === session.tenant) renaming.error = fieldErrors(e).name || e.message
+    if (tenant !== session.tenant) return
+    const problem = fieldErrors(e).name || e.message
+    // Under its own form; another key's, opened meanwhile, isn't the one refused.
+    if (renaming.id === row.id) renaming.error = problem
+    else state.error = `Couldn’t rename “${row.name}”: ${problem}`
   }
 }
 

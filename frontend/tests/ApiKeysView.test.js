@@ -102,6 +102,27 @@ describe('ApiKeysView', () => {
     api.listApiKeys.mockReset()
   })
 
+  it('a refused rename says so on the page, not under another key’s form', async () => {
+    const other = { ...row, id: 9, name: 'Deploy' }
+    api.listApiKeys.mockResolvedValue([row, other])
+    let refused
+    api.renameApiKey.mockImplementationOnce(
+      () => new Promise((resolve, reject) => (refused = reject)),
+    )
+    const wrapper = mount(ApiKeysView)
+    await flushPromises()
+    const renames = () => wrapper.findAll('button').filter((b) => b.text() === 'Rename')
+    await renames()[0].trigger('click')
+    await wrapper.find('input[name=rename_key]').setValue('Taken')
+    await wrapper.find('[data-testid=rename-key]').trigger('submit')
+    await renames()[0].trigger('click') // The other key's.
+    refused(Object.assign(new Error('That name is taken.'), { data: {} }))
+    await flushPromises()
+    expect(wrapper.find('[data-testid=rename-key]').text()).not.toContain('taken')
+    expect(wrapper.text()).toContain('Couldn’t rename “CI”: That name is taken.')
+    api.listApiKeys.mockReset()
+  })
+
   it('shows why a rename failed', async () => {
     api.listApiKeys.mockResolvedValueOnce([row])
     const error = new Error('Bad request')

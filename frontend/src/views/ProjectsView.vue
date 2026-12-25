@@ -267,7 +267,8 @@ async function handOn(project) {
       { user: handing.value.user },
       ifMatch(project.version),
     )
-    if (tenant === session.tenant) handing.value = null
+    // Only this picker: another one opened while it saved keeps its choice.
+    if (tenant === session.tenant && handing.value?.id === project.id) handing.value = null
   } catch (e) {
     problem =
       e.status === 412

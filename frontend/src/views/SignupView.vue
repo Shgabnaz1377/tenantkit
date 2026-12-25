@@ -19,6 +19,7 @@ const suggestedSlug = computed(() =>
   form.tenantName
     .toLowerCase()
     .normalize('NFKD')
+    .replace(/\p{M}/gu, '') // "é" is "e" and an accent after NFKD: keep just the "e".
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 50),

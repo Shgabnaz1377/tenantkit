@@ -61,4 +61,13 @@ describe('SignupView', () => {
     )
     expect(router.currentRoute.value.name).toBe('projects')
   })
+
+  it('suggests a slug without breaking accented words apart', async () => {
+    const { wrapper } = await mountAt('/signup')
+    await fill(wrapper)
+    await wrapper.find('input[name=tenant_name]').setValue('Café Crème')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(api.signup).toHaveBeenCalledWith(expect.objectContaining({ tenantSlug: 'cafe-creme' }))
+  })
 })

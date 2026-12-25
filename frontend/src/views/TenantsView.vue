@@ -22,7 +22,7 @@ const offers = ref([])
 const ownsCurrent = computed(() => currentMembership()?.role === 'owner')
 
 async function loadOffers() {
-  offers.value = await api.get('/me/invitations/')
+  offers.value = await api.get('/me/invitations/', { tenant: false }) // The account's own.
 }
 
 async function respond(offer, answer) {
@@ -35,7 +35,7 @@ async function respond(offer, answer) {
         ? `You joined ${offer.tenant_name}.`
         : `You joined ${offer.tenant_name}. Switch to it from the menu.`
     } else {
-      await api.post(`/me/invitations/${offer.id}/decline/`)
+      await api.post(`/me/invitations/${offer.id}/decline/`, undefined, { tenant: false })
     }
     await loadOffers()
   } catch (e) {

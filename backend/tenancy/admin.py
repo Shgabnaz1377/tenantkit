@@ -1,6 +1,6 @@
 from django import forms
 from django.conf import settings
-from django.contrib import admin
+from django.contrib import admin, messages
 
 from . import plans
 from .models import Membership, Tenant, TenantTheme
@@ -101,6 +101,18 @@ class TenantAdmin(admin.ModelAdmin):
             for membership in formset.deleted_objects:
                 # As stored: the row's person may have been edited in the same go.
                 _withdraw(request, before.get(id(membership), membership), member_left=True)
+
+    def save_related(self, request, form, formsets, change):
+        super().save_related(request, form, formsets, change)
+        tenant = form.instance
+        members = Membership.objects.filter(tenant=tenant)
+        if tenant.is_active and members.exists() and not members.filter(role="owner").exists():
+            # Reopened after its only owner deleted their account, say: nobody here
+            # could manage it, nor close or export it.
+            messages.warning(
+                request,
+                f"{tenant.slug} is active but has no owner. Make one of its members an owner.",
+            )
 
 
 @admin.register(Membership)

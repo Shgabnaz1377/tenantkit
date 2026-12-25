@@ -23,7 +23,7 @@ from audit.log import Action, record
 
 from . import invite_links, members, plans
 from .export import attachment, export_tenant
-from .lifecycle import close_tenant
+from .lifecycle import close_tenant, still_owner
 from .mixins import TenantScopedViewMixin
 from .models import Invitation, InviteLink, Membership, Tenant, TenantTheme
 from .permissions import IsTenantAdmin, IsTenantMember, ReadOnlyOrTenantAdmin
@@ -447,6 +447,7 @@ class TenantSecurityView(generics.GenericAPIView):
             )
         wanted = payload.validated_data["require_two_factor"]
         with transaction.atomic():
+            still_owner(request.membership, "Only owners can change this.")
             tenant = Tenant.objects.select_for_update().get(pk=request.tenant.pk)
             if tenant.require_two_factor != wanted:
                 # Only for a real change, and inside it: a recovery code is used up

@@ -23,6 +23,10 @@ def onboard_tenant(self, tenant_id: int) -> dict:
             return {"tenant": None, "status": "gone"}
         if tenant.onboarded_at is not None:
             return {"tenant": tenant.slug, "status": "already-onboarded"}
+        if not tenant.is_active or tenant.closed_at is not None:
+            # Closed or suspended since this was queued: no welcome project in it.
+            # Reopened within the day, the sweep (onboard_stragglers) onboards it.
+            return {"tenant": tenant.slug, "status": "inactive"}
 
         TenantTheme.objects.get_or_create(tenant=tenant)
         with tenant_context(tenant):

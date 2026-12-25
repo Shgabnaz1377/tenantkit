@@ -616,8 +616,10 @@ class TwoFactorDisableView(AccountView):
         serializer.is_valid(raise_exception=True)
         user = request.user
         self.check_password(user, serializer.validated_data["password"], "password")
-        two_factor.check_code(user, serializer.validated_data["code"])
-        two_factor.disable(user)
+        # Together: a recovery code is used up only if two-factor really goes off.
+        with transaction.atomic():
+            two_factor.check_code(user, serializer.validated_data["code"])
+            two_factor.disable(user)
         notify(user, "two_factor_disabled")
         return Response(status=status.HTTP_204_NO_CONTENT)
 
@@ -640,8 +642,10 @@ class RecoveryCodesView(AccountView):
         self.check_password(user, serializer.validated_data["password"], "password")
         if not two_factor.is_enabled(user):
             raise ValidationError({"detail": "Two-factor sign-in is off."})
-        two_factor.check_code(user, serializer.validated_data["code"])
-        codes = two_factor.new_recovery_codes(user)
+        # Together: a recovery code is used up only if the new ones are made.
+        with transaction.atomic():
+            two_factor.check_code(user, serializer.validated_data["code"])
+            codes = two_factor.new_recovery_codes(user)
         notify(user, "recovery_codes")
         return Response({"recovery_codes": codes})
 

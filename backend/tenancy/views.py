@@ -442,11 +442,14 @@ class TenantSecurityView(generics.GenericAPIView):
             raise ValidationError(
                 {"require_two_factor": ["Turn on two-factor sign-in for your own account first."]}
             )
-        two_factor.check_code(request.user, payload.validated_data["code"])
         wanted = payload.validated_data["require_two_factor"]
         with transaction.atomic():
             tenant = Tenant.objects.select_for_update().get(pk=request.tenant.pk)
             if tenant.require_two_factor != wanted:
+                # Only for a real change, and inside it: a recovery code is used up
+                # by checking it, so a request that changes nothing (or fails to
+                # save) must not cost one.
+                two_factor.check_code(request.user, payload.validated_data["code"])
                 tenant.require_two_factor = wanted
                 tenant.save(update_fields=["require_two_factor"])
                 record(

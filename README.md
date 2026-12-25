@@ -288,7 +288,8 @@ any case. Accounts made before that rule (or by Django admin) may differ only in
 then only the exact name matches, never a guess between them. One known limit of those
 older pairs: they share one invitation per tenant, because invitations are keyed on the
 text typed, never on the account it names. Keying them on the account would show
-inviters which names are real.
+inviters which names are real. "Send again" keeps the account the invitation found
+first.
 
 The trade-off: access tokens are stateless and stay valid until they expire, even after
 logout. Short access-token lifetimes plus the per-request membership check cover the

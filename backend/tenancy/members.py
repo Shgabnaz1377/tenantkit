@@ -126,16 +126,27 @@ def invite(actor: Membership, identifier: str, role: str) -> Invitation:
     # As typed, not lowercased: with older look-alike names only the exact one
     # matches (see by_username).
     invitee = resolve_invitee(typed)
+    # Locked first: two invitations of the same identifier at once (a double click
+    # on "Send again") must not both find no earlier one and both insert.
+    Tenant.objects.select_for_update().filter(pk=actor.tenant_id).first()
+    previous = Invitation.objects.filter(identifier=identifier).select_related("invitee").first()
+    if (
+        previous is not None
+        and previous.invitee is not None
+        and previous.invitee.is_active
+        and "@" not in identifier
+        and typed == identifier
+    ):
+        # Sent again as stored (lowercased, as "Send again" does): for the account
+        # it found first. With older look-alike names ("Alice" and "alice") the
+        # lowercased text would otherwise name the other one.
+        invitee = previous.invitee
     if (
         invitee is not None
         and Membership.objects.filter(user=invitee, tenant=actor.tenant).exists()
     ):
         # Members are visible to admins anyway, so this reveals nothing new.
         raise ValidationError({"user": ["This person is already a member."]})
-    # Locked first: two invitations of the same identifier at once (a double click
-    # on "Send again") must not both find no earlier one and both insert.
-    Tenant.objects.select_for_update().filter(pk=actor.tenant_id).first()
-    previous = Invitation.objects.filter(identifier=identifier).first()
     # Pending (declined counts: it shows as pending) holds a seat; expired doesn't,
     # and is out of the list, so nobody could withdraw it.
     still_pending = previous is not None and previous.expires_at > timezone.now()

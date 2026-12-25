@@ -32,7 +32,7 @@ def names_in(body: str, known: set[str] | None = None) -> set[str]:
 
 
 def mentioned_user_ids(tenant, body: str) -> set[int]:
-    """The members of ``tenant`` (active or not) that ``body`` mentions.
+    """The active members of ``tenant`` that ``body`` mentions.
 
     Names are folded as the database folds them (see ``projects.names``: Python's
     lower() differs on some letters). A trailing dot or dash is punctuation unless
@@ -46,7 +46,9 @@ def mentioned_user_ids(tenant, body: str) -> set[int]:
     folded = fold(variants)
     named = defaultdict(list)
     for user_id, username, name in (
-        Membership.objects.filter(tenant=tenant)
+        # Active accounts only, as sign-in: a deactivated look-alike mustn't hide
+        # the active one.
+        Membership.objects.filter(tenant=tenant, user__is_active=True)
         .annotate(name=Lower("user__username"))
         .filter(name__in=set(folded.values()))
         .values_list("user_id", "user__username", "name")

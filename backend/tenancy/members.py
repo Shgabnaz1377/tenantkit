@@ -138,9 +138,7 @@ def invite(actor: Membership, identifier: str, role: str) -> Invitation:
     previous = Invitation.objects.filter(identifier=identifier).first()
     # Pending (declined counts: it shows as pending) holds a seat; expired doesn't,
     # and is out of the list, so nobody could withdraw it.
-    still_pending = (
-        previous is not None and holding_seats(Invitation.objects.filter(pk=previous.pk)).exists()
-    )
+    still_pending = previous is not None and previous.expires_at > timezone.now()
     if still_pending and previous.role == Role.OWNER and not _is_owner(actor):
         # Replacing it would be a way around revoke()'s rule.
         raise PermissionDenied("Only owners can replace an owner invitation.")
@@ -245,12 +243,27 @@ def _inviter_still_entitled():
     )
 
 
-def holding_seats(invitations):
-    """The invitations in ``invitations`` that hold a seat: unexpired, from someone
-    still entitled to send them. One whose sender has since lost the right (an
-    account deactivated in Django admin, say) can't be accepted, so it is left out
-    of the seat count and the pending list rather than blocking new members."""
-    return invitations.filter(expires_at__gt=timezone.now()).filter(_inviter_still_entitled())
+def withdraw_sent_by_deactivated(user) -> int:
+    """``user``'s account was deactivated (in Django admin, say): withdraw (and log)
+    every invitation they sent. Nobody could accept them any more, yet they would
+    hold seats and show as pending; and withdrawn, they can't come back to life
+    over the plan's limit if the account is turned on again. Returns how many."""
+    sent = Invitation.all_tenants.filter(invited_by=user).select_related("tenant")
+    count = 0
+    for invitation in sent:
+        record(
+            invitation.tenant,
+            Action.INVITATION_REVOKED,
+            actor=None,
+            data={
+                "identifier": invitation.identifier,
+                "role": invitation.role,
+                "inviter_deactivated": True,
+            },
+        )
+        invitation.delete()
+        count += 1
+    return count
 
 
 def invitations_for(user):

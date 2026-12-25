@@ -26,6 +26,7 @@ from collections.abc import Callable
 
 from django.conf import settings
 from django.db import transaction
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.exceptions import APIException
 
@@ -66,10 +67,9 @@ def limit(tenant: Tenant, resource: str) -> int | None:
 
 
 def _members(tenant: Tenant) -> int:
-    from .members import holding_seats
     from .models import Invitation, Membership
 
-    pending = holding_seats(Invitation.all_tenants.filter(tenant=tenant)).count()
+    pending = Invitation.all_tenants.filter(tenant=tenant, expires_at__gt=timezone.now()).count()
     return Membership.objects.filter(tenant=tenant).count() + pending
 
 

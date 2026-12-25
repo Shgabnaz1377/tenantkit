@@ -86,3 +86,21 @@ def test_a_row_edited_and_deleted_in_one_go_withdraws_for_its_person(
     )
     site._registry[Tenant].save_formset(operator, None, formset, True)
     assert not Invitation.all_tenants.exists()
+
+
+def test_the_invitation_line_leaves_the_inbox_of_an_account_it_left(alice, acme, client_for):
+    from notifications.services import visible_to
+
+    erin = _user("erin")
+    mark_verified(erin)
+    client_for("alice", "acme").post(
+        INVITATIONS, {"user": "erin@example.com", "role": "member"}, format="json"
+    )
+    assert [n.kind for n in visible_to(erin)] == ["invitation"]
+    erin.email = "erin@elsewhere.example"
+    erin.save()
+    mark_verified(erin)
+    assert list(visible_to(erin)) == []
+    # Invited by name, the line stays whatever the address.
+    client_for("alice", "acme").post(INVITATIONS, {"user": "erin", "role": "member"}, format="json")
+    assert [n.kind for n in visible_to(erin)] == ["invitation"]

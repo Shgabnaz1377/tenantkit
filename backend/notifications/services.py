@@ -52,6 +52,12 @@ def visible_to(user):
         tenant__is_active=True,
         invitation__declined_at__isnull=True,
         invitation__expires_at__gt=timezone.now(),
+        # Still theirs: an invitation by email moves to whoever confirms the address
+        # next, once its account has moved to another (members.claim_invitations).
+        invitation__invitee_id=F("user_id"),
+    ) & (
+        ~Q(invitation__identifier__contains="@")
+        | Q(invitation__invitee__verified_email__email__iexact=F("invitation__identifier"))
     )
     # A mention hides while its project is in the trash (and goes when it's purged).
     in_my_tenants = ~Q(kind=Notification.Kind.INVITATION) & (

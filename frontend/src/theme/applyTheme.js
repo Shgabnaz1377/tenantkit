@@ -130,7 +130,9 @@ export function sanitizeFont(value) {
 export function sanitizeLogoUrl(value) {
   if (typeof value !== 'string' || !value.trim()) return ''
   const raw = value.trim()
-  if (raw.startsWith('/') && !raw.startsWith('//')) return raw
+  // "//host" and "/\host" are another host's address to a browser.
+  if (raw.startsWith('/') && !/^\/[/\\]/.test(raw)) return raw
+  if (raw.startsWith('/')) return ''
   try {
     const url = new URL(raw)
     return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : ''

@@ -74,6 +74,9 @@ describe('sanitisers', () => {
   it('only allows http(s) and same-origin logo URLs', () => {
     expect(sanitizeLogoUrl('https://cdn.example.com/a.svg')).toBe('https://cdn.example.com/a.svg')
     expect(sanitizeLogoUrl('/static/logo.png')).toBe('/static/logo.png')
+    // Another host's address to a browser, though it starts with one slash.
+    expect(sanitizeLogoUrl('/\\evil.example/p.png')).toBe('')
+    expect(sanitizeLogoUrl('//evil.example/p.png')).toBe('')
     expect(sanitizeLogoUrl('javascript:alert(1)')).toBe('')
     expect(sanitizeLogoUrl('data:image/svg+xml,<svg/>')).toBe('')
     expect(sanitizeLogoUrl('//evil.example.com/x.png')).toBe('')

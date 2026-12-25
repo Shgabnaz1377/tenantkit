@@ -315,6 +315,26 @@ describe('ProjectsView', () => {
       expect(wrapper.find('[data-testid=hand-on]').exists()).toBe(false)
     })
 
+    it('a hand-on that saves doesn’t close another project’s picker', async () => {
+      let given
+      answerHand = () => new Promise((resolve) => (given = resolve))
+      const { wrapper } = await mountAs('admin')
+      const handOn = (name) =>
+        rowOf(wrapper, name)
+          .findAll('button')
+          .find((b) => b.text() === 'Hand on')
+          .trigger('click')
+      await handOn('Mine')
+      await flushPromises()
+      await wrapper.get('[data-testid=hand-on]').trigger('submit')
+      await handOn('Theirs')
+      await flushPromises()
+      given(jsonResponse(200, {}))
+      await flushPromises()
+      expect(rowOf(wrapper, 'Theirs').find('[data-testid=hand-on]').exists()).toBe(true)
+      answerHand = () => jsonResponse(200, {})
+    })
+
     it('says why it was refused', async () => {
       answerHand = () => jsonResponse(400, { user: ['Choose an active member of this tenant.'] })
       const { wrapper } = await mountAs('admin')

@@ -72,15 +72,14 @@ def _ensure_another_owner(tenant: Tenant, leaving: Membership) -> None:
 
 
 def normalize_identifier(identifier: str) -> str:
-    """The form invitations are stored and matched under: NFKC (as usernames are
-    stored, so a fullwidth "bob" and "bob" are one invitation), then lowercased.
+    """The form invitations are stored and matched under: trimmed and lowercased.
 
     Only the text decides: two identifiers that happen to name one account stay
     two invitations, or the pending list would tell inviters which names are real.
+    Not NFKC-folded: addresses are matched as typed everywhere else (claiming,
+    the invitee's own list), and folding can lengthen a name past the column.
     """
-    import unicodedata
-
-    return unicodedata.normalize("NFKC", identifier.strip()).lower()
+    return identifier.strip().lower()
 
 
 def resolve_invitee(identifier: str):

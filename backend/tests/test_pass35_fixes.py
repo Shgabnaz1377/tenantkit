@@ -229,19 +229,6 @@ def test_names_the_database_cannot_take_are_refused_not_a_crash(alice, client_fo
     assert response.status_code < 500, response.content
 
 
-def test_a_fullwidth_name_and_its_plain_form_are_one_invitation(alice, acme):
-    from tenancy.context import tenant_context
-    from tenancy.members import invite
-    from tenancy.models import Invitation
-
-    _user("bob")
-    owner = Membership.objects.get(user=alice, tenant=acme)
-    with tenant_context(acme):
-        invite(owner, "\uff42\uff4f\uff42", "member")
-        invite(owner, "bob", "member")
-        assert list(Invitation.objects.values_list("identifier", flat=True)) == ["bob"]
-
-
 def test_a_tenant_the_database_cannot_take_is_refused_not_a_crash(alice, api):
     import json
 

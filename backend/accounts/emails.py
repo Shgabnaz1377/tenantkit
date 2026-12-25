@@ -195,10 +195,18 @@ def verify(token: str):
         data = signing.loads(token, salt=VERIFY_SALT, max_age=settings.EMAIL_VERIFICATION_MAX_AGE)
     except signing.BadSignature as exc:  # Includes SignatureExpired.
         raise ValidationError({"token": [BAD_LINK]}) from exc
-    user = get_user_model().objects.filter(pk=data.get("u"), is_active=True).first()
-    if user is None or user.email.lower() != data.get("e"):
-        raise ValidationError({"token": [BAD_LINK]})
-    mark_verified(user)
+    with transaction.atomic():
+        # Locked, as an address change is: one confirmed at the same time is seen
+        # here (and spends this link) rather than overwritten with the old address.
+        user = (
+            get_user_model()
+            .objects.select_for_update()
+            .filter(pk=data.get("u"), is_active=True)
+            .first()
+        )
+        if user is None or user.email.lower() != data.get("e"):
+            raise ValidationError({"token": [BAD_LINK]})
+        mark_verified(user)
     return user
 
 

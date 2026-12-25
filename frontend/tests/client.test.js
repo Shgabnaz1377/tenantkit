@@ -120,6 +120,18 @@ describe('fieldErrors', () => {
     expect(fieldErrors(new Error('network'))).toEqual({})
   })
 
+  it('reads the facts beside a named error as no field errors', async () => {
+    const { fieldErrors } = await import('../src/api/client.js')
+    const limit = { detail: 'Limit reached.', code: 'plan_limit', resource: 'webhooks', limit: 1 }
+    expect(fieldErrors(new ApiError(403, limit))).toEqual({})
+    const twoFactor = { detail: 'Turn on two-factor.', code: 'two_factor_required', tenant: 'acme' }
+    expect(fieldErrors(new ApiError(403, twoFactor))).toEqual({})
+    // Without a named error, a message given as one string is still a field's.
+    expect(fieldErrors(new ApiError(400, { name: 'Choose a name.' }))).toEqual({
+      name: 'Choose a name.',
+    })
+  })
+
   it('tells onError about a failed request before throwing', async () => {
     const fetchImpl = vi
       .fn()

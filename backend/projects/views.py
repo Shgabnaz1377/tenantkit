@@ -739,9 +739,16 @@ class CommentViewSet(
     @transaction.atomic  # The comment and the notifications of whom it mentions, or neither.
     def perform_create(self, serializer):
         user = self.request.user
-        comment = serializer.save(
-            project=self.project(), author=user, author_username=user.get_username()
+        # Locked and read afresh (as trashing locks it): trashed or purged meanwhile,
+        # it's a 404, not a comment on a project in the trash, or a failed insert.
+        project = (
+            Project.objects.select_for_update(no_key=True)
+            .filter(pk=self.project().pk, deleted_at__isnull=True)
+            .first()
         )
+        if project is None:
+            raise NotFound("No such project.")
+        comment = serializer.save(project=project, author=user, author_username=user.get_username())
         self._tell(comment, mentions.mentioned_members(self.request.tenant, comment.body, user))
 
     @transaction.atomic

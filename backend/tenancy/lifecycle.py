@@ -40,6 +40,11 @@ def close_tenant(actor: Membership) -> Tenant:
         raise PermissionDenied("Only owners can close a tenant.")
     tenant = actor.tenant
     with transaction.atomic():
+        # Locked and read afresh: closed twice at once (a double click, two
+        # owners), the second finds it closed and logs (and sends) nothing more.
+        current = Tenant.objects.select_for_update().filter(pk=tenant.pk).first()
+        if current is None or not current.is_active:
+            return current or tenant
         record(tenant, Action.TENANT_CLOSED, actor=actor.user)
         _close(tenant)
     return tenant

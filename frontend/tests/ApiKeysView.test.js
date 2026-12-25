@@ -10,9 +10,14 @@ const api = {
   showKeepsake: vi.fn(),
   canManageTenant: () => false,
   currentMembership: () => ({ name: 'Acme', slug: 'acme' }),
-  session: reactive({ tenant: 'acme', sessionId: 0 }),
+  loadTenants: vi.fn(),
+  switchTenant: vi.fn(),
+  session: reactive({ tenant: 'acme', sessionId: 0, tenants: [{ slug: 'acme' }] }),
 }
 vi.mock('../src/auth/session.js', () => api)
+const route = { query: {} }
+const replace = vi.fn()
+vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ replace }) }))
 
 const { default: ApiKeysView } = await import('../src/views/ApiKeysView.vue')
 
@@ -32,6 +37,8 @@ enableAutoUnmount(afterEach)
 beforeEach(() => {
   vi.clearAllMocks()
   api.session.tenant = 'acme'
+  api.session.tenants = [{ slug: 'acme' }]
+  route.query = {}
   vi.spyOn(window, 'confirm').mockReturnValue(true)
 })
 
@@ -247,5 +254,27 @@ describe('ApiKeysView', () => {
     failed(new Error('You have 10 keys here.'))
     await flushPromises()
     expect(wrapper.text()).not.toContain('You have 10 keys here.')
+  })
+
+  it('a link from the expiry mail opens the key’s tenant', async () => {
+    api.session.tenants = [{ slug: 'acme' }, { slug: 'globex' }]
+    route.query = { tenant: 'globex' }
+    api.switchTenant.mockImplementation(async (slug) => (api.session.tenant = slug))
+    api.listApiKeys.mockResolvedValue([row])
+    mount(ApiKeysView)
+    await flushPromises()
+    expect(api.switchTenant).toHaveBeenCalledWith('globex')
+    expect(replace).toHaveBeenCalledWith({ query: {} })
+    expect(api.listApiKeys).toHaveBeenCalledTimes(1) // By the tenant watcher, once.
+  })
+
+  it('a link to a tenant you are not in says so', async () => {
+    route.query = { tenant: 'initech' }
+    api.loadTenants.mockResolvedValue([{ slug: 'acme' }])
+    api.listApiKeys.mockResolvedValue([])
+    const wrapper = mount(ApiKeysView)
+    await flushPromises()
+    expect(api.switchTenant).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('That link is for a tenant you are not in.')
   })
 })

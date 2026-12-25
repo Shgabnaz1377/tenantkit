@@ -384,6 +384,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apikeys.tasks.warn_expiring_api_keys",
         "schedule": crontab(hour=8, minute=10),
     },
+    "onboard-stragglers": {
+        "task": "tenancy.tasks.onboard_stragglers",
+        "schedule": crontab(minute="*/10"),
+    },
     "flush-expired-tokens": {
         "task": "accounts.tasks.flush_expired_tokens",
         "schedule": crontab(hour=3, minute=30),

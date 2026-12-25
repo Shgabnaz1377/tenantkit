@@ -809,6 +809,9 @@ out), and "same as this device" follows the system's setting live.
   sends a `tenant_onboarding` signal with the tenant active. Other apps connect to that
   signal to seed their own defaults. The projects app uses it to create a welcome
   project, and `tenancy` never imports `projects`.
+- `onboard_stragglers` runs every 10 minutes and queues onboarding again for tenants
+  still not onboarded 5 minutes after they were made. Their task may never have been
+  queued (the broker was down) or may have used up its retries.
 - `purge_closed_tenants` runs daily and deletes tenants past their grace period (see
   above).
 - `archive_stale_projects` runs daily from Celery beat. It walks the tenants one at a

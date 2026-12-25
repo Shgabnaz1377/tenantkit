@@ -217,7 +217,9 @@ def due_deliveries(limit: int = 500) -> tuple[list[int], str]:
         _sendable()
         .filter(next_attempt_at__lte=now)
         .order_by("next_attempt_at")
-        .select_for_update(skip_locked=True)
+        # Only the deliveries: a lock on their endpoint or tenant (an import holds
+        # the tenant's) must not hide them from the sweep, nor the sweep block those.
+        .select_for_update(skip_locked=True, of=("self",))
         .values_list("pk", flat=True)[:limit]
     )
     hold = now + QUEUED

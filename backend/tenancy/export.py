@@ -106,7 +106,8 @@ def export_account(user) -> dict:
     with no_tenant():
         from accounts.two_factor import is_enabled
 
-        open_to_them = Membership.objects.filter(user=user)
+        # Not a closed or suspended tenant either: its data is shut to everyone.
+        open_to_them = Membership.objects.filter(user=user, tenant__is_active=True)
         # Not a tenant that asks for two-factor they lack: its data is shut to them.
         if not is_enabled(user):
             open_to_them = open_to_them.filter(tenant__require_two_factor=False)

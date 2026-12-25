@@ -103,6 +103,10 @@ class EndpointViewSet(TenantScopedViewMixin, viewsets.ModelViewSet):
             actor=self.request.user,
             data={"url": instance.url},
         )
+        # The endpoint locked before its deliveries go (the cascade deletes those
+        # first): the order a worker recording a result takes, so the two can't
+        # wait on each other.
+        Endpoint.objects.select_for_update().filter(pk=instance.pk).first()
         instance.delete()
 
     @extend_schema(request=None, responses={200: SecretSerializer})

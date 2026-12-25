@@ -105,7 +105,7 @@ def resolve_invitee(identifier: str):
 
 
 @transaction.atomic
-def invite(actor: Membership, identifier: str, role: str) -> Invitation:
+def invite(actor: Membership, identifier: str, role: str, *, resend: bool = False) -> Invitation:
     """Offer ``identifier`` a place in the actor's tenant.
 
     The answer is the same whether or not an account matches, so the endpoint
@@ -131,14 +131,14 @@ def invite(actor: Membership, identifier: str, role: str) -> Invitation:
     Tenant.objects.select_for_update().filter(pk=actor.tenant_id).first()
     previous = Invitation.objects.filter(identifier=identifier).select_related("invitee").first()
     if (
-        previous is not None
+        resend
+        and previous is not None
         and previous.invitee is not None
         and previous.invitee.is_active
         and "@" not in identifier
-        and typed == identifier
     ):
-        # Sent again as stored (lowercased, as "Send again" does): for the account
-        # it found first. With older look-alike names ("Alice" and "alice") the
+        # "Send again" (the identifier as listed, lowercased): for the account it
+        # found first. With older look-alike names ("Alice" and "alice") the
         # lowercased text would otherwise name the other one.
         invitee = previous.invitee
     if (

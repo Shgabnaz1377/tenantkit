@@ -133,6 +133,11 @@ class MemberSerializer(serializers.ModelSerializer):
 class InvitationCreateSerializer(serializers.Serializer):
     user = serializers.CharField(max_length=254, help_text="Username or email address.")
     role = serializers.ChoiceField(choices=Membership.Role.choices, default=Membership.Role.MEMBER)
+    resend = serializers.BooleanField(
+        default=False,
+        help_text="Send a pending invitation again (``user`` as listed): it keeps the "
+        "account it was matched to.",
+    )
 
 
 class InvitationSerializer(serializers.ModelSerializer):

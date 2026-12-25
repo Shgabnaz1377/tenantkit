@@ -143,6 +143,12 @@ def purge_closed_tenants(now=None) -> int:
     purged = 0
     with no_tenant():
         for tenant in Tenant.objects.filter(is_active=False, closed_at__lt=cutoff):
-            tenant.delete()  # Cascades to memberships, invitations, theme and every scoped row.
+            from webhooks.models import Endpoint
+
+            with transaction.atomic():
+                # Its webhook endpoints locked before their deliveries go, the order a
+                # worker recording a result takes (see webhooks.dispatch).
+                list(Endpoint.all_tenants.select_for_update().filter(tenant=tenant))
+                tenant.delete()  # Cascades to memberships, invitations, theme, scoped rows.
             purged += 1
     return purged

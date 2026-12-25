@@ -263,7 +263,10 @@ class InvitationViewSet(
         payload = InvitationCreateSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
         invitation = members.invite(
-            request.membership, payload.validated_data["user"], payload.validated_data["role"]
+            request.membership,
+            payload.validated_data["user"],
+            payload.validated_data["role"],
+            resend=payload.validated_data["resend"],
         )
         return Response(self.get_serializer(invitation).data, status=status.HTTP_201_CREATED)
 

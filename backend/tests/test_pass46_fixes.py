@@ -64,6 +64,7 @@ def test_changing_the_tenants_member_rows(alice, acme, carol, operator):
     membership.role = Membership.Role.MEMBER
     formset = SimpleNamespace(
         model=Membership,
+        forms=[SimpleNamespace(instance=membership)],
         save=lambda: membership.save(),
         changed_objects=[(membership, ["role"])],
         deleted_objects=[],

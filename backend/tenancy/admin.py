@@ -37,6 +37,24 @@ def _withdraw(request, membership, **why):
         )
 
 
+def _as_stored(membership):
+    """The row as the database has it, before an edit is saved (None if new)."""
+    if membership.pk is None:
+        return None
+    return Membership.objects.select_related("tenant", "user").filter(pk=membership.pk).first()
+
+
+def _withdraw_changed(request, membership, before):
+    """After an edit of ``membership`` (``before`` as stored until then): withdraw
+    for it, and for the person and tenant it belonged to if it was moved."""
+    _withdraw(request, membership, role_changed=True)
+    if before is not None and (before.user_id, before.tenant_id) != (
+        membership.user_id,
+        membership.tenant_id,
+    ):
+        _withdraw(request, before, member_left=True)
+
+
 class MembershipInline(admin.TabularInline):
     model = Membership
     extra = 0
@@ -67,10 +85,18 @@ class TenantAdmin(admin.ModelAdmin):
             super().save_model(request, obj, form, change)
 
     def save_formset(self, request, form, formset, change):
+        is_members = formset.model is Membership
+        # Read before the save: a row's person can be changed too.
+        before = {}
+        if is_members:
+            for row in formset.forms:
+                stored = _as_stored(row.instance)
+                if stored is not None:
+                    before[stored.pk] = stored
         super().save_formset(request, form, formset, change)
-        if formset.model is Membership:
+        if is_members:
             for membership, _ in formset.changed_objects:
-                _withdraw(request, membership, role_changed=True)
+                _withdraw_changed(request, membership, before.get(membership.pk))
             for membership in formset.deleted_objects:
                 _withdraw(request, membership, member_left=True)
 
@@ -82,9 +108,10 @@ class MembershipAdmin(admin.ModelAdmin):
     search_fields = ["user__username", "tenant__slug"]
 
     def save_model(self, request, obj, form, change):
+        before = _as_stored(obj) if change else None
         super().save_model(request, obj, form, change)
         if change:
-            _withdraw(request, obj, role_changed=True)
+            _withdraw_changed(request, obj, before)
 
     def delete_model(self, request, obj):
         super().delete_model(request, obj)

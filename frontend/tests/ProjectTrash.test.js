@@ -39,13 +39,16 @@ describe('ProjectTrash', () => {
 
   it('pages through a long trash', async () => {
     api.get
-      .mockResolvedValueOnce({ results: [item(1, 'One')], next: 'more' })
+      .mockResolvedValueOnce({
+        results: [item(1, 'One')],
+        next: 'http://testserver/api/projects/trash/?cursor=abc%3D',
+      })
       .mockResolvedValueOnce({ results: [item(2, 'Two')], next: null })
     const wrapper = await opened()
     expect(wrapper.find('[data-testid=trash]').text()).toContain('One')
     await button(wrapper, 'Show more').trigger('click')
     await flushPromises()
-    expect(api.get).toHaveBeenLastCalledWith('/projects/trash/?page=2')
+    expect(api.get).toHaveBeenLastCalledWith('/projects/trash/?cursor=abc%3D')
     expect(wrapper.findAll('[data-testid=trash] li')).toHaveLength(2)
     expect(button(wrapper, 'Show more')).toBeUndefined()
   })

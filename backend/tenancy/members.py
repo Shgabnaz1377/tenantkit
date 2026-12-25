@@ -306,7 +306,11 @@ def invitations_for(user):
 
 
 def _own_invitation(user, invitation_id: int) -> Invitation:
-    invitation = invitations_for(user).filter(pk=invitation_id).first()
+    # Locked: one withdrawn or replaced meanwhile is gone once the lock is ours,
+    # never accepted after the fact (as joining by link locks its link).
+    invitation = (
+        invitations_for(user).filter(pk=invitation_id).select_for_update(of=("self",)).first()
+    )
     if invitation is None:
         raise NotFound("No such invitation, or it has expired.")
     return invitation
@@ -336,6 +340,7 @@ def accept(user, invitation_id: int) -> Membership:
     return membership
 
 
+@transaction.atomic
 def decline(user, invitation_id: int) -> None:
     invitation = _own_invitation(user, invitation_id)
     invitation.declined_at = timezone.now()

@@ -232,8 +232,9 @@ async function refreshWithoutTenant(tries = 3) {
     // tenant it couldn't leave.
     if (error?.status === 401 && state.refresh === refresh && state.sessionId === sessionId) {
       if (!adoptStored()) clearSession()
-      else if (tries > 1 && state.refresh !== refresh && state.sessionId === sessionId)
-        return refreshWithoutTenant(tries - 1) // The same person signed in again.
+      // The same person signed in again, still in the tenant to leave: ask again.
+      // (A session taken up in another tenant stays there.)
+      else if (renewed()) return refreshWithoutTenant(tries - 1)
     }
     return false
   }

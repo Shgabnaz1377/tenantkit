@@ -70,4 +70,13 @@ describe('SignupView', () => {
     await flushPromises()
     expect(api.signup).toHaveBeenCalledWith(expect.objectContaining({ tenantSlug: 'cafe-creme' }))
   })
+
+  it('never suggests a slug that ends in a hyphen where it was cut', async () => {
+    const { wrapper } = await mountAt('/signup')
+    await fill(wrapper)
+    await wrapper.find('input[name=tenant_name]').setValue(`${'a'.repeat(49)} Holdings`)
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(api.signup).toHaveBeenCalledWith(expect.objectContaining({ tenantSlug: 'a'.repeat(49) }))
+  })
 })

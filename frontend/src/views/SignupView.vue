@@ -15,14 +15,16 @@ const errors = ref({})
 const slugEdited = ref(false)
 
 // Suggest a slug from the tenant name until the user types one themselves.
-const suggestedSlug = computed(() =>
-  form.tenantName
-    .toLowerCase()
-    .normalize('NFKD')
-    .replace(/\p{M}/gu, '') // "é" is "e" and an accent after NFKD: keep just the "e".
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 50),
+const suggestedSlug = computed(
+  () =>
+    form.tenantName
+      .toLowerCase()
+      .normalize('NFKD')
+      .replace(/\p{M}/gu, '') // "é" is "e" and an accent after NFKD: keep just the "e".
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 50)
+      .replace(/-+$/, ''), // The cut may land just after a hyphen.
 )
 
 // Arrived from an invite link: the account joins that tenant, so it needs none of its own.

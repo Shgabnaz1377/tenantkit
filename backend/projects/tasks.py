@@ -127,6 +127,8 @@ def send_mention_emails(comment_id: int, user_ids: list[int]) -> int:
         return 0
     from django.core.cache import cache
 
+    from accounts.two_factor import is_enabled as two_factor_on
+
     from .mentions import mentioned_user_ids
 
     tenant = comment.tenant
@@ -142,6 +144,8 @@ def send_mention_emails(comment_id: int, user_ids: list[int]) -> int:
             continue
         if not is_verified(user) or not wants_mail(user, "mentions"):
             continue
+        if tenant.require_two_factor and not two_factor_on(user):
+            continue  # Locked out of the tenant: its comments aren't theirs to read.
         cooldown = f"mention_{comment.project_id}"
         if not first_in_cooldown(cooldown, user.pk, 600):
             continue
@@ -262,6 +266,10 @@ def send_due_reminder_email(self, user_id: int, project_ids: list[int]) -> int:
         .select_related("tenant")
         .order_by("due_on", "name")
     )
+    from accounts.two_factor import is_enabled
+
+    if not is_enabled(user):  # Not tenants that ask for two-factor they lack.
+        projects = [p for p in projects if not p.tenant.require_two_factor]
     if not projects:
         return 0
     lines = [

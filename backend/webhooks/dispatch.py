@@ -157,6 +157,12 @@ def record_result(delivery: Delivery, result: net.Result) -> None:
         fields["next_attempt_at"] = now + timedelta(seconds=BACKOFF[delivery.attempts - 1])
     for name, value in fields.items():
         setattr(delivery, name, value)
+    # The endpoint first, then the delivery: the order every path takes (turning an
+    # endpoint off locks it, then fails its pending deliveries), so two can't wait
+    # on each other.
+    endpoint = Endpoint.all_tenants.select_for_update().filter(pk=delivery.endpoint_id).first()
+    if endpoint is None:
+        return  # Deleted meanwhile, and its deliveries with it.
     # update(), not save(): the endpoint may have been deleted meanwhile, taking
     # the delivery with it, and save() would then try to insert it again.
     # Matching the lease also skips a stale attempt's result.
@@ -164,10 +170,6 @@ def record_result(delivery: Delivery, result: net.Result) -> None:
         pk=delivery.pk, status=Delivery.Status.PENDING, next_attempt_at=lease
     )
     if not mine.update(**fields):
-        return
-
-    endpoint = Endpoint.all_tenants.select_for_update().filter(pk=delivery.endpoint_id).first()
-    if endpoint is None:
         return
     if result.ok:
         if endpoint.failure_streak:

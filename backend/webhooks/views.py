@@ -67,6 +67,12 @@ class EndpointViewSet(TenantScopedViewMixin, viewsets.ModelViewSet):
         body = CreatedEndpointSerializer(endpoint, context=self.get_serializer_context()).data
         return Response(body, status=status.HTTP_201_CREATED)
 
+    def _locked(self):
+        """The endpoint, locked as it is now: a turn-off committing meanwhile (by an
+        admin, or the dispatcher) is seen, never raced into a pending delivery on an
+        endpoint that is off. Locked before any of its deliveries, as everywhere."""
+        return Endpoint.objects.select_for_update().get(pk=self.get_object().pk)
+
     @transaction.atomic
     def perform_update(self, serializer):
         # Saved from the row as it is now, locked: a worker that switched it off (or
@@ -121,7 +127,7 @@ class EndpointViewSet(TenantScopedViewMixin, viewsets.ModelViewSet):
     @transaction.atomic
     def ping(self, request, pk=None):
         """Send a ``ping`` event now, to check the endpoint and your signature check."""
-        endpoint = self.get_object()
+        endpoint = self._locked()
         if not endpoint.is_active:
             return Response(
                 {"detail": "Turn the webhook on first.", "code": "webhook_inactive"},
@@ -171,7 +177,7 @@ class EndpointViewSet(TenantScopedViewMixin, viewsets.ModelViewSet):
     @transaction.atomic
     def redeliver(self, request, pk=None, delivery_id=None):
         """Send a finished delivery again, with the same id, as a fresh set of attempts."""
-        endpoint = self.get_object()
+        endpoint = self._locked()
         delivery = get_object_or_404(
             Delivery.objects.select_for_update(), pk=delivery_id, endpoint=endpoint
         )

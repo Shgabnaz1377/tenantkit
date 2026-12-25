@@ -44,9 +44,15 @@ def visible_to(user):
     from django.db.models import F, Q
     from django.utils import timezone
 
+    from accounts.two_factor import is_enabled
     from tenancy.models import Membership
 
-    tenants = Membership.objects.filter(user=user, tenant__is_active=True).values("tenant_id")
+    tenants = Membership.objects.filter(user=user, tenant__is_active=True)
+    # Not tenants that ask for two-factor this user lacks: they can't open those, so
+    # their lines (a comment's excerpt, a project's name) are shut out too.
+    if not is_enabled(user):
+        tenants = tenants.filter(tenant__require_two_factor=False)
+    tenants = tenants.values("tenant_id")
     invitation = Q(
         kind=Notification.Kind.INVITATION,
         tenant__is_active=True,

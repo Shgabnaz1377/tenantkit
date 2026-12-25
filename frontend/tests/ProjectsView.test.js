@@ -506,6 +506,25 @@ describe('ProjectsView', () => {
       expect(patches).toHaveLength(1)
     })
 
+    it('a save doesn’t close another project’s edit opened while it saved', async () => {
+      patches = []
+      let saved
+      answerPatch = () => new Promise((resolve) => (saved = resolve))
+      const { wrapper } = await mountAs('admin')
+      const editOf = (name) =>
+        rowOf(wrapper, name)
+          .findAll('button')
+          .find((b) => b.text() === 'Edit')
+      await editOf('Mine').trigger('click')
+      await wrapper.find('li form').trigger('submit')
+      await editOf('Theirs').trigger('click')
+      await wrapper.find('input[aria-label="Project name"]').setValue('Half typed')
+      saved(jsonResponse(200, {}))
+      await flushPromises()
+      expect(wrapper.find('input[aria-label="Project name"]').element.value).toBe('Half typed')
+      answerPatch = () => jsonResponse(200, {})
+    })
+
     it('a stale status change says so and reloads', async () => {
       patches = []
       answerPatch = stale

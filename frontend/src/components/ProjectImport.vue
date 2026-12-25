@@ -13,6 +13,9 @@ const fileName = ref('')
 const rows = ref([])
 const error = ref('')
 const busy = ref(false)
+// The real import: it can't be superseded by picking another file meanwhile, or
+// its outcome would go unsaid though the projects were made.
+const importing = ref(false)
 const done = ref('')
 const ready = computed(() => rows.value.length > 0 && rows.value.every((r) => !r.errors.length))
 const wrong = computed(() => rows.value.filter((r) => r.errors.length).length)
@@ -66,7 +69,7 @@ watch(
 async function onFile(event) {
   const [file] = event.target.files ?? []
   event.target.value = '' // Picking the same file again still fires change.
-  if (!file) return
+  if (!file || importing.value) return
   const pick = ++picked
   latest++ // An older file's check still out is not this file's.
   busy.value = false
@@ -80,7 +83,13 @@ async function onFile(event) {
 }
 
 async function importAll() {
-  const result = await send(false)
+  importing.value = true
+  let result
+  try {
+    result = await send(false)
+  } finally {
+    importing.value = false
+  }
   if (!result) return
   done.value = `Imported ${result.created} project${result.created === 1 ? '' : 's'}.`
   reset()
@@ -106,7 +115,13 @@ async function importAll() {
       </p>
       <label>
         CSV file
-        <input type="file" name="import_file" accept=".csv,text/csv" @change="onFile" />
+        <input
+          type="file"
+          name="import_file"
+          accept=".csv,text/csv"
+          :disabled="importing"
+          @change="onFile"
+        />
       </label>
       <p v-if="error" class="alert" role="alert">{{ error }}</p>
       <template v-if="rows.length">

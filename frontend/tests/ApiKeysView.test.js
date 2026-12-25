@@ -83,6 +83,25 @@ describe('ApiKeysView', () => {
     expect(wrapper.find('[data-testid=keys]').text()).toContain('Nightly')
   })
 
+  it('a rename that saves doesn’t close another key’s rename opened meanwhile', async () => {
+    const other = { ...row, id: 9, name: 'Deploy' }
+    api.listApiKeys.mockResolvedValue([row, other])
+    let renamed
+    api.renameApiKey.mockImplementationOnce(() => new Promise((resolve) => (renamed = resolve)))
+    const wrapper = mount(ApiKeysView)
+    await flushPromises()
+    const renames = () => wrapper.findAll('button').filter((b) => b.text() === 'Rename')
+    await renames()[0].trigger('click')
+    await wrapper.find('input[name=rename_key]').setValue('Nightly')
+    await wrapper.find('[data-testid=rename-key]').trigger('submit')
+    await renames()[0].trigger('click') // The other key's.
+    await wrapper.find('input[name=rename_key]').setValue('Half typed')
+    renamed({ ...row, name: 'Nightly' })
+    await flushPromises()
+    expect(wrapper.find('input[name=rename_key]').element.value).toBe('Half typed')
+    api.listApiKeys.mockReset()
+  })
+
   it('shows why a rename failed', async () => {
     api.listApiKeys.mockResolvedValueOnce([row])
     const error = new Error('Bad request')

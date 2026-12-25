@@ -54,10 +54,12 @@ async function post() {
 
 async function saveEdit() {
   error.value = ''
+  const { id, body } = editing.value
   try {
-    const updated = await api.patch(`${base()}${editing.value.id}/`, { body: editing.value.body })
+    const updated = await api.patch(`${base()}${id}/`, { body })
     comments.value = comments.value.map((c) => (c.id === updated.id ? updated : c))
-    editing.value = null
+    // Only this edit: another one opened while it saved keeps what's typed in it.
+    if (editing.value?.id === id) editing.value = null
   } catch (e) {
     error.value = e.data?.body?.[0] ?? e.message
   }

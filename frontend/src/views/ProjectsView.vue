@@ -212,7 +212,8 @@ async function saveEdit() {
     const body = { name, description, due_on: due || null }
     await api.patch(`/projects/${id}/`, body, ifMatch(version))
     if (tenant !== session.tenant) return
-    editing.value = null
+    // Only this form: another one opened while it saved keeps what's typed in it.
+    if (editing.value?.id === id) editing.value = null
     await load()
   } catch (e) {
     if (tenant !== session.tenant) return

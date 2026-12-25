@@ -92,6 +92,22 @@ describe('ProjectComments', () => {
     expect(wrapper.text()).toContain('edited')
   })
 
+  it('a save doesn’t close another edit opened while it was saving', async () => {
+    const wrapper = await open({ results: [mine, { ...mine, id: 3, body: 'Third' }], next: null })
+    let saved
+    api.patch.mockImplementationOnce(() => new Promise((resolve) => (saved = resolve)))
+    await buttons(wrapper, 'Edit')[0].trigger('click')
+    await wrapper.get('textarea[aria-label="Edit comment"]').setValue('First, fixed')
+    await wrapper.findAll('form')[0].trigger('submit')
+    await buttons(wrapper, 'Edit')[0].trigger('click') // The other comment's.
+    await wrapper.get('textarea[aria-label="Edit comment"]').setValue('Third, half typed')
+    saved({ ...mine, body: 'First, fixed', edited_at: '2026-12-20T11:00:00Z' })
+    await flushPromises()
+    expect(wrapper.get('textarea[aria-label="Edit comment"]').element.value).toBe(
+      'Third, half typed',
+    )
+  })
+
   it('deletes after asking', async () => {
     const wrapper = await open()
     api.delete.mockResolvedValueOnce(null)

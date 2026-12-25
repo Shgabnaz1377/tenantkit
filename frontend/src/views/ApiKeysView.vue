@@ -40,7 +40,7 @@ async function saveRename(row) {
   try {
     await renameApiKey(row.id, renaming.name.trim())
     if (tenant !== session.tenant) return // A rename begun in the new tenant stays open.
-    renaming.id = null
+    if (renaming.id === row.id) renaming.id = null // Not another key's, opened meanwhile.
     await load()
   } catch (e) {
     if (tenant === session.tenant) renaming.error = fieldErrors(e).name || e.message

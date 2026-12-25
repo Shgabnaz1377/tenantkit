@@ -64,6 +64,22 @@ describe('ProjectImport', () => {
     expect(preview).not.toContain('Apollo')
   })
 
+  it('a file picked while importing doesn’t hide the import’s outcome', async () => {
+    let made
+    api.post
+      .mockResolvedValueOnce({ dry_run: true, created: 0, rows: ROWS })
+      .mockImplementationOnce(() => new Promise((resolve) => (made = resolve)))
+    const wrapper = await opened()
+    await pick(wrapper, 'name\nApollo\nZeus\n')
+    await button(wrapper, 'Import 2 projects').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('input[type=file]').attributes('disabled')).toBeDefined()
+    made({ dry_run: false, created: 2, rows: ROWS })
+    await flushPromises()
+    expect(wrapper.find('[data-testid=import-done]').text()).toBe('Imported 2 projects.')
+    expect(wrapper.emitted('imported')).toHaveLength(1)
+  })
+
   it('previews with a dry run, then imports and says so', async () => {
     api.post
       .mockResolvedValueOnce({ dry_run: true, created: 0, rows: ROWS })

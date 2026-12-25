@@ -35,7 +35,7 @@ from urllib.parse import quote, urlencode
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core import signing
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 from django.utils.crypto import salted_hmac
 from rest_framework import exceptions
@@ -112,13 +112,18 @@ def begin_setup(user) -> dict:
     with transaction.atomic():
         # Locked, so a confirm running at the same time can't be overwritten.
         device = TwoFactor.objects.select_for_update().filter(user=user).first()
-        if device is not None and device.confirmed_at is not None:
-            raise exceptions.ValidationError(
-                {"detail": "Two-factor sign-in is already on.", "code": "already_enabled"}
-            )
         if device is None:
-            TwoFactor.objects.create(user=user, secret=secret)
-        else:
+            try:
+                with transaction.atomic():
+                    TwoFactor.objects.create(user=user, secret=secret)
+            except IntegrityError:
+                # Another setup (a double click) created it meanwhile: restart that one.
+                device = TwoFactor.objects.select_for_update().get(user=user)
+        if device is not None:
+            if device.confirmed_at is not None:
+                raise exceptions.ValidationError(
+                    {"detail": "Two-factor sign-in is already on.", "code": "already_enabled"}
+                )
             device.secret, device.last_step = secret, 0
             device.save(update_fields=["secret", "last_step"])
     return {"secret": secret, "otpauth_uri": provisioning_uri(secret, user.get_username())}

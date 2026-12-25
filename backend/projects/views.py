@@ -738,11 +738,13 @@ class CommentViewSet(
         Notification.objects.filter(comment=comment, kind="mention").exclude(
             user_id__in=now
         ).delete()
-        added = [
-            u
-            for u in mentions.mentioned_members(tenant, comment.body, user)
-            if u.pk in now - before
-        ]
+        # Capped among those the edit adds, not among everyone named: a busy comment
+        # must not crowd out the one person an edit names.
+        added = list(
+            get_user_model()
+            .objects.filter(pk__in=now - before, is_active=True)
+            .order_by("pk")[: mentions.MAX_MENTIONS]
+        )
         self._tell(comment, added)
 
     def _tell(self, comment, users) -> None:

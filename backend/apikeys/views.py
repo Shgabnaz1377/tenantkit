@@ -120,6 +120,13 @@ class ApiKeyViewSet(
 
     @transaction.atomic
     def perform_destroy(self, instance):
+        # Who may revoke, as of now: an admin demoted meanwhile may not revoke
+        # others' keys. The membership before the key, as creating one locks them.
+        membership = (
+            Membership.objects.select_for_update().filter(pk=self.request.membership.pk).first()
+        )
+        if membership is None:
+            raise PermissionDenied("You are no longer a member of this tenant.")
         # Locked and read afresh: revoked twice at once, the second is a 404 and
         # isn't logged again.
         instance = (
@@ -127,7 +134,7 @@ class ApiKeyViewSet(
         )
         if instance is None:
             raise NotFound("This key was revoked.")
-        if instance.user_id != self.request.user.pk and not self.request.membership.can_manage:
+        if instance.user_id != self.request.user.pk and not membership.can_manage:
             raise PermissionDenied("You can only revoke your own keys.")
         record(
             self.request.tenant,

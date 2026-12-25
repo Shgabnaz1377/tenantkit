@@ -76,13 +76,17 @@ class TenantAdmin(admin.ModelAdmin):
     inlines = [TenantThemeInline, MembershipInline]
 
     def save_model(self, request, obj, form, change):
-        new_plan = obj.plan
-        if change and "plan" in form.changed_data:
-            obj.plan = form.initial["plan"]  # Saved as before; change_plan moves it.
+        if not change:
             super().save_model(request, obj, form, change)
-            plans.change_plan(obj, new_plan, actor=request.user)
-        else:
-            super().save_model(request, obj, form, change)
+            return
+        # Only the fields changed on this page: the rest of the form is as the row
+        # was when the page opened, and writing it back would undo what the API
+        # changed meanwhile (an owner closing the tenant, requiring two-factor).
+        fields = [name for name in form.changed_data if name != "plan"]
+        if fields:
+            obj.save(update_fields=fields)
+        if "plan" in form.changed_data:
+            plans.change_plan(obj, obj.plan, actor=request.user)  # Audited, signalled.
 
     def save_formset(self, request, form, formset, change):
         is_members = formset.model is Membership

@@ -218,6 +218,12 @@ def check_code(user, code: str, field: str = "code") -> str:
     return kind
 
 
+def lock_device(user) -> None:
+    """Hold ``user``'s two-factor row until the transaction ends. Code checks lock
+    it too; taking it first keeps one order with the other locks a request holds."""
+    TwoFactor.objects.select_for_update().filter(user=user).first()
+
+
 def require_code_if_enabled(user, code: str | None) -> None:
     """For actions a stolen session plus password must not be able to do alone
     (deleting the account, changing the email address): with two-factor on,

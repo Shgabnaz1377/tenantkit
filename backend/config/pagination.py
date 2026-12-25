@@ -66,8 +66,10 @@ class RecentlyDeletedCursorPagination(NewestFirstCursorPagination):
             return None
         try:
             when, pk = urlsafe_b64decode(cursor.encode()).decode().split("|")
-            when = datetime.fromisoformat(when)
-            return when, int(pk)
+            when, pk = datetime.fromisoformat(when), int(pk)
+            if not 0 < pk < 2**63:
+                raise ValueError(pk)  # Past what the database can compare.
+            return when, pk
         except (ValueError, UnicodeDecodeError, binascii.Error):
             raise NotFound("Invalid cursor.") from None
 

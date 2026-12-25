@@ -43,9 +43,13 @@ def _archive_stale(tenant, cutoff, now) -> int:
     from audit.log import Action, record
 
     with tenant_context(tenant), transaction.atomic():
-        stale = Project.objects.filter(
-            status=Project.Status.DONE, updated_at__lt=cutoff, deleted_at__isnull=True
-        ).select_for_update()
+        stale = (
+            Project.objects.filter(
+                status=Project.Status.DONE, updated_at__lt=cutoff, deleted_at__isnull=True
+            )
+            .order_by("pk")
+            .select_for_update()
+        )  # By pk, as bulk changes lock them.
         ids = list(stale.values_list("pk", flat=True))
         count = Project.objects.filter(pk__in=ids).update(
             status=Project.Status.ARCHIVED,

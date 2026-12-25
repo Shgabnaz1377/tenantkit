@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import timedelta
 
 from django.conf import settings
@@ -28,6 +29,8 @@ from audit.log import Action, record
 
 from .context import no_tenant
 from .models import Invitation, Membership, Tenant
+
+logger = logging.getLogger(__name__)
 
 Role = Membership.Role
 
@@ -147,19 +150,28 @@ def purge_closed_tenants(now=None) -> int:
     purged = 0
     with no_tenant():
         for tenant in _closed_before(cutoff):
-            from webhooks.models import Endpoint
-
-            with transaction.atomic():
-                # Still closed, and long enough: an operator may have reopened it since
-                # the list was read. Locked, so a reopen can't land in between.
-                still = Tenant.objects.select_for_update().filter(
-                    pk=tenant.pk, is_active=False, closed_at__lt=cutoff
-                )
-                if not still.exists():
-                    continue
-                # Its webhook endpoints locked before their deliveries go, the order a
-                # worker recording a result takes (see webhooks.dispatch).
-                list(Endpoint.all_tenants.select_for_update().filter(tenant=tenant))
-                tenant.delete()  # Cascades to memberships, invitations, theme, scoped rows.
-            purged += 1
+            try:
+                purged += _purge(tenant, cutoff)
+            except Exception:
+                # One that won't go must not keep the others past their date.
+                logger.exception("Could not purge tenant %s", tenant.pk)
     return purged
+
+
+@transaction.atomic
+def _purge(tenant, cutoff) -> int:
+    """Delete ``tenant`` if it is still closed since before ``cutoff``; 1 if it was."""
+    from webhooks.models import Endpoint
+
+    # Still closed, and long enough: an operator may have reopened it since the
+    # list was read. Locked, so a reopen can't land in between.
+    still = Tenant.objects.select_for_update().filter(
+        pk=tenant.pk, is_active=False, closed_at__lt=cutoff
+    )
+    if not still.exists():
+        return 0
+    # Its webhook endpoints locked before their deliveries go, the order a worker
+    # recording a result takes (see webhooks.dispatch).
+    list(Endpoint.all_tenants.select_for_update().filter(tenant=tenant))
+    tenant.delete()  # Cascades to memberships, invitations, theme and scoped rows.
+    return 1

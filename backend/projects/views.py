@@ -728,7 +728,10 @@ class CommentViewSet(
         tenant, user = self.request.tenant, self.request.user
         # Locked, and read afresh: two saves at once (a double click) must not both
         # start from the old body, and so both tell the same people.
-        serializer.instance = Comment.objects.select_for_update().get(pk=serializer.instance.pk)
+        locked = Comment.objects.select_for_update().filter(pk=serializer.instance.pk).first()
+        if locked is None:
+            raise NotFound("This comment was deleted.")  # Meanwhile.
+        serializer.instance = locked
         # Everyone named, not only the first MAX_MENTIONS: someone still named keeps
         # their line even when the edit names more people.
         before = mentions.mentioned_user_ids(tenant, serializer.instance.body) - {user.pk}

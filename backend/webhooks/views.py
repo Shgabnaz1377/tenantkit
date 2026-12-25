@@ -4,6 +4,7 @@ from django.utils import timezone
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import NotFound
 from rest_framework.response import Response
 
 from audit.log import Action, record
@@ -24,6 +25,15 @@ from .serializers import (
 )
 
 PING = "ping"
+
+
+def _locked(pk):
+    """The endpoint, locked as it is now (NO KEY UPDATE: deliveries may still be
+    added for it), or a 404 if it was deleted meanwhile."""
+    endpoint = Endpoint.objects.select_for_update(no_key=True).filter(pk=pk).first()
+    if endpoint is None:
+        raise NotFound("This webhook was deleted.")
+    return endpoint
 
 
 class EndpointViewSet(TenantScopedViewMixin, viewsets.ModelViewSet):
@@ -71,20 +81,22 @@ class EndpointViewSet(TenantScopedViewMixin, viewsets.ModelViewSet):
         """The endpoint, locked as it is now: a turn-off committing meanwhile (by an
         admin, or the dispatcher) is seen, never raced into a pending delivery on an
         endpoint that is off. Locked before any of its deliveries, as everywhere."""
-        return Endpoint.objects.select_for_update(no_key=True).get(pk=self.get_object().pk)
+        return _locked(self.get_object().pk)
 
     @transaction.atomic
     def perform_update(self, serializer):
         # Saved from the row as it is now, locked: a worker that switched it off (or
         # counted a failure) since it was read must not be undone by a stale copy.
         # NO KEY UPDATE, as in dispatch.record_result: deliveries may still be added.
-        serializer.instance = Endpoint.objects.select_for_update(no_key=True).get(
-            pk=serializer.instance.pk
-        )
+        serializer.instance = _locked(serializer.instance.pk)
         before = {f: getattr(serializer.instance, f) for f in ("url", "events", "is_active")}
         extra = {}
         if serializer.validated_data.get("is_active") and not serializer.instance.is_active:
             extra = {"failure_streak": 0, "disabled_at": None}  # Turned back on: fresh start.
+            # Nothing may be pending while it is off; an event queued just as it was
+            # turned off can be, though (its turn-off had already failed the rest).
+            # Turning it on must not send it, or other old ones.
+            dispatch.stop_pending(serializer.instance, "Queued while the webhook was off.")
         endpoint = serializer.save(**extra)
         if before["is_active"] and not endpoint.is_active:
             dispatch.stop_pending(endpoint, "The webhook was turned off.")

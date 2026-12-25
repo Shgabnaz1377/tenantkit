@@ -6,7 +6,7 @@ import hashlib
 import secrets
 from datetime import timedelta
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
@@ -131,7 +131,15 @@ def join(user, token: str) -> tuple[Membership, bool]:
         )
 
     plans.enforce(link.tenant, "members", used=used)
-    membership = Membership.objects.create(user=user, tenant=link.tenant, role=link.role)
+    try:
+        with transaction.atomic():
+            membership = Membership.objects.create(user=user, tenant=link.tenant, role=link.role)
+    except IntegrityError:
+        # Joined another way at the same moment (an invitation, another link).
+        existing = Membership.objects.filter(user=user, tenant=link.tenant).first()
+        if existing is None:
+            raise
+        return existing, False
     # They're in, so their pending invitations here are spent and free their seats.
     Invitation.all_tenants.filter(tenant=link.tenant, invitee=user).delete()
     InviteLink.all_tenants.filter(pk=link.pk).update(uses=link.uses + 1)

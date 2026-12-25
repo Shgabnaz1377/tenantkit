@@ -127,8 +127,8 @@ def parse(text: str) -> list[Row]:
 def check(rows: list[Row], owners: dict | None = None) -> bool:
     """Add each row's errors, against the file and the live projects. True if none.
 
-    ``owners`` maps lower-cased user names of the tenant's active members to
-    users; a row's ``owner`` must be one of them."""
+    ``owners`` maps the owner names written in ``rows`` to the tenant's active
+    members they name; a row's ``owner`` must be one of them."""
     folded = fold(row.name for row in rows if row.name)
     names = Counter(folded[row.name] for row in rows if row.name)
     taken = set(
@@ -149,6 +149,6 @@ def check(rows: list[Row], owners: dict | None = None) -> bool:
             row.errors.append(f"Status must be one of: {', '.join(Project.Status.values)}.")
         if row.due_on and (len(row.due_on) != 10 or row.due_date is None):
             row.errors.append("A due date must look like 2027-03-31 (year-month-day).")
-        if row.owner and row.owner.lower() not in (owners or {}):
+        if row.owner and row.owner not in (owners or {}):
             row.errors.append("The owner must be an active member of this tenant.")
     return not any(row.errors for row in rows)

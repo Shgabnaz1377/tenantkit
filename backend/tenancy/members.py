@@ -177,7 +177,8 @@ def claim_invitations(user) -> int:
     """Give ``user`` the pending invitations to the address they just confirmed.
 
     Invitations sent to an address before anyone had confirmed it were stored
-    without an account. Skipped if another account has confirmed the same
+    without an account, and so were ones matched to an account that has since
+    moved to another address. Skipped if another account has confirmed the same
     address too: then the address names nobody in particular.
     """
     from accounts.models import VerifiedEmail
@@ -185,12 +186,12 @@ def claim_invitations(user) -> int:
     email = (user.email or "").lower()
     if not email or VerifiedEmail.objects.filter(email__iexact=email).exclude(user=user).exists():
         return 0
-    return Invitation.all_tenants.filter(
-        identifier=email,
-        invitee__isnull=True,
-        declined_at__isnull=True,
-        expires_at__gt=timezone.now(),
-    ).update(invitee=user)
+    # No other account has this address confirmed (checked above), so an invitee
+    # other than ``user`` no longer has it: the invitation is free to claim.
+    pending = Invitation.all_tenants.filter(
+        identifier=email, declined_at__isnull=True, expires_at__gt=timezone.now()
+    )
+    return pending.filter(Q(invitee__isnull=True) | ~Q(invitee=user)).update(invitee=user)
 
 
 def revoke(actor: Membership, invitation: Invitation) -> None:

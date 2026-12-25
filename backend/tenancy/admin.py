@@ -92,13 +92,15 @@ class TenantAdmin(admin.ModelAdmin):
             for row in formset.forms:
                 stored = _as_stored(row.instance)
                 if stored is not None:
-                    before[stored.pk] = stored
+                    # By the object, not its id: a delete clears the id.
+                    before[id(row.instance)] = stored
         super().save_formset(request, form, formset, change)
         if is_members:
             for membership, _ in formset.changed_objects:
-                _withdraw_changed(request, membership, before.get(membership.pk))
+                _withdraw_changed(request, membership, before.get(id(membership)))
             for membership in formset.deleted_objects:
-                _withdraw(request, membership, member_left=True)
+                # As stored: the row's person may have been edited in the same go.
+                _withdraw(request, before.get(id(membership), membership), member_left=True)
 
 
 @admin.register(Membership)

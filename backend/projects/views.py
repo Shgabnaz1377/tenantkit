@@ -2,6 +2,7 @@ from collections import Counter
 from datetime import timedelta
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import Exists, F, OuterRef
 from django.db.models.functions import Lower
@@ -589,7 +590,7 @@ class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewS
                 data={"import": True},
             )
             if row.owner:  # Logged and told like any hand-on; a no-op if it's the importer.
-                owner = owners[row.owner.lower()]
+                owner = owners[row.owner]
                 ownership.hand_on(project, owner, tenant=request.tenant, actor=request.user)
         result["created"] = len(rows)
         return Response(result, status=status.HTTP_201_CREATED)
@@ -774,16 +775,18 @@ class CommentViewSet(
 
 
 def _owners(tenant, rows) -> dict:
-    """The tenant's active members named in ``rows``' owner column, by lower-cased name."""
-    wanted = {row.owner.lower() for row in rows if row.owner}
+    """The tenant's active members named in ``rows``' owner column, by the name as
+    written there. Found as a single hand-on finds them (``ownership.new_owner``):
+    in any case, never a guess between older look-alike names."""
+    from accounts.emails import by_username
+
+    wanted = {row.owner for row in rows if row.owner}
     if not wanted:
         return {}
-    members = Membership.objects.filter(tenant=tenant, user__is_active=True).select_related("user")
-    return {
-        m.user.get_username().lower(): m.user
-        for m in members
-        if m.user.get_username().lower() in wanted
-    }
+    members = Membership.objects.filter(tenant=tenant).values("user_id")
+    users = get_user_model().objects.filter(is_active=True, pk__in=members)
+    found = {name: by_username(users, name) for name in wanted}
+    return {name: user for name, user in found.items() if user is not None}
 
 
 def _taken(name: str) -> bool:

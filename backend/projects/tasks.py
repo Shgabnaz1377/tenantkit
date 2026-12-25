@@ -82,7 +82,11 @@ def purge_trashed_projects(days: int | None = None) -> dict[str, int]:
     for tenant in Tenant.objects.order_by("pk"):
         try:
             with tenant_context(tenant), transaction.atomic():
-                old = list(Project.objects.filter(deleted_at__lt=cutoff))
+                # Locked (by pk, as everywhere): a restore committing meanwhile must
+                # take it out of the trash before it goes, never after.
+                old = list(
+                    Project.objects.filter(deleted_at__lt=cutoff).order_by("pk").select_for_update()
+                )
                 for project in old:
                     record(
                         tenant,

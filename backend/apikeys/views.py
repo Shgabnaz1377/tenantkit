@@ -5,7 +5,7 @@ from django.db import transaction
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import mixins, status, viewsets
-from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.response import Response
 
 from audit.log import Action, record
@@ -96,7 +96,10 @@ class ApiKeyViewSet(
     @transaction.atomic
     def partial_update(self, request, pk=None):
         """Rename one of your keys (only its name changes; the key itself doesn't)."""
-        api_key = self.get_object()
+        # Locked and read afresh: revoked meanwhile is a 404, not a failed save.
+        api_key = ApiKey.objects.select_for_update().filter(pk=self.get_object().pk).first()
+        if api_key is None:
+            raise NotFound("This key was revoked.")
         if api_key.user_id != request.user.pk:
             raise PermissionDenied("You can only rename your own keys.")
         serializer = RenameApiKeySerializer(data=request.data)

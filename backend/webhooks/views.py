@@ -129,7 +129,7 @@ class EndpointViewSet(TenantScopedViewMixin, viewsets.ModelViewSet):
     @transaction.atomic
     def rotate_secret(self, request, pk=None):
         """Replace the secret at once. Requests still being retried use the new one."""
-        endpoint = self.get_object()
+        endpoint = _locked(self.get_object().pk)  # A 404 if deleted meanwhile.
         endpoint.secret = signing.new_secret()
         endpoint.save(update_fields=["secret"])
         record(request.tenant, Action.WEBHOOK_SECRET_ROTATED, actor=request.user, target=endpoint)

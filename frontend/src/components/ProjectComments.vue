@@ -52,9 +52,15 @@ async function post() {
   }
 }
 
+// The comment whose edit is being saved: a second click on Save while it goes
+// would send it twice.
+const saving = ref(null)
+
 async function saveEdit() {
-  error.value = ''
   const { id, body } = editing.value
+  if (saving.value === id) return
+  saving.value = id
+  error.value = ''
   try {
     const updated = await api.patch(`${base()}${id}/`, { body })
     comments.value = comments.value.map((c) => (c.id === updated.id ? updated : c))
@@ -62,6 +68,8 @@ async function saveEdit() {
     if (editing.value?.id === id) editing.value = null
   } catch (e) {
     error.value = e.data?.body?.[0] ?? e.message
+  } finally {
+    if (saving.value === id) saving.value = null
   }
 }
 
@@ -120,7 +128,7 @@ onMounted(() => load())
             required
           />
           <div class="form--row">
-            <button class="button" type="submit">Save</button>
+            <button class="button" type="submit" :disabled="saving === comment.id">Save</button>
             <button class="button button--ghost" type="button" @click="editing = null">
               Cancel
             </button>

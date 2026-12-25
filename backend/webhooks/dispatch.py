@@ -160,7 +160,12 @@ def record_result(delivery: Delivery, result: net.Result) -> None:
     # The endpoint first, then the delivery: the order every path takes (turning an
     # endpoint off locks it, then fails its pending deliveries), so two can't wait
     # on each other.
-    endpoint = Endpoint.all_tenants.select_for_update().filter(pk=delivery.endpoint_id).first()
+    # NO KEY UPDATE: it changes the endpoint's counters, never its key, so other
+    # transactions may still add deliveries for it (a foreign key takes KEY SHARE),
+    # as an event logged while two endpoints are each locked does.
+    endpoint = (
+        Endpoint.all_tenants.select_for_update(no_key=True).filter(pk=delivery.endpoint_id).first()
+    )
     if endpoint is None:
         return  # Deleted meanwhile, and its deliveries with it.
     # update(), not save(): the endpoint may have been deleted meanwhile, taking

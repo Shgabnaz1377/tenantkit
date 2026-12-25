@@ -44,11 +44,13 @@ def send_invitation_email(invitation_id: int) -> bool:
         send_template_mail,
     )
 
+    from .members import _inviter_still_entitled
     from .models import Invitation
 
     invitation = (
         Invitation.all_tenants.select_related("tenant", "invitee", "invited_by")
         .filter(pk=invitation_id, declined_at__isnull=True, expires_at__gt=timezone.now())
+        .filter(_inviter_still_entitled())  # Demoted since it was queued, say.
         .first()
     )
     invitee = invitation.invitee if invitation else None

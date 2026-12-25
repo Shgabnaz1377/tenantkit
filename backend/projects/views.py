@@ -725,9 +725,11 @@ class CommentViewSet(
         if serializer.instance.author_id != self.request.user.pk:
             raise PermissionDenied("Only its author can edit a comment.")
         tenant, user = self.request.tenant, self.request.user
-        before = {u.pk for u in mentions.mentioned_members(tenant, serializer.instance.body, user)}
+        # Everyone named, not only the first MAX_MENTIONS: someone still named keeps
+        # their line even when the edit names more people.
+        before = mentions.mentioned_user_ids(tenant, serializer.instance.body) - {user.pk}
         comment = serializer.save(edited_at=timezone.now())
-        now = {u.pk for u in mentions.mentioned_members(tenant, comment.body, user)}
+        now = mentions.mentioned_user_ids(tenant, comment.body) - {user.pk}
         # Only people the edit newly mentions: fixing a typo doesn't mail everyone again.
         # People it no longer names lose the line in their inbox.
         from notifications.models import Notification

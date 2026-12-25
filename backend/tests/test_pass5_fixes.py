@@ -28,8 +28,8 @@ def test_a_deactivated_inviters_invitation_stops_working(alice, acme, client_for
     owner = client_for("alice", "acme")
     nina = _user("nina")
     assert owner.post("/api/invitations/", {"user": "nina"}, format="json").status_code == 201
-    alice.is_active = False
-    alice.save()
+    # Without a save, so the invitation stays (a save withdraws it: pass 45).
+    type(alice).objects.filter(pk=alice.pk).update(is_active=False)
     session = APIClient()
     session.credentials(HTTP_AUTHORIZATION=f"Bearer {login('nina')['access']}")
     assert session.get("/api/me/invitations/").json() == []

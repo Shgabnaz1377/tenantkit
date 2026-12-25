@@ -108,6 +108,19 @@ describe('ProjectComments', () => {
     )
   })
 
+  it('a second click on Save while it saves sends nothing more', async () => {
+    const wrapper = await open()
+    let saved
+    api.patch.mockImplementationOnce(() => new Promise((resolve) => (saved = resolve)))
+    await buttons(wrapper, 'Edit')[0].trigger('click')
+    await wrapper.get('textarea[aria-label="Edit comment"]').setValue('First, fixed')
+    await wrapper.findAll('form')[0].trigger('submit')
+    await wrapper.findAll('form')[0].trigger('submit')
+    expect(api.patch).toHaveBeenCalledTimes(1)
+    saved({ ...mine, body: 'First, fixed' })
+    await flushPromises()
+  })
+
   it('deletes after asking', async () => {
     const wrapper = await open()
     api.delete.mockResolvedValueOnce(null)

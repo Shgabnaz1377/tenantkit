@@ -95,6 +95,8 @@ class Comment(TenantScopedModel):
     body = models.TextField()
     created_at = models.DateTimeField(auto_now_add=True)
     edited_at = models.DateTimeField(null=True, blank=True)
+    # How many people its mentions have told, over all its edits (MAX_MENTIONS at most).
+    mentions_sent = models.PositiveSmallIntegerField(default=0, editable=False)
 
     class Meta:
         indexes = [models.Index(fields=["project", "id"], name="comment_project_id_idx")]

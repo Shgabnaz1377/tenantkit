@@ -726,6 +726,9 @@ class CommentViewSet(
         if serializer.instance.author_id != self.request.user.pk:
             raise PermissionDenied("Only its author can edit a comment.")
         tenant, user = self.request.tenant, self.request.user
+        # Locked, and read afresh: two saves at once (a double click) must not both
+        # start from the old body, and so both tell the same people.
+        serializer.instance = Comment.objects.select_for_update().get(pk=serializer.instance.pk)
         # Everyone named, not only the first MAX_MENTIONS: someone still named keeps
         # their line even when the edit names more people.
         before = mentions.mentioned_user_ids(tenant, serializer.instance.body) - {user.pk}
@@ -738,12 +741,11 @@ class CommentViewSet(
         Notification.objects.filter(comment=comment, kind="mention").exclude(
             user_id__in=now
         ).delete()
-        # Capped for the comment as a whole, however often it is edited: only as many
-        # new people as the lines it still has leave room for. Picked among those the
-        # edit adds, so a busy comment doesn't crowd out the one person an edit names.
-        room = mentions.MAX_MENTIONS - (
-            Notification.objects.filter(comment=comment, kind="mention").count()
-        )
+        # Capped for the comment as a whole, however often it is edited: everyone it
+        # has ever told counts (``mentions_sent``), not only the lines left now, or
+        # edits naming new people each time would mail without end. Picked among
+        # those the edit adds.
+        room = mentions.MAX_MENTIONS - comment.mentions_sent
         added = list(
             get_user_model()
             .objects.filter(pk__in=now - before, is_active=True)
@@ -762,6 +764,8 @@ class CommentViewSet(
         notify(
             users, "mention", tenant=self.request.tenant, actor=self.request.user, comment=comment
         )
+        Comment.objects.filter(pk=comment.pk).update(mentions_sent=F("mentions_sent") + len(users))
+        comment.mentions_sent += len(users)
         queue(send_mention_emails, comment.pk, [u.pk for u in users])
 
     def perform_destroy(self, instance):

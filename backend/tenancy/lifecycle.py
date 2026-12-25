@@ -137,15 +137,26 @@ def delete_account(user) -> list[str]:
     return closed
 
 
+def _closed_before(cutoff) -> list:
+    return list(Tenant.objects.filter(is_active=False, closed_at__lt=cutoff))
+
+
 def purge_closed_tenants(now=None) -> int:
     """Delete tenants closed longer ago than ``TENANT_PURGE_AFTER_DAYS``, with all their data."""
     cutoff = (now or timezone.now()) - timedelta(days=settings.TENANT_PURGE_AFTER_DAYS)
     purged = 0
     with no_tenant():
-        for tenant in Tenant.objects.filter(is_active=False, closed_at__lt=cutoff):
+        for tenant in _closed_before(cutoff):
             from webhooks.models import Endpoint
 
             with transaction.atomic():
+                # Still closed, and long enough: an operator may have reopened it since
+                # the list was read. Locked, so a reopen can't land in between.
+                still = Tenant.objects.select_for_update().filter(
+                    pk=tenant.pk, is_active=False, closed_at__lt=cutoff
+                )
+                if not still.exists():
+                    continue
                 # Its webhook endpoints locked before their deliveries go, the order a
                 # worker recording a result takes (see webhooks.dispatch).
                 list(Endpoint.all_tenants.select_for_update().filter(tenant=tenant))

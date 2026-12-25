@@ -71,13 +71,16 @@ class EndpointViewSet(TenantScopedViewMixin, viewsets.ModelViewSet):
         """The endpoint, locked as it is now: a turn-off committing meanwhile (by an
         admin, or the dispatcher) is seen, never raced into a pending delivery on an
         endpoint that is off. Locked before any of its deliveries, as everywhere."""
-        return Endpoint.objects.select_for_update().get(pk=self.get_object().pk)
+        return Endpoint.objects.select_for_update(no_key=True).get(pk=self.get_object().pk)
 
     @transaction.atomic
     def perform_update(self, serializer):
         # Saved from the row as it is now, locked: a worker that switched it off (or
         # counted a failure) since it was read must not be undone by a stale copy.
-        serializer.instance = Endpoint.objects.select_for_update().get(pk=serializer.instance.pk)
+        # NO KEY UPDATE, as in dispatch.record_result: deliveries may still be added.
+        serializer.instance = Endpoint.objects.select_for_update(no_key=True).get(
+            pk=serializer.instance.pk
+        )
         before = {f: getattr(serializer.instance, f) for f in ("url", "events", "is_active")}
         extra = {}
         if serializer.validated_data.get("is_active") and not serializer.instance.is_active:

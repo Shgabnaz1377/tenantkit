@@ -575,7 +575,9 @@ them off.
   Account page is always reachable. A banner names the tenants that are waiting, and
   turning two-factor on goes straight into one. The check costs no query unless the
   tenant asks, since the membership already comes with its tenant. The session
-  payload's `tenants[].requires_two_factor` says which tenants ask.
+  payload's `tenants[].requires_two_factor` says which tenants ask. Nothing from that
+  tenant reaches them another way either: its lines leave their Notifications, its
+  mention and due-date mails stop, and their account download leaves it out.
 - Someone who lost both their phone and their recovery codes needs an operator: delete
   their row under **Two-factor** in the Django admin (after checking who is asking).
 - The secret is stored as is, because checking a code needs it. Keep database backups

@@ -104,7 +104,13 @@ def export_account(user) -> dict:
     their rows in a tenant they left (a project they owned, which others may have
     edited since) are that tenant's data now, not theirs to take."""
     with no_tenant():
-        tenant_ids = list(Membership.objects.filter(user=user).values_list("tenant_id", flat=True))
+        from accounts.two_factor import is_enabled
+
+        open_to_them = Membership.objects.filter(user=user)
+        # Not a tenant that asks for two-factor they lack: its data is shut to them.
+        if not is_enabled(user):
+            open_to_them = open_to_them.filter(tenant__require_two_factor=False)
+        tenant_ids = list(open_to_them.values_list("tenant_id", flat=True))
         document = {
             "format": "tenantkit.account-export",
             "version": FORMAT_VERSION,

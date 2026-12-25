@@ -58,6 +58,11 @@ def revoke(actor: Membership, link: InviteLink) -> None:
         raise PermissionDenied("Only tenant owners and admins can revoke invite links.")
     if link.role == Membership.Role.ADMIN and actor.role != Membership.Role.OWNER:
         raise PermissionDenied("Only owners can revoke links that join as admin.")
+    # Locked and read afresh (as joining locks it): revoked twice at once, the
+    # second is a 404 and isn't logged again.
+    link = InviteLink.objects.select_for_update().filter(pk=link.pk).first()
+    if link is None:
+        raise NotFound("This link was revoked.")
     record(
         actor.tenant,
         Action.INVITE_LINK_REVOKED,

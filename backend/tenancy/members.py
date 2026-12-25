@@ -205,8 +205,15 @@ def claim_invitations(user) -> int:
     return pending.filter(Q(invitee__isnull=True) | ~Q(invitee=user)).update(invitee=user)
 
 
+@transaction.atomic
 def revoke(actor: Membership, invitation: Invitation) -> None:
     _require_manager(actor)
+    # Locked (the tenant first, as everywhere) and read afresh: accepted or
+    # replaced meanwhile, it isn't there to withdraw, and isn't logged as withdrawn.
+    Tenant.objects.select_for_update().filter(pk=actor.tenant_id).first()
+    invitation = Invitation.objects.select_for_update().filter(pk=invitation.pk).first()
+    if invitation is None:
+        raise NotFound("This invitation was accepted or withdrawn meanwhile.")
     if invitation.role == Role.OWNER and not _is_owner(actor):
         raise PermissionDenied("Only owners can withdraw an owner invitation.")
     record(
@@ -306,8 +313,13 @@ def invitations_for(user):
 
 
 def _own_invitation(user, invitation_id: int) -> Invitation:
-    # Locked: one withdrawn or replaced meanwhile is gone once the lock is ours,
-    # never accepted after the fact (as joining by link locks its link).
+    tenant_id = invitations_for(user).filter(pk=invitation_id).values("tenant_id").first()
+    if tenant_id is None:
+        raise NotFound("No such invitation, or it has expired.")
+    # Locked, the tenant first as invite() and revoke() take them (or the two
+    # could deadlock): one withdrawn or replaced meanwhile is gone once the lock
+    # is ours, never accepted after the fact (as joining by link locks its link).
+    Tenant.objects.select_for_update().filter(pk=tenant_id["tenant_id"]).first()
     invitation = (
         invitations_for(user).filter(pk=invitation_id).select_for_update(of=("self",)).first()
     )

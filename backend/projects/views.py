@@ -4,7 +4,7 @@ from datetime import timedelta
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import transaction
-from django.db.models import Exists, F, OuterRef
+from django.db.models import Exists, F, OuterRef, Q
 from django.db.models.functions import Lower
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
@@ -207,8 +207,13 @@ class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewS
             from accounts.emails import by_username
 
             # One person, found as sign-in finds a name: older accounts whose
-            # names differ only in case are never mixed together.
-            owners = get_user_model().objects.filter(pk__in=queryset.values("owner_id"))
+            # names differ only in case are never mixed together. Among every
+            # owner and member here, not just the other filters' matches, or an
+            # exact name could fall through to its look-alike.
+            members = Membership.objects.filter(tenant=self.request.tenant).values("user_id")
+            owners = get_user_model().objects.filter(
+                Q(pk__in=members) | Q(pk__in=Project.objects.values("owner_id"))
+            )
             found = by_username(owners, owner.strip())
             queryset = queryset.filter(owner=found) if found else queryset.none()
         due = self.request.query_params.get("due")
@@ -331,6 +336,8 @@ class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewS
         serializer_class=TrashedProjectSerializer,
         # By cursor: a page number would repeat or skip projects as others trash some.
         pagination_class=RecentlyDeletedCursorPagination,
+        # Search, but no ?ordering=: the cursor follows deleted_at alone.
+        filter_backends=[filters.SearchFilter],
     )
     def trash(self, request):
         """Projects in the trash, most recently deleted first."""

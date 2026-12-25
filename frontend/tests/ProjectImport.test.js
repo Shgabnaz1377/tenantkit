@@ -127,4 +127,18 @@ describe('ProjectImport', () => {
     expect(wrapper.find('[role=alert]').text()).toBe('Unknown column(s): title.')
     expect(wrapper.find('[data-testid=import-preview]').exists()).toBe(false)
   })
+
+  it('cancel drops a check still on its way, and waits while importing', async () => {
+    api.post.mockResolvedValueOnce({ dry_run: true, created: 0, rows: ROWS })
+    const wrapper = await opened()
+    await pick(wrapper, 'name\nApollo\nGemini\n')
+    await flushPromises()
+    let finish
+    api.post.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)))
+    await button(wrapper, 'Import 2 projects').trigger('click')
+    expect(button(wrapper, 'Cancel').attributes('disabled')).toBeDefined()
+    finish({ dry_run: false, created: 2, rows: ROWS })
+    await flushPromises()
+    expect(wrapper.find('[data-testid=import-done]').text()).toBe('Imported 2 projects.')
+  })
 })

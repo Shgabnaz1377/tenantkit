@@ -32,6 +32,14 @@ function reset() {
   error.value = ''
 }
 
+// Cancel: a file still being read or checked must not bring its preview back.
+function cancel() {
+  picked++
+  latest++
+  busy.value = false
+  reset()
+}
+
 async function send(dryRun) {
   // Answers for a tenant since left, or another session, are not this panel's.
   const tenant = session.tenant
@@ -155,7 +163,10 @@ async function importAll() {
           <button class="button" type="button" :disabled="!ready || busy" @click="importAll">
             Import {{ rows.length }} project{{ rows.length === 1 ? '' : 's' }}
           </button>
-          <button class="button button--ghost" type="button" @click="reset">Cancel</button>
+          <!-- Not while importing: the import goes ahead, and its outcome must show. -->
+          <button class="button button--ghost" type="button" :disabled="importing" @click="cancel">
+            Cancel
+          </button>
         </div>
       </template>
     </section>

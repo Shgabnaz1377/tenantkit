@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date
@@ -22,6 +23,8 @@ from django.db.models.functions import Lower
 from .csv_export import unsafe
 from .models import Project
 from .names import fold
+
+ISO_DAY = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
 
 # The reader refuses fields over 128 KiB by default, and descriptions have no limit.
 # Set once, here: the limit is process-wide, so raising it per call could race. The
@@ -49,8 +52,12 @@ class Row:
     @property
     def due_date(self) -> date | None:
         """``due_on`` as a date; None if empty (check() reports a bad one)."""
+        # Only YYYY-MM-DD: fromisoformat also reads other ISO forms ("2027-W13-3",
+        # a week date, is ten characters too) as some other day.
+        if not self.due_on or not ISO_DAY.fullmatch(self.due_on):
+            return None
         try:
-            return date.fromisoformat(self.due_on) if self.due_on else None
+            return date.fromisoformat(self.due_on)
         except ValueError:
             return None
 
@@ -94,12 +101,15 @@ def parse(text: str) -> list[Row]:
     limit = settings.PROJECT_IMPORT_MAX_ROWS
     rows: list[Row] = []
     try:
+        # Where each row starts: line_num is where it ends, once read, and a quoted
+        # description (as the export writes them) can span several lines.
+        starts = reader.line_num + 1
         for values in reader:
+            line, starts = starts, reader.line_num + 1
             if not any(value.strip() for value in values):
                 continue  # Blank lines, often at the end.
             if len(rows) == limit:
                 raise FileError(f"Import at most {limit} projects at a time.")
-            line = reader.line_num
             cells = (unsafe(v.strip()) for v in values)
             record = dict(zip(columns, cells, strict=False))
             row = Row(
@@ -147,7 +157,7 @@ def check(rows: list[Row], owners: dict | None = None) -> bool:
             row.errors.append("Another line in this file has the same name.")
         if row.status not in Project.Status.values:
             row.errors.append(f"Status must be one of: {', '.join(Project.Status.values)}.")
-        if row.due_on and (len(row.due_on) != 10 or row.due_date is None):
+        if row.due_on and row.due_date is None:
             row.errors.append("A due date must look like 2027-03-31 (year-month-day).")
         if row.owner and row.owner not in (owners or {}):
             row.errors.append("The owner must be an active member of this tenant.")

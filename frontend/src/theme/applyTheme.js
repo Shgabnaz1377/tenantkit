@@ -129,7 +129,9 @@ export function sanitizeFont(value) {
 /** Only http(s) and same-origin paths may be used as a logo source. */
 export function sanitizeLogoUrl(value) {
   if (typeof value !== 'string' || !value.trim()) return ''
-  const raw = value.trim()
+  // Browsers drop tabs and line breaks inside a URL: "/\t/host" is "//host".
+  const raw = value.replace(/[\t\n\r]/g, '').trim()
+  if (!raw) return ''
   // "//host" and "/\host" are another host's address to a browser.
   if (raw.startsWith('/') && !/^\/[/\\]/.test(raw)) return raw
   if (raw.startsWith('/')) return ''

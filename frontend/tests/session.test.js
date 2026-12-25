@@ -617,6 +617,34 @@ describe('leaving a tenant that started asking for two-factor', () => {
   })
 })
 
+describe('leaving with a dead token, when another tab signed in elsewhere', () => {
+  it('stays in the tenant that tab chose, asking nothing more', async () => {
+    let refreshes = 0
+    const s = await freshSession({
+      'POST /api/auth/login/': jsonResponse(200, { ...SESSION, user: ALICE }),
+      'GET /api/tenant/theme/': jsonResponse(200, THEME),
+      'GET /api/projects/': jsonResponse(403, {
+        detail: 'Acme asks every member to use two-factor sign-in.',
+        code: 'two_factor_required',
+        tenant: 'acme',
+      }),
+      'POST /api/auth/refresh/': () => {
+        refreshes += 1
+        // Meanwhile alice signed in again in another tab, and opened globex there.
+        const newer = { access: 'acc-g', refresh: 'ref-g', tenant: 'globex', user: ALICE }
+        localStorage.setItem('tenantkit.session', JSON.stringify(newer))
+        return jsonResponse(401, { detail: 'Token is blacklisted' })
+      },
+    })
+    await s.login('alice', 'pw')
+    await expect(s.api.get('/projects/')).rejects.toMatchObject({ status: 403 })
+    await vi.waitFor(() => expect(s.session.refresh).toBe('ref-g'))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(s.session.tenant).toBe('globex')
+    expect(refreshes).toBe(1)
+  })
+})
+
 describe('notifications', () => {
   it('keeps the unread count, and marks read', async () => {
     const s = await freshSession({

@@ -119,7 +119,9 @@ def invite(actor: Membership, identifier: str, role: str) -> Invitation:
     identifier = normalize_identifier(identifier)
     from accounts.emails import encodable
 
-    if not identifier or not encodable(identifier):
+    # Lowercasing can lengthen a name ("\u0130" lowers to two characters).
+    longest = Invitation._meta.get_field("identifier").max_length
+    if not identifier or len(identifier) > longest or not encodable(identifier):
         raise ValidationError({"user": ["Enter a username or email address."]})
     # As typed, not lowercased: with older look-alike names only the exact one
     # matches (see by_username).
@@ -136,7 +138,9 @@ def invite(actor: Membership, identifier: str, role: str) -> Invitation:
     previous = Invitation.objects.filter(identifier=identifier).first()
     # Pending (declined counts: it shows as pending) holds a seat; expired doesn't,
     # and is out of the list, so nobody could withdraw it.
-    still_pending = previous is not None and previous.expires_at > timezone.now()
+    still_pending = (
+        previous is not None and holding_seats(Invitation.objects.filter(pk=previous.pk)).exists()
+    )
     if still_pending and previous.role == Role.OWNER and not _is_owner(actor):
         # Replacing it would be a way around revoke()'s rule.
         raise PermissionDenied("Only owners can replace an owner invitation.")
@@ -239,6 +243,14 @@ def _inviter_still_entitled():
     return Exists(inviter.filter(role=Role.OWNER)) | (
         ~Q(role=Role.OWNER) & Exists(inviter.filter(role=Role.ADMIN))
     )
+
+
+def holding_seats(invitations):
+    """The invitations in ``invitations`` that hold a seat: unexpired, from someone
+    still entitled to send them. One whose sender has since lost the right (an
+    account deactivated in Django admin, say) can't be accepted, so it is left out
+    of the seat count and the pending list rather than blocking new members."""
+    return invitations.filter(expires_at__gt=timezone.now()).filter(_inviter_still_entitled())
 
 
 def invitations_for(user):

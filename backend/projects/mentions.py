@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections import defaultdict
 
 from django.contrib.auth import get_user_model
 from django.db.models.functions import Lower
@@ -30,43 +31,47 @@ def names_in(body: str, known: set[str] | None = None) -> set[str]:
     return names
 
 
-def mentioned_names(tenant, body: str) -> set[str]:
-    """The usernames ``body`` mentions, folded as the database folds them (see
-    ``projects.names``: Python's lower() differs on some letters, and the
-    members are matched in the database). A trailing dot or dash is punctuation
-    unless a member of ``tenant`` has the name with it."""
+def mentioned_user_ids(tenant, body: str) -> set[int]:
+    """The members of ``tenant`` (active or not) that ``body`` mentions.
+
+    Names are folded as the database folds them (see ``projects.names``: Python's
+    lower() differs on some letters). A trailing dot or dash is punctuation unless
+    a member has the name with it. Where older accounts differ only in case
+    ("Alice" and "alice"), only the exact name typed counts, never both: the same
+    rule as sign-in (``accounts.emails.by_username``)."""
     raws = [match.group(1) for match in MENTION.finditer(body)]
     variants = {v for raw in raws for v in (raw, raw.rstrip(".-")) if v}
     if not variants:
         return set()
     folded = fold(variants)
-    members = set(
+    named = defaultdict(list)
+    for user_id, username, name in (
         Membership.objects.filter(tenant=tenant)
         .annotate(name=Lower("user__username"))
         .filter(name__in=set(folded.values()))
-        .values_list("name", flat=True)
-    )
-    names = set()
+        .values_list("user_id", "user__username", "name")
+    ):
+        named[name].append((user_id, username))
+    ids = set()
     for raw in raws:
-        whole, bare = folded.get(raw), folded.get(raw.rstrip(".-"))
-        names.add(whole if whole in members else bare)
-    names.discard(None)
-    return names
+        typed = raw if folded.get(raw) in named else raw.rstrip(".-")
+        found = named.get(folded.get(typed), [])
+        if len(found) == 1:
+            ids.add(found[0][0])
+        else:
+            ids.update(user_id for user_id, username in found if username == typed)
+    return ids
 
 
 def mentioned_members(tenant, body: str, author) -> list:
     """Active members of ``tenant`` that ``body`` mentions, not counting the author.
     At most MAX_MENTIONS, so one comment can't mail the whole company."""
-    names = mentioned_names(tenant, body)
-    if not names:
+    ids = mentioned_user_ids(tenant, body)
+    if not ids:
         return []
-    user_ids = (
-        Membership.objects.filter(tenant=tenant, user__is_active=True)
-        .annotate(name=Lower("user__username"))
-        .filter(name__in=names)
-        .exclude(user=author)
-        .values_list("user_id", flat=True)
-    )
     return list(
-        get_user_model().objects.filter(pk__in=list(user_ids)).order_by("pk")[:MAX_MENTIONS]
+        get_user_model()
+        .objects.filter(pk__in=ids, is_active=True)
+        .exclude(pk=author.pk)
+        .order_by("pk")[:MAX_MENTIONS]
     )

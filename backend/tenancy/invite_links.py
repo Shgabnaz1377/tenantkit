@@ -14,6 +14,7 @@ from rest_framework.exceptions import NotFound, PermissionDenied, ValidationErro
 from audit.log import Action, record
 
 from . import plans
+from .members import holding_seats
 from .models import Invitation, InviteLink, Membership
 
 GONE = "This invite link has expired or been used up. Ask for a new one."
@@ -125,10 +126,7 @@ def join(user, token: str) -> tuple[Membership, bool]:
     # (One to this same person already holds the seat they are about to fill.)
     def used() -> int:
         theirs = Invitation.all_tenants.filter(tenant=link.tenant, invitee=user)
-        return (
-            plans.COUNTERS["members"](link.tenant)
-            - theirs.filter(expires_at__gt=timezone.now()).count()
-        )
+        return plans.COUNTERS["members"](link.tenant) - holding_seats(theirs).count()
 
     plans.enforce(link.tenant, "members", used=used)
     membership = Membership.objects.create(user=user, tenant=link.tenant, role=link.role)

@@ -257,7 +257,7 @@ class InvitationViewSet(
     lookup_value_converter = "int"
 
     def get_queryset(self):
-        return Invitation.objects.filter(expires_at__gt=timezone.now()).select_related("invited_by")
+        return members.holding_seats(Invitation.objects.all()).select_related("invited_by")
 
     def create(self, request, *args, **kwargs):
         payload = InvitationCreateSerializer(data=request.data)

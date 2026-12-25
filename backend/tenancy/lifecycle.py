@@ -83,6 +83,14 @@ def blocking_tenants(user) -> list[Tenant]:
     two owners deleting their accounts at once (or one being demoted meanwhile,
     see ``members._ensure_another_owner``) can't each count on the other.
     """
+    # Every tenant of theirs locked first (by pk), before any membership: the order
+    # closing a tenant, joining and accepting take them. Also keeps a join from
+    # landing in a tenant that delete_account then closes as having nobody else.
+    list(
+        Tenant.objects.select_for_update(no_key=True)
+        .filter(pk__in=Membership.objects.filter(user=user).values("tenant_id"))
+        .order_by("pk")
+    )
     blocking = []
     for membership in (
         Membership.objects.filter(user=user, role=Role.OWNER, tenant__closed_at__isnull=True)

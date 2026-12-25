@@ -53,6 +53,15 @@ def _locked(actor: Membership, target: Membership) -> tuple[Membership, Membersh
     return rows[actor.pk], rows[target.pk]
 
 
+def _fresh(actor: Membership) -> Membership:
+    """``actor``'s membership as it is now, locked (after the tenant). The one
+    loaded with the request may be stale: demoted or removed while it ran."""
+    current = Membership.objects.select_for_update().filter(pk=actor.pk).first()
+    if current is None:
+        raise PermissionDenied("You are no longer a member of this tenant.")
+    return current
+
+
 def _require_manager(actor: Membership) -> None:
     if not actor.can_manage:
         raise PermissionDenied("Only tenant owners and admins can manage members.")
@@ -129,6 +138,10 @@ def invite(actor: Membership, identifier: str, role: str, *, resend: bool = Fals
     # Locked first: two invitations of the same identifier at once (a double click
     # on "Send again") must not both find no earlier one and both insert.
     Tenant.objects.select_for_update(no_key=True).filter(pk=actor.tenant_id).first()
+    actor = _fresh(actor)
+    _require_manager(actor)
+    if role == Role.OWNER and not _is_owner(actor):
+        raise PermissionDenied("Only owners can invite another owner.")
     previous = Invitation.objects.filter(identifier=identifier).select_related("invitee").first()
     if (
         resend
@@ -211,9 +224,13 @@ def revoke(actor: Membership, invitation: Invitation) -> None:
     # Locked (the tenant first, as everywhere) and read afresh: accepted or
     # replaced meanwhile, it isn't there to withdraw, and isn't logged as withdrawn.
     Tenant.objects.select_for_update(no_key=True).filter(pk=actor.tenant_id).first()
+    actor = _fresh(actor)
+    _require_manager(actor)
     invitation = Invitation.objects.select_for_update().filter(pk=invitation.pk).first()
     if invitation is None:
         raise NotFound("This invitation was accepted or withdrawn meanwhile.")
+    if invitation.role == Role.OWNER and not _is_owner(actor):
+        raise PermissionDenied("Only owners can withdraw an owner invitation.")
     if invitation.role == Role.OWNER and not _is_owner(actor):
         raise PermissionDenied("Only owners can withdraw an owner invitation.")
     record(

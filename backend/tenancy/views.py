@@ -447,6 +447,9 @@ class TenantSecurityView(generics.GenericAPIView):
             )
         wanted = payload.validated_data["require_two_factor"]
         with transaction.atomic():
+            # Two-factor, then the tenant, then the membership: the order closing
+            # the tenant and deleting the account take them, so none can deadlock.
+            two_factor.lock_device(request.user)
             tenant = Tenant.objects.select_for_update(no_key=True).get(pk=request.tenant.pk)
             still_owner(request.membership, "Only owners can change this.")
             if tenant.require_two_factor != wanted:

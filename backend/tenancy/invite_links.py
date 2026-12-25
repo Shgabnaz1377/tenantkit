@@ -23,8 +23,19 @@ def _hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+def _fresh(actor: Membership) -> Membership:
+    """The actor's membership now, locked after the tenant (stale ones could
+    have been demoted while the request ran)."""
+    from .members import _fresh as fresh
+
+    Tenant.objects.select_for_update(no_key=True).filter(pk=actor.tenant_id).first()
+    return fresh(actor)
+
+
+@transaction.atomic
 def create(actor: Membership, *, role: str, days: int, max_uses, allowed_domain: str):
     """Return ``(link, token)``. Owners and admins only; only owners can hand out admin."""
+    actor = _fresh(actor)
     if not actor.can_manage:
         raise PermissionDenied("Only tenant owners and admins can make invite links.")
     if role == Membership.Role.ADMIN and actor.role != Membership.Role.OWNER:
@@ -53,7 +64,9 @@ def create(actor: Membership, *, role: str, days: int, max_uses, allowed_domain:
     return link, token
 
 
+@transaction.atomic
 def revoke(actor: Membership, link: InviteLink) -> None:
+    actor = _fresh(actor)
     if not actor.can_manage:
         raise PermissionDenied("Only tenant owners and admins can revoke invite links.")
     if link.role == Membership.Role.ADMIN and actor.role != Membership.Role.OWNER:

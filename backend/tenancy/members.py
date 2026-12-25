@@ -72,6 +72,13 @@ def _ensure_another_owner(tenant: Tenant, leaving: Membership) -> None:
 
 
 def normalize_identifier(identifier: str) -> str:
+    """The form invitations are stored and matched under: trimmed and lowercased.
+
+    Only the text decides: two identifiers that happen to name one account stay
+    two invitations, or the pending list would tell inviters which names are real.
+    Not NFKC-folded: addresses are matched as typed everywhere else (claiming,
+    the invitee's own list), and folding can lengthen a name past the column.
+    """
     return identifier.strip().lower()
 
 
@@ -84,13 +91,17 @@ def resolve_invitee(identifier: str):
     stranger can't register someone else's address as a username.) An email that
     more than one account uses matches nobody rather than a guess.
     """
+    from accounts.emails import by_username, encodable
+
+    if not encodable(identifier):
+        return None  # No account could be called that.
     users = get_user_model().objects.filter(is_active=True)
     if "@" in identifier:
         matches = list(
             users.filter(email__iexact=identifier, verified_email__email__iexact=identifier)[:2]
         )
         return matches[0] if len(matches) == 1 else None
-    return users.filter(username__iexact=identifier).first()
+    return by_username(users, identifier)
 
 
 @transaction.atomic
@@ -104,10 +115,15 @@ def invite(actor: Membership, identifier: str, role: str) -> Invitation:
     _require_manager(actor)
     if role == Role.OWNER and not _is_owner(actor):
         raise PermissionDenied("Only owners can invite another owner.")
+    typed = identifier.strip()
     identifier = normalize_identifier(identifier)
-    if not identifier:
+    from accounts.emails import encodable
+
+    if not identifier or not encodable(identifier):
         raise ValidationError({"user": ["Enter a username or email address."]})
-    invitee = resolve_invitee(identifier)
+    # As typed, not lowercased: with older look-alike names only the exact one
+    # matches (see by_username).
+    invitee = resolve_invitee(typed)
     if (
         invitee is not None
         and Membership.objects.filter(user=invitee, tenant=actor.tenant).exists()

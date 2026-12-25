@@ -116,6 +116,18 @@ class LoginView(PublicAuthView):
     )
     def post(self, request):
         username = request.data.get("username") if hasattr(request.data, "get") else None
+        from .serializers import encodable, stored_username
+
+        if (
+            isinstance(username, str)
+            and username.strip()
+            and "\x00" not in username
+            and encodable(username)
+        ):
+            # One budget per account, however its name is spelt (sign-in ignores
+            # case), trimmed as the serializer trims it. A NUL is refused there (400);
+            # the database would refuse to compare it, as it would a lone surrogate.
+            username = stored_username(username.strip())
         limit = FailedLoginLimit(username)
         if not limit.reserve():
             raise Throttled(wait=limit.wait())
@@ -391,11 +403,17 @@ class EmailPreferencesView(AccountView):
     def patch(self, request):
         serializer = EmailPreferencesSerializer(data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
-        prefs = self._prefs(request.user)
-        for field, value in serializer.validated_data.items():
-            setattr(prefs, field, value)
-        prefs.save()
-        return Response(EmailPreferencesSerializer(prefs).data)
+        from .models import EmailPreferences
+
+        # Only the fields sent are written: the page saves each box on its own, and
+        # two at once must not write back each other's old value (or both insert).
+        with transaction.atomic():
+            EmailPreferences.objects.get_or_create(user=request.user)
+            if serializer.validated_data:
+                EmailPreferences.objects.filter(user=request.user).update(
+                    **serializer.validated_data
+                )
+        return Response(EmailPreferencesSerializer(self._prefs(request.user)).data)
 
 
 class ChangePasswordView(AccountView):

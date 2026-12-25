@@ -18,6 +18,23 @@ class ApiKeysConfig(AppConfig):
 
 
 def _revoke_all(sender, user_id, **kwargs):
+    """Every session of the user ended (new password, two-factor on, ...): their
+    keys go too, and each tenant's log says so, as when a key is revoked by hand."""
+    from audit.log import Action, record
+
     from .models import ApiKey
 
+    keys = list(ApiKey.all_tenants.filter(user_id=user_id).select_related("tenant", "user"))
+    for key in keys:
+        record(
+            key.tenant,
+            Action.API_KEY_REVOKED,
+            actor=key.user,
+            data={
+                "name": key.name,
+                "owner": key.user.get_username(),
+                "reason": "sessions_ended",
+            },
+        )
+    # By owner, not by the ids listed: a key made meanwhile goes too.
     ApiKey.all_tenants.filter(user_id=user_id).delete()

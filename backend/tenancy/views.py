@@ -486,7 +486,10 @@ class InviteLinkViewSet(
     lookup_value_converter = "int"
 
     def get_queryset(self):
-        return InviteLink.objects.select_related("created_by")
+        # Whether it still works also turns on its maker (see invite_links.find).
+        return InviteLink.objects.select_related("created_by").annotate(
+            maker_entitled=invite_links.creator_still_entitled()
+        )
 
     @extend_schema(request=InviteLinkCreateSerializer, responses={201: CreatedInviteLinkSerializer})
     @transaction.atomic

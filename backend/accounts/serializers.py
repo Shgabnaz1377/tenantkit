@@ -12,8 +12,8 @@ from tenancy.serializers import MembershipTenantSerializer
 from tenancy.services import create_tenant
 from tenancy.validators import validate_tenant_slug
 
-from . import emails, two_factor
-from .emails import send_verification, verification_status
+from . import emails, locks, two_factor
+from .emails import encodable, send_verification, verification_status
 from .models import SessionCutoff
 from .sessions import end_all_sessions, touch_session
 from .tokens import (
@@ -105,14 +105,43 @@ def _warn_if_new_device(user, kind: str = "password_on_new_device") -> None:
         notify(user, kind, user_agent=agent)
 
 
+def stored_username(typed: str) -> str:
+    """The username as stored, for one typed in any case.
+
+    Usernames are unique regardless of case (signup refuses "alice" next to
+    "Alice"), and invitations, resets and mentions match them that way; signing
+    in does too. Accounts from before that rule may differ only in case: then the
+    name must match exactly, as typed. Folded as sign-up stored it first (NFKC:
+    fullwidth letters to plain ones), which the database's UPPER doesn't do.
+    """
+    typed = get_user_model().normalize_username(typed)
+    matches = list(
+        get_user_model()
+        .objects.filter(username__iexact=typed)
+        .values_list("username", flat=True)[:2]
+    )
+    return matches[0] if len(matches) == 1 else typed
+
+
 class LoginSerializer(serializers.Serializer):
     username = serializers.CharField()
     password = serializers.CharField(write_only=True, trim_whitespace=False)
     tenant = serializers.CharField(required=False, allow_blank=True)
 
+    def validate_username(self, value: str) -> str:
+        if not encodable(value):
+            raise serializers.ValidationError("Enter a valid username.")
+        return value
+
+    def validate_tenant(self, value: str) -> str:
+        if not encodable(value):
+            raise serializers.ValidationError("Enter a valid tenant.")
+        return value
+
     def validate(self, attrs):
         request = self.context.get("request")
-        user = authenticate(request, username=attrs["username"], password=attrs["password"])
+        username = stored_username(attrs["username"])
+        user = authenticate(request, username=username, password=attrs["password"])
         if user is None or not user.is_active:
             raise exceptions.AuthenticationFailed("Invalid username or password.")
         membership = _sign_in_membership(user, _requested_slug(attrs, request))
@@ -296,6 +325,18 @@ class SignupSerializer(serializers.Serializer):
         data = self.validated_data
         try:
             with transaction.atomic():
+                # Checked again under the names' locks: a sign-up at the same time
+                # with the same email, or the same username in another case,
+                # passed the checks above too.
+                users = get_user_model().objects
+                locks.hold("username", data["username"])
+                locks.hold("email", data["email"])
+                if users.filter(username__iexact=data["username"]).exists():
+                    raise serializers.ValidationError({"username": ["This username is taken."]})
+                if users.filter(email__iexact=data["email"]).exists():
+                    raise serializers.ValidationError(
+                        {"email": ["An account with this email already exists."]}
+                    )
                 user = get_user_model().objects.create_user(
                     username=data["username"], email=data["email"], password=data["password"]
                 )

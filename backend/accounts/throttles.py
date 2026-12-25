@@ -21,6 +21,7 @@ see ``CACHE_URL``).
 """
 
 import contextlib
+import hashlib
 import time
 
 from django.core.exceptions import ImproperlyConfigured
@@ -90,7 +91,11 @@ class FailedLoginLimit:
             now = time.time()
             window = int(now // self.duration) if self.duration else 0
             self.window_end = (window + 1) * (self.duration or 0)
-            self.username_key = f"throttle_{self.scope}_{username.strip().lower()}_{window}"
+            # Hashed: a name can hold anything (spaces, control characters), and a
+            # cache key must not.
+            folded = username.strip().lower()
+            name = hashlib.sha256(folded.encode(errors="surrogatepass")).hexdigest()
+            self.username_key = f"throttle_{self.scope}_{name}_{window}"
         else:
             self.username_key = None  # Nothing to key on; the IP limit still applies.
 

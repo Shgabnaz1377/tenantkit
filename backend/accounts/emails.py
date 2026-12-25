@@ -46,6 +46,7 @@ from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from rest_framework.exceptions import AuthenticationFailed, ValidationError
 
+from . import locks
 from .models import VerifiedEmail, wants_mail
 from .sessions import end_all_sessions
 
@@ -194,14 +195,34 @@ def verify(token: str):
         data = signing.loads(token, salt=VERIFY_SALT, max_age=settings.EMAIL_VERIFICATION_MAX_AGE)
     except signing.BadSignature as exc:  # Includes SignatureExpired.
         raise ValidationError({"token": [BAD_LINK]}) from exc
-    user = get_user_model().objects.filter(pk=data.get("u"), is_active=True).first()
-    if user is None or user.email.lower() != data.get("e"):
-        raise ValidationError({"token": [BAD_LINK]})
-    mark_verified(user)
+    with transaction.atomic():
+        # Locked, as an address change is: one confirmed at the same time is seen
+        # here (and spends this link) rather than overwritten with the old address.
+        user = (
+            get_user_model()
+            .objects.select_for_update()
+            .filter(pk=data.get("u"), is_active=True)
+            .first()
+        )
+        if user is None or user.email.lower() != data.get("e"):
+            raise ValidationError({"token": [BAD_LINK]})
+        mark_verified(user)
     return user
 
 
 # --- Password reset -------------------------------------------------------------
+
+
+def encodable(value: str) -> bool:
+    """Whether the database can take ``value`` (JSON may hold a lone surrogate, and
+    PostgreSQL refuses NUL in text)."""
+    if "\x00" in value:
+        return False
+    try:
+        value.encode()
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def find_account(identifier: str):
@@ -211,11 +232,29 @@ def find_account(identifier: str):
     exactly one account; otherwise it is a username.
     """
     identifier = identifier.strip()
+    if not encodable(identifier):
+        return None  # No account could be called that.
     users = get_user_model().objects.filter(is_active=True)
     if "@" in identifier:
         matches = list(users.filter(email__iexact=identifier)[:2])
         return matches[0] if len(matches) == 1 else None
-    return users.filter(username__iexact=identifier).first()
+    return by_username(users, identifier)
+
+
+def by_username(users, name: str):
+    """The account in ``users`` named ``name`` in any case, as signing in finds it.
+
+    Accounts from before usernames were unique regardless of case may differ only
+    in case: then only the exact name matches, never a guess between them. Folded
+    as sign-up stored it first (NFKC).
+    """
+    if not encodable(name):
+        return None  # No account could be called that.
+    name = get_user_model().normalize_username(name)
+    matches = list(users.filter(username__iexact=name)[:2])
+    if len(matches) == 1:
+        return matches[0]
+    return users.filter(username=name).first() if matches else None
 
 
 def request_password_reset(identifier: str) -> None:
@@ -243,6 +282,13 @@ def reset_password(uid: str, token: str, password: str):
     except DjangoValidationError as exc:
         raise ValidationError({"password": list(exc.messages)}) from exc
     with transaction.atomic():
+        # Again, locked: an address change confirmed meanwhile moved the account
+        # (and spent this link, whose token covers the address).
+        user = (
+            get_user_model().objects.select_for_update().filter(pk=user.pk, is_active=True).first()
+        )
+        if user is None or not default_token_generator.check_token(user, token):
+            raise ValidationError({"token": [BAD_LINK]})
         user.set_password(password)
         user.save(update_fields=["password"])
         if user.email:
@@ -352,17 +398,27 @@ def confirm_email_change(token: str):
         data = signing.loads(token, salt=CHANGE_SALT, max_age=CHANGE_MAX_AGE)
     except signing.BadSignature as exc:
         raise ValidationError({"token": [BAD_LINK]}) from exc
-    user = get_user_model().objects.filter(pk=data.get("u"), is_active=True).first()
-    # Refuse if the address or the password changed since the link was sent.
-    if (
-        user is None
-        or (user.email or "").lower() != data.get("from")
-        or not constant_time_compare(_password_stamp(user), data.get("pw", ""))
-    ):
-        raise ValidationError({"token": [BAD_LINK]})
-    if _address_taken(user, data["to"]):
-        raise ValidationError({"token": ["Another account now uses that address."]})
     with transaction.atomic():
+        # Locked: a password reset (which kills pending links) or another link
+        # for this account confirmed at the same time waits, and is seen below.
+        user = (
+            get_user_model()
+            .objects.select_for_update()
+            .filter(pk=data.get("u"), is_active=True)
+            .first()
+        )
+        # Refuse if the address or the password changed since the link was sent.
+        if (
+            user is None
+            or (user.email or "").lower() != data.get("from")
+            or not constant_time_compare(_password_stamp(user), data.get("pw", ""))
+        ):
+            raise ValidationError({"token": [BAD_LINK]})
+        # Checked under the address's lock: two confirmations of one address at
+        # once must not both take it.
+        locks.hold("email", data["to"])
+        if _address_taken(user, data["to"]):
+            raise ValidationError({"token": ["Another account now uses that address."]})
         user.email = data["to"]
         user.save(update_fields=["email"])
         mark_verified(user)  # The link was opened from the new inbox.

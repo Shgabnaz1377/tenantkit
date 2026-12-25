@@ -67,7 +67,7 @@ def revoke(actor: Membership, link: InviteLink) -> None:
     link.delete()
 
 
-def _creator_still_entitled():
+def creator_still_entitled():
     """Whoever made the link may still make it: an owner, or an admin for a member
     link. Like an invitation, a link is only as good as its maker's authority when
     it is used, so a demoted, removed or deleted maker's links stop working."""
@@ -88,7 +88,7 @@ def find(token: str, *, lock: bool = False) -> InviteLink:
         links = links.select_for_update(of=("self",))
     link = (
         links.filter(token_hash=_hash(token), tenant__is_active=True)
-        .filter(_creator_still_entitled())
+        .filter(creator_still_entitled())
         .first()
     )
     if link is None or not link.is_usable:

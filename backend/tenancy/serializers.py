@@ -215,7 +215,10 @@ class PlanSerializer(serializers.Serializer):
 
 class InviteLinkSerializer(serializers.ModelSerializer):
     created_by = serializers.CharField(source="created_by.username", default=None, read_only=True)
-    usable = serializers.BooleanField(source="is_usable", read_only=True)
+    usable = serializers.SerializerMethodField(
+        help_text="Whether it works now: not expired or used up, and its maker may still "
+        "make it (an owner, or an admin for a member link)."
+    )
 
     class Meta:
         model = InviteLink
@@ -231,6 +234,10 @@ class InviteLinkSerializer(serializers.ModelSerializer):
             "usable",
         ]
         read_only_fields = fields
+
+    def get_usable(self, link) -> bool:
+        # A link just made has its maker's say-so: only listed ones are annotated.
+        return link.is_usable and getattr(link, "maker_entitled", True)
 
 
 class CreatedInviteLinkSerializer(InviteLinkSerializer):

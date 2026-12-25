@@ -1,6 +1,7 @@
 <script setup>
 import { ref, watch } from 'vue'
 import { api, session } from '../auth/session.js'
+import { cursorOf } from '../util/cursor.js'
 
 // Projects in the trash: restore them, or delete them for good.
 const props = defineProps({
@@ -12,7 +13,9 @@ const emit = defineEmits(['restored'])
 
 const open = ref(false)
 const items = ref([])
-const nextPage = ref(null)
+// Where the next page starts: a cursor, so projects trashed meanwhile don't
+// repeat (or purged ones skip) items across pages.
+const next = ref(null)
 const error = ref('')
 const loaded = ref(false)
 // When a restore clashes with a live project's name: `{ id, name }` to restore as.
@@ -28,11 +31,14 @@ async function load({ more = false } = {}) {
   error.value = ''
   const ticket = ++latest
   try {
-    const page = more ? nextPage.value : 1
-    const data = await api.get(`/projects/trash/?page=${page}`)
+    const url =
+      more && next.value
+        ? `/projects/trash/?cursor=${encodeURIComponent(next.value)}`
+        : '/projects/trash/'
+    const data = await api.get(url)
     if (ticket !== latest) return
     items.value = more ? [...items.value, ...data.results] : data.results
-    nextPage.value = data.next ? page + 1 : null
+    next.value = cursorOf(data.next)
     loaded.value = true
   } catch (e) {
     if (ticket === latest) error.value = e.message
@@ -132,12 +138,7 @@ defineExpose({ load })
           </div>
         </li>
       </ul>
-      <button
-        v-if="nextPage"
-        class="button button--ghost"
-        type="button"
-        @click="load({ more: true })"
-      >
+      <button v-if="next" class="button button--ghost" type="button" @click="load({ more: true })">
         Show more
       </button>
     </div>

@@ -25,7 +25,11 @@ from apikeys.throttles import API_KEY_THROTTLES
 from audit.log import Action, record
 from audit.models import AuditEvent
 from audit.serializers import AuditEventSerializer
-from config.pagination import NewestFirstCursorPagination, OldestFirstCursorPagination
+from config.pagination import (
+    NewestFirstCursorPagination,
+    OldestFirstCursorPagination,
+    RecentlyDeletedCursorPagination,
+)
 from idempotency.mixins import IdempotentMixin
 from tenancy import plans
 from tenancy.mixins import TenantScopedViewMixin
@@ -321,7 +325,13 @@ class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewS
         )
 
     @extend_schema(responses={200: TrashedProjectSerializer(many=True)})
-    @action(detail=False, methods=["get"], serializer_class=TrashedProjectSerializer)
+    @action(
+        detail=False,
+        methods=["get"],
+        serializer_class=TrashedProjectSerializer,
+        # By cursor: a page number would repeat or skip projects as others trash some.
+        pagination_class=RecentlyDeletedCursorPagination,
+    )
     def trash(self, request):
         """Projects in the trash, most recently deleted first."""
         queryset = self.filter_queryset(self.get_queryset())

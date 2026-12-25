@@ -31,6 +31,12 @@ class NewestFirstCursorPagination(CursorPagination):
         return super().paginate_queryset(queryset, request, view)
 
 
+class RecentlyDeletedCursorPagination(NewestFirstCursorPagination):
+    """The trash: most recently deleted first, by cursor, as others trash and purge."""
+
+    ordering = ("-deleted_at", "-id")
+
+
 class OldestFirstCursorPagination(NewestFirstCursorPagination):
     """The same, oldest first: for a conversation read from the top (comments)."""
 

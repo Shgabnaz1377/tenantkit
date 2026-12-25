@@ -691,6 +691,9 @@ class SessionDetailView(AccountView):
 
 
 class EndOtherSessionsView(SessionDetailView):
+    # Only POST: the DELETE it would inherit wants a session id this URL lacks.
+    http_method_names = ["post", "options"]
+
     @extend_schema(
         tags=["account"],
         request=PasswordSerializer,

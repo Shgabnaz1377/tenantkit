@@ -1,14 +1,17 @@
 <script setup>
 import { onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import {
   canManageTenant,
   createApiKey,
   currentMembership,
   showKeepsake,
   listApiKeys,
+  loadTenants,
   renameApiKey,
   revokeApiKey,
   session,
+  switchTenant,
 } from '../auth/session.js'
 import { fieldErrors } from '../api/client.js'
 
@@ -62,7 +65,42 @@ async function load() {
   }
 }
 
-onMounted(load)
+const route = useRoute()
+const router = useRouter()
+
+/** The "key expires soon" mail links here with ?tenant=: the key's tenant, which
+ * may not be the one this tab is in. True if it switched (the watcher loads). */
+async function openLinked() {
+  const { tenant, ...rest } = route.query
+  if (!tenant) return false
+  router.replace({ query: rest })
+  let known = session.tenants.some((t) => t.slug === tenant)
+  if (!known) {
+    try {
+      known = (await loadTenants()).some((t) => t.slug === tenant) // Joined in another tab?
+    } catch {
+      // Offline: refuse as below.
+    }
+  }
+  if (!known) {
+    state.error = 'That link is for a tenant you are not in.'
+    return false
+  }
+  if (tenant === session.tenant) return false
+  try {
+    await switchTenant(tenant)
+    return true
+  } catch (e) {
+    state.error = e.message
+    return false
+  }
+}
+
+onMounted(() => {
+  // At once when there's no link to follow: the load is for the tenant open now.
+  if (!route.query.tenant) return load()
+  openLinked().then((switched) => switched || load())
+})
 // Another tenant, other keys (and the one just shown belongs to the old one).
 watch(
   () => session.tenant,

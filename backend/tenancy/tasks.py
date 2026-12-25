@@ -1,4 +1,5 @@
 import logging
+from datetime import timedelta
 
 from celery import shared_task
 from django.db import transaction
@@ -33,6 +34,25 @@ def onboard_tenant(self, tenant_id: int) -> dict:
 
 
 @shared_task
+def onboard_stragglers(minutes: int = 5) -> int:
+    """Periodic (Celery beat): queue onboarding again for tenants still not
+    onboarded ``minutes`` after they were made. Their task may never have been
+    queued (the broker was down) or used up its retries; onboarding is idempotent.
+    Returns how many were queued."""
+    from accounts.emails import queue
+
+    cutoff = timezone.now() - timedelta(minutes=minutes)
+    waiting = list(
+        Tenant.objects.filter(onboarded_at__isnull=True, created_at__lt=cutoff).values_list(
+            "pk", flat=True
+        )
+    )
+    for tenant_id in waiting:
+        queue(onboard_tenant, tenant_id)
+    return len(waiting)
+
+
+@shared_task
 def send_invitation_email(invitation_id: int) -> bool:
     """Tell the invited person, at their verified address. Runs with no tenant
     active: the invitation is read across tenants on purpose."""
@@ -41,7 +61,7 @@ def send_invitation_email(invitation_id: int) -> bool:
         first_in_cooldown,
         is_verified,
         one_line,
-        send_template_mail,
+        send_in_cooldown,
     )
 
     from .members import _inviter_still_entitled
@@ -78,7 +98,9 @@ def send_invitation_email(invitation_id: int) -> bool:
         "expires_at": invitation.expires_at,
         "link": app_link("/tenants"),
     }
-    send_template_mail(invitee.email, "invitation", context)
+    send_in_cooldown(
+        "invitation", f"{invitee.pk}_{invitation.tenant_id}", invitee.email, "invitation", context
+    )
     return True
 
 

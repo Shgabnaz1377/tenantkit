@@ -72,9 +72,14 @@ def _ensure_another_owner(tenant: Tenant, leaving: Membership) -> None:
     # Lock every owner row (in a fixed order), as lifecycle.blocking_tenants does, so
     # two owners stepping down at once can't each count on the other staying.
     owners = list(
-        Membership.objects.select_for_update().filter(tenant=tenant, role=Role.OWNER).order_by("pk")
+        Membership.objects.select_for_update()
+        .filter(tenant=tenant, role=Role.OWNER)
+        .select_related("user")
+        .order_by("pk")
     )
-    if not any(owner.pk != leaving.pk for owner in owners):
+    # Another owner who can sign in: a deactivated account's authority is gone,
+    # as it is for invitations they sent.
+    if not any(owner.pk != leaving.pk and owner.user.is_active for owner in owners):
         raise ValidationError(
             {"detail": "A tenant needs at least one owner. Make someone else owner first."}
         )

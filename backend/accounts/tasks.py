@@ -35,7 +35,7 @@ def send_sign_in_link_email(identifier: str, tenant: str | None = None) -> bool:
         find_account,
         first_in_cooldown,
         is_verified,
-        send_template_mail,
+        send_in_cooldown,
         sign_in_link,
     )
 
@@ -49,7 +49,7 @@ def send_sign_in_link_email(identifier: str, tenant: str | None = None) -> bool:
         "link": sign_in_link(user, tenant),
         "minutes": settings.SIGN_IN_LINK_TIMEOUT // 60,
     }
-    send_template_mail(user.email, "sign_in_link", context)
+    send_in_cooldown("sign-in-link", user.pk, user.email, "sign_in_link", context)
     return True
 
 
@@ -63,7 +63,7 @@ def send_password_reset_email(identifier: str) -> bool:
         first_in_cooldown,
         is_verified,
         password_reset_link,
-        send_template_mail,
+        send_in_cooldown,
     )
 
     user = find_account(identifier)
@@ -81,7 +81,7 @@ def send_password_reset_email(identifier: str) -> bool:
         "link": password_reset_link(user),
         "minutes": settings.PASSWORD_RESET_TIMEOUT // 60,
     }
-    send_template_mail(user.email, "password_reset", context)
+    send_in_cooldown("reset", user.pk, user.email, "password_reset", context)
     return True
 
 

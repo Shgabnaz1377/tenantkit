@@ -100,10 +100,12 @@ def blocking_tenants(user) -> list[Tenant]:
         owners = list(
             Membership.objects.select_for_update()
             .filter(tenant=membership.tenant, role=Role.OWNER)
+            .select_related("user")
             .order_by("pk")
         )
         others = Membership.objects.filter(tenant=membership.tenant).exclude(user=user)
-        if others.exists() and not any(o.user_id != user.pk for o in owners):
+        # Only owners who can sign in count (see members._ensure_another_owner).
+        if others.exists() and not any(o.user_id != user.pk and o.user.is_active for o in owners):
             blocking.append(membership.tenant)
     return blocking
 

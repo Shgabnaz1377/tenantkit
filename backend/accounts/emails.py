@@ -79,6 +79,21 @@ def first_in_cooldown(kind: str, key, seconds: int = MAIL_COOLDOWN) -> bool:
     return cache.add(f"mail_cooldown_{kind}_{key}", 1, seconds)
 
 
+def release_cooldown(kind: str, key) -> None:
+    """Give back what ``first_in_cooldown`` took: the mail didn't go, so the next
+    try (a "Send again") must not wait out the cooldown for nothing."""
+    cache.delete(f"mail_cooldown_{kind}_{key}")
+
+
+def send_in_cooldown(kind: str, key, to: str, template: str, context: dict, **kwargs) -> None:
+    """``send_template_mail``, giving the cooldown back if sending fails."""
+    try:
+        send_template_mail(to, template, context, **kwargs)
+    except Exception:
+        release_cooldown(kind, key)
+        raise
+
+
 def app_link(path: str, **params) -> str:
     return f"{settings.APP_URL.rstrip('/')}{path}?{urlencode(params)}"
 

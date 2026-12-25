@@ -811,7 +811,9 @@ out), and "same as this device" follows the system's setting live.
   project, and `tenancy` never imports `projects`.
 - `onboard_stragglers` runs every 10 minutes and queues onboarding again for tenants
   still not onboarded 5 minutes after they were made. Their task may never have been
-  queued (the broker was down) or may have used up its retries.
+  queued (the broker was down) or may have used up its retries. It covers live tenants
+  made in the last day only, so a closed tenant gets no welcome project and one whose
+  onboarding always fails isn't retried for good.
 - `purge_closed_tenants` runs daily and deletes tenants past their grace period (see
   above).
 - `archive_stale_projects` runs daily from Celery beat. It walks the tenants one at a

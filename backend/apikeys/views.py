@@ -130,7 +130,10 @@ class ApiKeyViewSet(
         # Locked and read afresh: revoked twice at once, the second is a 404 and
         # isn't logged again.
         instance = (
-            ApiKey.objects.select_for_update().filter(pk=instance.pk).select_related("user").first()
+            ApiKey.objects.select_for_update(of=("self",))
+            .filter(pk=instance.pk)
+            .select_related("user")
+            .first()
         )
         if instance is None:
             raise NotFound("This key was revoked.")

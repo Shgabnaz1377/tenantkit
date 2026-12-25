@@ -6,8 +6,17 @@ from . import plans
 from .models import Membership, Tenant, TenantTheme
 
 
+def _state(tenant) -> str:
+    """What the API may change on a tenant while its admin page is open."""
+    return f"{tenant.is_active}|{tenant.require_two_factor}"
+
+
 class TenantForm(forms.ModelForm):
     plan = forms.ChoiceField(choices=())
+    # As the page showed it: Django compares the POST with the row as it is at save
+    # time, so a stale "active" ticked on a page opened before an owner closed the
+    # tenant would count as a change, and reopen it.
+    opened_as = forms.CharField(widget=forms.HiddenInput, required=False)
 
     class Meta:
         model = Tenant
@@ -21,6 +30,18 @@ class TenantForm(forms.ModelForm):
             choices.append((current, f"{current} (no longer defined)"))
         self.fields["plan"].choices = choices
         self.fields["plan"].initial = current or settings.DEFAULT_PLAN
+        if self.instance.pk:
+            self.fields["opened_as"].initial = _state(self.instance)
+
+    def clean(self):
+        cleaned = super().clean()
+        opened_as = cleaned.get("opened_as")
+        if self.instance.pk and opened_as and opened_as != _state(self.instance):
+            raise forms.ValidationError(
+                "This tenant was closed, reopened or had its two-factor rule changed "
+                "since this page was opened. Reload the page and make your change again."
+            )
+        return cleaned
 
 
 def _withdraw(request, membership, **why):
@@ -82,7 +103,7 @@ class TenantAdmin(admin.ModelAdmin):
         # Only the fields changed on this page: the rest of the form is as the row
         # was when the page opened, and writing it back would undo what the API
         # changed meanwhile (an owner closing the tenant, requiring two-factor).
-        fields = [name for name in form.changed_data if name != "plan"]
+        fields = [name for name in form.changed_data if name not in ("plan", "opened_as")]
         if fields:
             obj.save(update_fields=fields)
         if "plan" in form.changed_data:

@@ -200,7 +200,13 @@ class ProjectViewSet(IdempotentMixin, TenantScopedViewMixin, viewsets.ModelViewS
             queryset = queryset.filter(status=status)
         owner = self.request.query_params.get("owner")
         if owner:
-            queryset = queryset.filter(owner__username__iexact=owner)
+            from accounts.emails import by_username
+
+            # One person, found as sign-in finds a name: older accounts whose
+            # names differ only in case are never mixed together.
+            owners = get_user_model().objects.filter(pk__in=queryset.values("owner_id"))
+            found = by_username(owners, owner.strip())
+            queryset = queryset.filter(owner=found) if found else queryset.none()
         due = self.request.query_params.get("due")
         if due in DUE_FILTERS:
             today = timezone.localdate()

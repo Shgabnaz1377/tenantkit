@@ -7,7 +7,7 @@ class TenancyConfig(AppConfig):
 
     def ready(self) -> None:
         from django.contrib.auth import get_user_model
-        from django.db.models.signals import post_save, pre_save
+        from django.db.models.signals import post_save, pre_delete, pre_save
 
         from . import checks  # noqa: F401  (registers the system checks)
 
@@ -16,6 +16,7 @@ class TenancyConfig(AppConfig):
         post_save.connect(
             _withdraw_if_deactivated, sender=user_model, dispatch_uid="tenancy.deactivated"
         )
+        pre_delete.connect(_withdraw_on_delete, sender=user_model, dispatch_uid="tenancy.deleted")
 
 
 def _note_active(sender, instance, update_fields=None, **kwargs):
@@ -30,6 +31,14 @@ def _note_active(sender, instance, update_fields=None, **kwargs):
 
 def _withdraw_if_deactivated(sender, instance, created=False, **kwargs):
     if not created and getattr(instance, "_tenancy_was_active", None) and not instance.is_active:
-        from .members import withdraw_sent_by_deactivated
+        from .members import withdraw_sent_by
 
-        withdraw_sent_by_deactivated(instance)
+        withdraw_sent_by(instance, inviter_deactivated=True)
+
+
+def _withdraw_on_delete(sender, instance, **kwargs):
+    """Deleted another way than delete_account (Django admin, say), which logs its
+    own withdrawals first. Before the delete: it would clear ``invited_by``."""
+    from .members import withdraw_sent_by
+
+    withdraw_sent_by(instance, account_deleted=True)

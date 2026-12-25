@@ -107,7 +107,8 @@ class TestRecording:
     def test_actor_name_survives_user_deletion(self, alice, dave, acme, client_for):
         client_for("alice", "acme").post("/api/invitations/", {"user": "dave"}, format="json")
         alice.delete()
-        (event,) = events(acme)
+        # Deleting the account also withdraws (and logs) the invitation it sent.
+        (event,) = [e for e in events(acme) if e.action == "member.invited"]
         assert event.actor is None
         assert event.actor_username == "alice"
 

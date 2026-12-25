@@ -738,12 +738,16 @@ class CommentViewSet(
         Notification.objects.filter(comment=comment, kind="mention").exclude(
             user_id__in=now
         ).delete()
-        # Capped among those the edit adds, not among everyone named: a busy comment
-        # must not crowd out the one person an edit names.
+        # Capped for the comment as a whole, however often it is edited: only as many
+        # new people as the lines it still has leave room for. Picked among those the
+        # edit adds, so a busy comment doesn't crowd out the one person an edit names.
+        room = mentions.MAX_MENTIONS - (
+            Notification.objects.filter(comment=comment, kind="mention").count()
+        )
         added = list(
             get_user_model()
             .objects.filter(pk__in=now - before, is_active=True)
-            .order_by("pk")[: mentions.MAX_MENTIONS]
+            .order_by("pk")[: max(room, 0)]
         )
         self._tell(comment, added)
 

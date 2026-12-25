@@ -172,7 +172,11 @@ describe('MembersView', () => {
     const post = fetchMock.mock.calls.find(
       ([url, init]) => url === '/api/invitations/' && init.method === 'POST',
     )
-    expect(JSON.parse(post[1].body)).toEqual({ user: 'erin@example.com', role: 'admin' })
+    expect(JSON.parse(post[1].body)).toEqual({
+      user: 'erin@example.com',
+      role: 'admin',
+      resend: true,
+    })
     expect(wrapper.text()).toContain('Sent the invitation for erin@example.com again')
   })
 

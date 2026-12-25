@@ -107,7 +107,12 @@ function canResend(invitation) {
 
 function resend(invitation) {
   return run(
-    () => api.post('/invitations/', { user: invitation.identifier, role: invitation.role }),
+    () =>
+      api.post('/invitations/', {
+        user: invitation.identifier,
+        role: invitation.role,
+        resend: true, // Keeps the account it was matched to.
+      }),
     `Sent the invitation for ${invitation.identifier} again, with a new expiry date.`,
   )
 }

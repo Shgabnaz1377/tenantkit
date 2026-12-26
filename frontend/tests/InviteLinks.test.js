@@ -79,6 +79,32 @@ describe('InviteLinks', () => {
     expect(button(wrapper, 'Revoke')).toBeUndefined()
   })
 
+  it('an older load’s answer for the same tenant doesn’t replace a newer one', async () => {
+    let first
+    api.listInviteLinks
+      .mockImplementationOnce(() => new Promise((resolve) => (first = resolve)))
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+    const wrapper = mount(InviteLinks, { props: { isOwner: true } })
+    api.session.tenant = 'globex'
+    await flushPromises()
+    api.session.tenant = 'acme'
+    await flushPromises()
+    first([link]) // The first acme answer, from before the two switches.
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('acme.com')
+  })
+
+  it('an admin pick goes back to member when admin is no longer offered', async () => {
+    const wrapper = mount(InviteLinks, { props: { isOwner: true } })
+    await flushPromises()
+    await wrapper.get('select[name=link_role]').setValue('admin')
+    await wrapper.setProps({ isOwner: false })
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(api.createInviteLink.mock.calls[0][0].role).toBe('member')
+  })
+
   it('forgets the old tenant’s links, and the one just made, on a tenant switch', async () => {
     api.listInviteLinks.mockResolvedValueOnce([]).mockResolvedValueOnce([link])
     api.createInviteLink.mockResolvedValueOnce({ ...link, url: 'https://app/join?token=t' })

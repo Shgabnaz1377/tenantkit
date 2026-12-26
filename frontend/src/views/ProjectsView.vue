@@ -276,7 +276,8 @@ async function handOn(project) {
         : fieldErrors(e).user || e.message // `user` may be a list or a plain string.
   }
   await load()
-  if (tenant === session.tenant) error.value = problem
+  // Only a failure is reported: a success keeps whatever the reload itself found.
+  if (problem && tenant === session.tenant) error.value = problem
 }
 
 async function setStatus(project, status) {

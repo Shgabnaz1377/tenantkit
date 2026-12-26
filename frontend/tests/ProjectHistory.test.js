@@ -44,6 +44,28 @@ describe('ProjectHistory', () => {
     api.get.mockReset()
   })
 
+  it('a reload overtakes a “Show more” still on its way', async () => {
+    api.get.mockReset()
+    let more
+    api.get
+      .mockResolvedValueOnce({ results: [event(3, 'project.created')], next: 'http://x/?cursor=c' })
+      .mockImplementationOnce(() => new Promise((resolve) => (more = resolve)))
+      .mockResolvedValueOnce({
+        results: [event(4, 'project.created'), event(3, 'project.created')],
+        next: null,
+      })
+    const wrapper = mount(ProjectHistory, { props: { projectId: 7, version: 1 } })
+    await flushPromises()
+    await wrapper.get('button').trigger('click')
+    await wrapper.setProps({ version: 2 })
+    await flushPromises()
+    more({ results: [event(1, 'project.created')], next: null })
+    await flushPromises()
+    // The newer read's two events, not the old page glued on after them.
+    expect(wrapper.findAll('li')).toHaveLength(2)
+    api.get.mockReset()
+  })
+
   it('says when there is nothing, or what went wrong', async () => {
     api.get.mockResolvedValueOnce({ results: [], next: null })
     let wrapper = mount(ProjectHistory, { props: { projectId: 7 } })

@@ -54,14 +54,17 @@ async function saveRename(row) {
   }
 }
 
+let latest = 0 // Only the newest load's answer is shown.
+
 async function load() {
   const tenant = session.tenant
+  const ticket = ++latest
   try {
     const found = await listApiKeys()
-    // An answer for a tenant the session has since left: drop it (a newer load runs).
-    if (tenant === session.tenant) rows.value = found
+    // An answer for a tenant the session has since left, or overtaken: drop it.
+    if (ticket === latest && tenant === session.tenant) rows.value = found
   } catch (e) {
-    if (tenant === session.tenant) state.error = e.message
+    if (ticket === latest && tenant === session.tenant) state.error = e.message
   }
 }
 

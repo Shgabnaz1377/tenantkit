@@ -21,24 +21,35 @@ const copied = ref(false)
 
 const day = (value) => new Date(value).toLocaleDateString()
 
+let latest = 0 // Only the newest load's answer is shown (A → B → A must not show the first A).
+
 async function load() {
   const tenant = session.tenant
+  const ticket = ++latest
   try {
     const found = await listInviteLinks()
-    // An answer for a tenant the session has since left: drop it (a newer load runs).
-    if (tenant === session.tenant) links.value = found
+    // An answer for a tenant the session has since left, or overtaken: drop it.
+    if (ticket === latest && tenant === session.tenant) links.value = found
   } catch (e) {
-    if (tenant === session.tenant) state.error = e.message
+    if (ticket === latest && tenant === session.tenant) state.error = e.message
   }
 }
 
 onMounted(load)
+// No longer an owner here (demoted, or another tenant): admin isn't offered any more.
+watch(
+  () => props.isOwner,
+  (owner) => {
+    if (!owner && form.role !== 'member') form.role = 'member'
+  },
+)
 // The Members page stays mounted across a tenant switch: forget the old tenant's links.
 watch(
   () => session.tenant,
   () => {
     created.value = null
     links.value = []
+    form.role = 'member' // An admin pick the new tenant's role may not offer.
     Object.assign(state, { errors: {}, error: '' })
     load()
   },

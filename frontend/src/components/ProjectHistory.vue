@@ -17,20 +17,26 @@ const next = ref(null)
 const loading = ref(false)
 const error = ref('')
 
+// Only the newest read counts: a reload (the project changed) overtakes a
+// "Show more" still on its way, whose page would be glued onto the new list.
+let latest = 0
+
 async function load(more = false) {
   loading.value = true
   error.value = ''
+  const ticket = ++latest
   const base = `/projects/${props.projectId}/history/`
   try {
     const page = await api.get(
       more && next.value ? `${base}?cursor=${encodeURIComponent(next.value)}` : base,
     )
+    if (ticket !== latest) return
     events.value = more ? [...events.value, ...page.results] : page.results
     next.value = cursorOf(page.next)
   } catch (e) {
-    error.value = e.message
+    if (ticket === latest) error.value = e.message
   } finally {
-    loading.value = false
+    if (ticket === latest) loading.value = false
   }
 }
 

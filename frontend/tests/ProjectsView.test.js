@@ -24,6 +24,8 @@ let answerBulk = () => jsonResponse(200, { results: [] })
 let posts = []
 let handed = []
 let answerHand = () => jsonResponse(200, {})
+// The list itself fails to load (after a change, say).
+let listFails = false
 // Extra fields on "Mine" in the list (a due date, say).
 let mine = {}
 // Runs while a duplicate is on its way (a tenant switch, say).
@@ -113,6 +115,7 @@ async function mountAs(role, { pages = 1 } = {}) {
         return jsonResponse(200, { results: [], next: null })
       }
       if (url.startsWith('/api/projects/?')) {
+        if (listFails) return jsonResponse(503, { detail: 'The list is unavailable.' })
         const page = Number(new URL(url, 'http://x').searchParams.get('page'))
         return jsonResponse(200, {
           count: pages * 50,
@@ -333,6 +336,23 @@ describe('ProjectsView', () => {
       await flushPromises()
       expect(rowOf(wrapper, 'Theirs').find('[data-testid=hand-on]').exists()).toBe(true)
       answerHand = () => jsonResponse(200, {})
+    })
+
+    it('a hand-on that saves keeps the reload’s own error on show', async () => {
+      const { wrapper } = await mountAs('admin')
+      await rowOf(wrapper, 'Theirs')
+        .findAll('button')
+        .find((b) => b.text() === 'Hand on')
+        .trigger('click')
+      await flushPromises()
+      listFails = true
+      try {
+        await wrapper.get('[data-testid=hand-on]').trigger('submit')
+        await flushPromises()
+        expect(wrapper.text()).toContain('The list is unavailable.')
+      } finally {
+        listFails = false
+      }
     })
 
     it('says why it was refused', async () => {

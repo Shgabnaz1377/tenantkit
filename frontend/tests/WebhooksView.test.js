@@ -62,6 +62,22 @@ beforeEach(() => {
 })
 
 describe('WebhooksView', () => {
+  it('an older load’s answer for the same tenant doesn’t replace a newer one', async () => {
+    let first
+    api.listWebhooks
+      .mockImplementationOnce(() => new Promise((resolve) => (first = resolve)))
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+    const wrapper = mount(WebhooksView)
+    api.session.tenant = 'globex'
+    await flushPromises()
+    api.session.tenant = 'acme'
+    await flushPromises()
+    first([hook]) // The first acme answer, from before the two switches.
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('https://example.com/in')
+  })
+
   it('adds a webhook for chosen events and shows the secret once', async () => {
     api.listWebhooks.mockResolvedValueOnce([]).mockResolvedValueOnce([hook])
     api.createWebhook.mockResolvedValueOnce({ ...hook, secret: 'whsec_abc' })

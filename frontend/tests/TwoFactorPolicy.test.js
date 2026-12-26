@@ -22,6 +22,22 @@ async function mountIt(isOwner = true) {
 }
 
 describe('TwoFactorPolicy', () => {
+  it('an older load’s answer for the same tenant doesn’t replace a newer one', async () => {
+    let first
+    mocks.get
+      .mockImplementationOnce(() => new Promise((resolve) => (first = resolve)))
+      .mockResolvedValueOnce({ require_two_factor: false, members_without_two_factor: 0 })
+      .mockResolvedValueOnce({ require_two_factor: false, members_without_two_factor: 0 })
+    const wrapper = mount(TwoFactorPolicy, { props: { isOwner: true } })
+    session.tenant = 'globex'
+    await flushPromises()
+    session.tenant = 'acme'
+    await flushPromises()
+    first({ require_two_factor: true, members_without_two_factor: 3 })
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('3')
+  })
+
   it('shows the message, not one letter of an error name', async () => {
     mocks.get.mockResolvedValueOnce({ require_two_factor: false, members_without_two_factor: 0 })
     mocks.patch.mockRejectedValueOnce(

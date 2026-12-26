@@ -30,11 +30,14 @@ const open = ref(null)
 const when = (value) => (value ? new Date(value).toLocaleString() : '—')
 const labelOf = (value) => eventTypes.value.find((e) => e.value === value)?.label ?? value
 
+let latest = 0 // Only the newest load's answer is shown.
+
 async function load() {
   const tenant = session.tenant
+  const ticket = ++latest
   const found = await listWebhooks()
-  // An answer for a tenant the session has since left: drop it (a newer load runs).
-  if (tenant === session.tenant) hooks.value = found
+  // An answer for a tenant the session has since left, or overtaken: drop it.
+  if (ticket === latest && tenant === session.tenant) hooks.value = found
 }
 
 onMounted(async () => {

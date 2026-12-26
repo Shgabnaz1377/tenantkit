@@ -43,6 +43,22 @@ beforeEach(() => {
 })
 
 describe('ApiKeysView', () => {
+  it('an older load’s answer for the same tenant doesn’t replace a newer one', async () => {
+    let first
+    api.listApiKeys
+      .mockImplementationOnce(() => new Promise((resolve) => (first = resolve)))
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+    const wrapper = mount(ApiKeysView)
+    api.session.tenant = 'globex'
+    await flushPromises()
+    api.session.tenant = 'acme'
+    await flushPromises()
+    first([row]) // The first acme answer, from before the two switches.
+    await flushPromises()
+    expect(wrapper.find('[data-testid=no-keys]').exists()).toBe(true)
+  })
+
   it('creates a key and shows it once', async () => {
     api.listApiKeys.mockResolvedValueOnce([]).mockResolvedValueOnce([row])
     api.createApiKey.mockResolvedValueOnce({ ...row, key: 'tk_abc123abc123_secret' })

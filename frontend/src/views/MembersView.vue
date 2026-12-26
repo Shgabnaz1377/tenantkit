@@ -44,6 +44,11 @@ async function downloadCsv() {
 // Admins can hand out member/admin; only owners can create owners.
 const grantableRoles = computed(() => (isOwner.value ? ROLES : ROLES.filter((r) => r !== 'owner')))
 
+// A role the menu no longer offers (another tenant, or demoted): back to member.
+watch(grantableRoles, (roles) => {
+  if (!roles.includes(invite.role)) invite.role = 'member'
+})
+
 // The API refuses to leave a tenant without an owner; say so before the click.
 const ownerCount = computed(() => members.value.filter((m) => m.role === 'owner').length)
 const LAST_OWNER_HINT = 'A tenant needs an owner. Make someone else owner first.'
@@ -57,21 +62,25 @@ function canEdit(member) {
   return isOwner.value || member.role !== 'owner'
 }
 
+let latest = 0 // Only the newest load's answer is shown.
+
 async function load() {
   loading.value = true
   error.value = ''
   const tenant = session.tenant
+  const ticket = ++latest
+  const current = () => ticket === latest && tenant === session.tenant
   try {
     const found = await api.get('/members/')
     const pending = canManage.value ? await api.get('/invitations/') : []
-    // An answer for a tenant the session has since left: drop it (a newer load runs).
-    if (tenant !== session.tenant) return
+    // An answer for a tenant the session has since left, or overtaken: drop it.
+    if (!current()) return
     members.value = found
     invitations.value = pending
   } catch (e) {
-    if (tenant === session.tenant) error.value = e.message
+    if (current()) error.value = e.message
   } finally {
-    if (tenant === session.tenant) loading.value = false
+    if (ticket === latest) loading.value = false
   }
 }
 
